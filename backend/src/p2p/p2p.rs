@@ -83,6 +83,11 @@ where
                 let start_height = x.start_height;
                 let relay = x.relay;
 
+                // Detect BIP110 signaling (version bit 1 - placeholder, adjust as needed)
+                // BIP110 uses version bits for signaling per BIP9
+                const BIP110_VERSION_BIT: i32 = 1;
+                let bip110_signal = (x.version & (1 << BIP110_VERSION_BIT)) != 0;
+
                 if let Err(e) = db.handle_successful_connection(&address_str).await {
                     tracing::error!("Fallo de BBDD (handle_success) para {}: {}", address_str, e);
                 }
@@ -95,6 +100,7 @@ where
                         protocol_version,
                         start_height,
                         relay,
+                        bip110_signal,
                     )
                     .await
                 {
@@ -505,6 +511,10 @@ pub async fn handle_connection(
         let start_height = version_msg.start_height;
         let relay = version_msg.relay;
 
+        // Detect BIP110 signaling (version bit 1 - placeholder, adjust as needed)
+        const BIP110_VERSION_BIT: i32 = 1;
+        let bip110_signal = (version_msg.version & (1 << BIP110_VERSION_BIT)) != 0;
+
         tracing::info!(target: "p2p", "Recibido 'version' de {}: user_agent='{}'", peer_addr, soft);
 
         db.update_inbound_node_info(
@@ -514,6 +524,7 @@ pub async fn handle_connection(
             protocol_version,
             start_height,
             relay,
+            bip110_signal,
         )
         .await?;
     } else {
