@@ -89,6 +89,7 @@ async fn main() -> anyhow::Result<()> {
     let app_state = db.clone();
 
     let app = Router::new()
+        .route("/health", get(health_check))
         .route("/api/stats", get(get_stats))
         .route("/api/nodes", get(get_recent_nodes_api))
         .route("/api/node/{address}", get(find_node_api))
@@ -353,6 +354,14 @@ async fn download_and_update_maxmind_db(
     let _ = tokio::fs::remove_dir_all(&temp_extract_path).await;
 
     Ok(())
+}
+
+async fn health_check() -> impl axum::response::IntoResponse {
+    Json(json!({
+        "status": "healthy",
+        "service": "bnetwork",
+        "version": env!("CARGO_PKG_VERSION")
+    }))
 }
 
 async fn get_stats(
