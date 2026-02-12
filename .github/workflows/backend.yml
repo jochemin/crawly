@@ -51,6 +51,12 @@ jobs:
       with:
         workspaces: ./backend
 
+    - name: Install sqlx-cli
+      run: cargo install sqlx-cli --no-default-features --features postgres
+
+    - name: Run database migrations
+      run: sqlx migrate run
+
     - name: Check formatting
       run: cargo fmt -- --check
 
