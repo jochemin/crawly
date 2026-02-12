@@ -1,20 +1,4 @@
-import Constants from 'expo-constants';
-
-// Get API URL from app.json extra config, fallback to production
-const getBaseUrl = () => {
-  // Try to get from EAS build profile or app.json extra
-  const extra = Constants.expoConfig?.extra || {};
-  
-  // In production builds, use the production server
-  // In development, use the local IP
-  if (__DEV__) {
-    return extra.apiUrlDev || 'http://192.168.0.219:3000';
-  }
-  
-  return extra.apiUrlProd || 'http://170.75.173.236:3000';
-};
-
-const BASE_URL = getBaseUrl();
+const BASE_URL = 'http://170.75.173.236:3000';
 
 export const fetchStats = async () => {
   try {
