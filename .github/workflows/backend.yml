@@ -17,6 +17,23 @@ env:
 jobs:
   build:
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:15
+        env:
+          POSTGRES_USER: github_actions
+          POSTGRES_PASSWORD: password
+          POSTGRES_DB: test_db
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    env:
+      CARGO_TERM_COLOR: always
+      DATABASE_URL: postgres://github_actions:password@localhost:5432/test_db
     defaults:
       run:
         working-directory: ./backend
@@ -42,6 +59,9 @@ jobs:
 
     - name: Build release
       run: cargo build --release
+
+    - name: Run tests
+      run: cargo test --workspace -- --nocapture
 
     - name: Upload binary artifact
       uses: actions/upload-artifact@v4
