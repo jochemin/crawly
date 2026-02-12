@@ -169,6 +169,17 @@ const DashboardScreen = ({ navigation }) => {
                     </View>
                 </View>
 
+                <View style={styles.row}>
+                    <View style={[styles.card, styles.halfCard]}>
+                        <Text style={styles.cardTitle}>Archive</Text>
+                        <Text style={styles.number}>{stats?.archive_nodes || 0}</Text>
+                    </View>
+                    <View style={[styles.card, styles.halfCard]}>
+                        <Text style={styles.cardTitle}>BIP110 Signal</Text>
+                        <Text style={styles.number}>{stats?.bip110_nodes || 0}</Text>
+                    </View>
+                </View>
+
 
                 <View style={styles.rangeContainer}>
                     {['24h', '1w', '1m', '1y'].map((range) => (

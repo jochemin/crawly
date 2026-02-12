@@ -36,6 +36,12 @@ yarn-error.*
 # typescript
 *.tsbuildinfo
 
+# Google Play Service Account (sensitive)
+google-service-account.json
+
+# EAS credentials (sensitive)
+credentials.json
+
 # generated native folders
 /ios
 # /android

@@ -36,6 +36,7 @@ struct Stats {
     tor_nodes: i64,
     core30_nodes: i64,
     knots_nodes: i64,
+    bip110_nodes: i64,
 }
 
 #[tokio::main]
@@ -89,6 +90,7 @@ async fn main() -> anyhow::Result<()> {
     let app_state = db.clone();
 
     let app = Router::new()
+        .route("/health", get(health_check))
         .route("/api/stats", get(get_stats))
         .route("/api/nodes", get(get_recent_nodes_api))
         .route("/api/node/{address}", get(find_node_api))
@@ -355,10 +357,18 @@ async fn download_and_update_maxmind_db(
     Ok(())
 }
 
+async fn health_check() -> impl axum::response::IntoResponse {
+    Json(json!({
+        "status": "healthy",
+        "service": "bnetwork",
+        "version": env!("CARGO_PKG_VERSION")
+    }))
+}
+
 async fn get_stats(
     axum::Extension(db): axum::Extension<Arc<db::Database>>,
 ) -> impl axum::response::IntoResponse {
-    let (total, incoming, archive, ipv4, ipv6, tor, core30, knots) = tokio::join!(
+    let (total, incoming, archive, ipv4, ipv6, tor, core30, knots, bip110) = tokio::join!(
         db.get_total_nodes_count(),
         db.get_incoming_nodes_count(),
         db.get_archive_nodes_count(),
@@ -366,7 +376,8 @@ async fn get_stats(
         db.get_ipv6_nodes_count(),
         db.get_tor_nodes_count(),
         db.get_core30_nodes_count(),
-        db.get_knots_nodes_count()
+        db.get_knots_nodes_count(),
+        db.get_bip110_nodes_count()
     );
 
     let stats = Stats {
@@ -378,6 +389,7 @@ async fn get_stats(
         tor_nodes: tor.unwrap_or(0),
         core30_nodes: core30.unwrap_or(0),
         knots_nodes: knots.unwrap_or(0),
+        bip110_nodes: bip110.unwrap_or(0),
     };
 
     Json(stats)

@@ -55,6 +55,11 @@ const NodeDetailScreen = ({ route }) => {
                     <Text style={styles.value}>
                         {node.detected ? new Date(node.detected).toLocaleString() : 'N/A'}
                     </Text>
+
+                    <Text style={styles.label}>BIP110 Signal</Text>
+                    <Text style={[styles.value, { color: node.bip110_signal ? '#4CAF50' : '#F44336' }]}>
+                        {node.bip110_signal ? '✓ Signaling' : '✗ Not signaling'}
+                    </Text>
                 </View>
             </ScrollView>
         </SafeAreaView>

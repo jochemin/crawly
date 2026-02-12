@@ -1,0 +1,36 @@
+# Git
+.git
+.gitignore
+.github
+
+# Rust
+/target
+**/*.rs.bk
+Cargo.lock
+
+# IDEs
+.idea
+.vscode
+*.swp
+*.swo
+*~
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Environment
+.env
+.env.*
+!.env.example
+
+# Documentation
+README.md
+*.md
+
+# Tests (until we have them)
+/tests
+**/*_test.rs
+
+# Misc
+*.log

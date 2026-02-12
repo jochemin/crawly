@@ -78,6 +78,7 @@ venv/
 !package-lock.json
 !tsconfig.json
 !app.json
+!eas.json
 
 # GeoIP databases
 *.mmdb

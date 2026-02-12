@@ -12,6 +12,7 @@ pub struct NodeInfo {
     pub soft: Option<String>,
     pub country: Option<String>,
     pub detected: Option<chrono::DateTime<chrono::Utc>>,
+    pub bip110_signal: Option<bool>,
 }
 
 #[derive(Serialize, sqlx::FromRow, Debug)]
@@ -261,6 +262,7 @@ impl Database {
         protocol_version: i32,
         start_height: i32,
         relay: bool,
+        bip110_signal: bool,
     ) -> Result<()> {
         let address = if let Some((host, _port)) = address_with_port.rsplit_once(':') {
             host
@@ -281,8 +283,9 @@ impl Database {
                 protocol_version = $4,
                 start_height = $5,
                 relay = $6,
-                incoming = TRUE
-            WHERE address = $7
+                incoming = TRUE,
+                bip110_signal = $7
+            WHERE address = $8
             "#,
             now,
             agent,
@@ -290,6 +293,7 @@ impl Database {
             protocol_version,
             start_height,
             relay,
+            bip110_signal,
             address_str
         )
         .execute(&self.0)
@@ -311,7 +315,7 @@ impl Database {
     pub async fn get_recent_nodes(&self, limit: i64, offset: i64) -> Result<Vec<NodeInfo>> {
         let nodes = sqlx::query_as!(
             NodeInfo,
-            "SELECT address, soft, country, detected
+            "SELECT address, soft, country, detected, bip110_signal
             FROM bnetwork
             WHERE scanned IS NOT NULL
             ORDER BY scanned DESC
@@ -328,7 +332,7 @@ impl Database {
     pub async fn find_node_by_address(&self, address: &str) -> Result<Option<NodeInfo>> {
         let node = sqlx::query_as!(
             NodeInfo,
-            "SELECT address, soft, country, detected
+            "SELECT address, soft, country, detected, bip110_signal
             FROM bnetwork
             WHERE address = $1",
             address
@@ -389,6 +393,15 @@ impl Database {
     pub async fn get_core30_nodes_count(&self) -> Result<i64> {
         let count = sqlx::query_scalar!(
             r#"SELECT COUNT(*) FROM bnetwork  WHERE soft LIKE '/Satoshi:30%' AND incoming = TRUE"#
+        )
+        .fetch_one(&self.0)
+        .await?
+        .unwrap_or(0);
+        Ok(count)
+    }
+    pub async fn get_bip110_nodes_count(&self) -> Result<i64> {
+        let count = sqlx::query_scalar!(
+            r#"SELECT COUNT(*) FROM bnetwork WHERE bip110_signal = TRUE AND incoming = TRUE"#
         )
         .fetch_one(&self.0)
         .await?
@@ -614,6 +627,7 @@ impl Database {
         protocol_version: i32,
         start_height: i32,
         relay: bool,
+        bip110_signal: bool,
     ) -> Result<()> {
         let address_part = if let Some((host, _port)) = address_with_port.rsplit_once(':') {
             host
@@ -632,14 +646,16 @@ impl Database {
                 services = $2,
                 protocol_version = $3,
                 start_height = $4,
-                relay = $5
-            WHERE address = $6
+                relay = $5,
+                bip110_signal = $6
+            WHERE address = $7
             "#,
             agent,
             services,
             protocol_version,
             start_height,
             relay,
+            bip110_signal,
             address_str
         )
         .execute(&self.0)
@@ -780,7 +796,7 @@ impl Database {
         let pattern = format!("%{}%", query);
         let nodes = sqlx::query_as!(
             NodeInfo,
-            "SELECT address, soft, country, detected
+            "SELECT address, soft, country, detected, bip110_signal
             FROM bnetwork
             WHERE address ILIKE $1 OR soft ILIKE $1
             ORDER BY detected DESC NULLS LAST
