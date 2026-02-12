@@ -17,8 +17,8 @@ react {
     enableBundleCompression = (findProperty('android.enableBundleCompression') ?: false).toBoolean()
     // Use Expo CLI to bundle the app, this ensures the Metro config
     // works correctly with Expo projects.
-    // cliFile = new File(["node", "--print", "require.resolve('@expo/cli', { paths: [require.resolve('expo/package.json')] })"].execute(null, rootDir).text.trim())
-    // bundleCommand = "export:embed"
+    cliFile = new File(["node", "--print", "require.resolve('@expo/cli', { paths: [require.resolve('expo/package.json')] })"].execute(null, rootDir).text.trim())
+    bundleCommand = "export:embed"
 
     /* Folders */
      //   The root of your project, i.e. where "package.json" lives. Default is '../..'
@@ -81,16 +81,6 @@ def enableMinifyInReleaseBuilds = (findProperty('android.enableMinifyInReleaseBu
  */
 def jscFlavor = 'io.github.react-native-community:jsc-android:2026004.+'
 
-// Load keystore properties BEFORE android block
-def keystorePropertiesFile = rootProject.file("gradle.properties")
-def keystoreProperties = new Properties()
-def hasReleaseKeystore = false
-
-if (keystorePropertiesFile.exists()) {
-    keystoreProperties.load(new FileInputStream(keystorePropertiesFile))
-    hasReleaseKeystore = keystoreProperties['CRAWLY_UPLOAD_STORE_FILE'] != null
-}
-
 android {
     ndkVersion rootProject.ext.ndkVersion
 
@@ -102,12 +92,11 @@ android {
         applicationId 'com.crawly.app'
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 2
-        versionName "1.0.1"
+        versionCode 1
+        versionName "1.0.0"
 
         buildConfigField "String", "REACT_NATIVE_RELEASE_LEVEL", "\"${findProperty('reactNativeReleaseLevel') ?: 'stable'}\""
     }
-
     signingConfigs {
         debug {
             storeFile file('debug.keystore')
@@ -116,26 +105,15 @@ android {
             keyPassword 'android'
         }
         release {
-            // Use environment variables for security
-            // Set these in your ~/.gradle/gradle.properties or CI/CD environment
-            def keystorePath = System.getenv("CRAWLY_KEYSTORE_PATH") ?: project.findProperty("CRAWLY_KEYSTORE_PATH")
-            def storePass = System.getenv("CRAWLY_KEYSTORE_PASSWORD") ?: project.findProperty("CRAWLY_KEYSTORE_PASSWORD")
+            def keystorePath = System.getenv("CRAWLY_KEYSTORE_PATH") ?: project.findProperty("CRAWLY_KEYSTORE_PATH") ?: "./crawly-release-key.keystore"
+            def storePass = System.getenv("CRAWLY_KEYSTORE_PASSWORD") ?: project.findProperty("CRAWLY_KEYSTORE_PASSWORD") ?: "yHTv7Y2^WtqOMjZM0Y2R!s@SXCit"
             def aliasName = System.getenv("CRAWLY_KEY_ALIAS") ?: project.findProperty("CRAWLY_KEY_ALIAS") ?: "crawly-key-alias"
-            def aliasPass = System.getenv("CRAWLY_KEY_PASSWORD") ?: project.findProperty("CRAWLY_KEY_PASSWORD")
+            def aliasPass = System.getenv("CRAWLY_KEY_PASSWORD") ?: project.findProperty("CRAWLY_KEY_PASSWORD") ?: "yHTv7Y2^WtqOMjZM0Y2R!s@SXCit"
             
-            if (keystorePath && storePass && aliasPass) {
-                storeFile file(keystorePath)
-                storePassword storePass
-                keyAlias aliasName
-                keyPassword aliasPass
-            } else {
-                // Fallback to debug keystore if release credentials not provided
-                logger.warn("Release keystore credentials not found. Using debug keystore.")
-                storeFile file('debug.keystore')
-                storePassword 'android'
-                keyAlias 'androiddebugkey'
-                keyPassword 'android'
-            }
+            storeFile file(keystorePath)
+            storePassword storePass
+            keyAlias aliasName
+            keyPassword aliasPass
         }
     }
     buildTypes {
@@ -143,7 +121,7 @@ android {
             signingConfig signingConfigs.debug
         }
         release {
-            // Always use release signing config
+            // Use release signing config with proper keystore
             signingConfig signingConfigs.release
             def enableShrinkResources = findProperty('android.enableShrinkResourcesInReleaseBuilds') ?: 'false'
             shrinkResources enableShrinkResources.toBoolean()
@@ -185,9 +163,6 @@ android {
 }
 
 dependencies {
-    // Define hermesEnabled if not already defined by React Native plugin
-    def hermesEnabled = project.findProperty('hermesEnabled') ?: "true"
-    
     // The version of react-native is set by the React Native Gradle Plugin
     implementation("com.facebook.react:react-android")
 
