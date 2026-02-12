@@ -119,15 +119,15 @@ android {
             // Use environment variables for security
             // Set these in your ~/.gradle/gradle.properties or CI/CD environment
             def keystorePath = System.getenv("CRAWLY_KEYSTORE_PATH") ?: project.findProperty("CRAWLY_KEYSTORE_PATH")
-            def keystorePassword = System.getenv("CRAWLY_KEYSTORE_PASSWORD") ?: project.findProperty("CRAWLY_KEYSTORE_PASSWORD")
-            def keyAlias = System.getenv("CRAWLY_KEY_ALIAS") ?: project.findProperty("CRAWLY_KEY_ALIAS") ?: "crawly-key-alias"
-            def keyPassword = System.getenv("CRAWLY_KEY_PASSWORD") ?: project.findProperty("CRAWLY_KEY_PASSWORD")
+            def storePass = System.getenv("CRAWLY_KEYSTORE_PASSWORD") ?: project.findProperty("CRAWLY_KEYSTORE_PASSWORD")
+            def aliasName = System.getenv("CRAWLY_KEY_ALIAS") ?: project.findProperty("CRAWLY_KEY_ALIAS") ?: "crawly-key-alias"
+            def aliasPass = System.getenv("CRAWLY_KEY_PASSWORD") ?: project.findProperty("CRAWLY_KEY_PASSWORD")
             
-            if (keystorePath && keystorePassword && keyPassword) {
+            if (keystorePath && storePass && aliasPass) {
                 storeFile file(keystorePath)
-                storePassword keystorePassword
-                keyAlias keyAlias
-                keyPassword keyPassword
+                storePassword storePass
+                keyAlias aliasName
+                keyPassword aliasPass
             } else {
                 // Fallback to debug keystore if release credentials not provided
                 logger.warn("Release keystore credentials not found. Using debug keystore.")
@@ -185,6 +185,9 @@ android {
 }
 
 dependencies {
+    // Define hermesEnabled if not already defined by React Native plugin
+    def hermesEnabled = project.findProperty('hermesEnabled') ?: "true"
+    
     // The version of react-native is set by the React Native Gradle Plugin
     implementation("com.facebook.react:react-android")
 
