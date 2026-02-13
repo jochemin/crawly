@@ -16,7 +16,7 @@
       "supportsTablet": true
     },
     "android": {
-      "versionCode": 4,
+      "versionCode": 18,
       "adaptiveIcon": {
         "foregroundImage": "./assets/adaptive-icon.png",
         "backgroundColor": "#ffffff"
@@ -27,7 +27,6 @@
     "web": {
       "favicon": "./assets/favicon.png"
     },
-    "jsEngine": "jsc",
     "extra": {
       "eas": {
         "projectId": "13965cac-4b8e-4437-b620-c7f3b22cc052"
