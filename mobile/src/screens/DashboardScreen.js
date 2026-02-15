@@ -1,30 +1,34 @@
 import React, { useEffect, useState } from 'react';
-import { View, Text, StyleSheet, ScrollView, RefreshControl, ActivityIndicator, Dimensions } from 'react-native';
+import { View, Text, StyleSheet, ScrollView, RefreshControl, ActivityIndicator, Dimensions, Image } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { LineChart } from 'react-native-chart-kit';
 import BigStatCard from '../components/BigStatCard';
 import TimeFilter from '../components/TimeFilter';
 import ProtocolDistribution from '../components/ProtocolDistribution';
-import { fetchStats, fetchHistoricalStats, fetchIncomingStats } from '../services/api';
+import SoftwareClients from '../components/SoftwareClients';
+import { fetchStats, fetchHistoricalStats, fetchIncomingStats, fetchSoftwareStats } from '../services/api';
 
 const screenWidth = Dimensions.get('window').width;
 
 const DashboardScreen = ({ navigation }) => {
   const [stats, setStats] = useState(null);
   const [history, setHistory] = useState([]);
+  const [softwareData, setSoftwareData] = useState([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [timeRange, setTimeRange] = useState('24h');
 
   const loadData = async (range = '24h') => {
     try {
-      const [statsData, historyData, incomingData] = await Promise.all([
+      const [statsData, historyData, incomingData, softwareStats] = await Promise.all([
         fetchStats(),
         fetchHistoricalStats(range),
-        fetchIncomingStats()
+        fetchIncomingStats(),
+        fetchSoftwareStats()
       ]);
       setStats(statsData);
       setHistory(historyData);
+      setSoftwareData(softwareStats);
     } catch (error) {
       console.error(error);
     } finally {
@@ -54,7 +58,7 @@ const DashboardScreen = ({ navigation }) => {
     ipv4: stats?.ipv4_nodes || 0,
     ipv6: stats?.ipv6_nodes || 0,
     tor: stats?.tor_nodes || 0,
-    i2p: 0, // TODO: Add to backend
+    i2p: 0,
   };
 
   const chartData = {
@@ -75,8 +79,14 @@ const DashboardScreen = ({ navigation }) => {
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor="#F7931A" />}
       >
         <View style={styles.header}>
-          <Text style={styles.logo}>Crawly</Text>
-          <Text style={styles.subtitle}>Bitcoin Network Monitor</Text>
+          <Image
+            source={require('../../assets/crawly_transparent.png')}
+            style={styles.logoImage}
+          />
+          <View>
+            <Text style={styles.logo}>Crawly</Text>
+            <Text style={styles.subtitle}>Bitcoin Network Monitor</Text>
+          </View>
         </View>
 
         <TimeFilter value={timeRange} onChange={setTimeRange} />
@@ -98,7 +108,21 @@ const DashboardScreen = ({ navigation }) => {
           />
         </View>
 
+        <View style={styles.rowCards}>
+          <View style={[styles.smallCard, { flex: 1 }]}>
+            <Text style={styles.smallCardTitle}>Archive Nodes</Text>
+            <Text style={styles.smallCardValue}>{stats?.archive_nodes?.toLocaleString() || 0}</Text>
+          </View>
+          
+          <View style={[styles.smallCard, { flex: 1, backgroundColor: '#F7931A' }]}>
+            <Text style={[styles.smallCardTitle, { color: '#1A1A2E' }]}>BIP110</Text>
+            <Text style={[styles.smallCardValue, { color: '#1A1A2E' }]}>{stats?.bip110_nodes?.toLocaleString() || 0}</Text>
+          </View>
+        </View>
+
         <ProtocolDistribution data={protocolData} />
+
+        <SoftwareClients data={softwareData} />
 
         <View style={styles.chartCard}>
           <Text style={styles.chartTitle}>Listening Nodes History</Text>
@@ -106,7 +130,7 @@ const DashboardScreen = ({ navigation }) => {
             <LineChart
               data={chartData}
               width={screenWidth - 64}
-              height={200}
+              height={180}
               chartConfig={{
                 backgroundColor: '#1F4068',
                 backgroundGradientFrom: '#1F4068',
@@ -120,17 +144,12 @@ const DashboardScreen = ({ navigation }) => {
               bezier
               withDots={false}
               withShadow={false}
+              withInnerLines={false}
               style={{ borderRadius: 16, marginVertical: 8 }}
             />
           ) : (
             <Text style={styles.noData}>No historical data</Text>
           )}
-        </View>
-
-        <View style={styles.bipCard}>
-          <Text style={styles.bipTitle}>BIP110 Signaling</Text>
-          <Text style={styles.bipValue}>{stats?.bip110_nodes || 0} nodes</Text>
-          <Text style={styles.bipDesc}>Supporting the proposal</Text>
         </View>
       </ScrollView>
     </SafeAreaView>
@@ -149,11 +168,19 @@ const styles = StyleSheet.create({
     backgroundColor: '#1A1A2E',
   },
   header: {
-    padding: 20,
+    flexDirection: 'row',
     alignItems: 'center',
+    justifyContent: 'center',
+    padding: 20,
+    gap: 12,
+  },
+  logoImage: {
+    width: 50,
+    height: 50,
+    borderRadius: 8,
   },
   logo: {
-    fontSize: 32,
+    fontSize: 28,
     fontWeight: 'bold',
     color: '#F7931A',
     letterSpacing: 2,
@@ -161,11 +188,35 @@ const styles = StyleSheet.create({
   subtitle: {
     fontSize: 14,
     color: '#888',
-    marginTop: 4,
+    marginTop: 2,
   },
   statsRow: {
     flexDirection: 'row',
     paddingHorizontal: 8,
+  },
+  rowCards: {
+    flexDirection: 'row',
+    paddingHorizontal: 8,
+    marginTop: 8,
+  },
+  smallCard: {
+    backgroundColor: '#1F4068',
+    borderRadius: 16,
+    padding: 16,
+    margin: 8,
+    alignItems: 'center',
+  },
+  smallCardTitle: {
+    color: '#888',
+    fontSize: 12,
+    fontWeight: '600',
+    textTransform: 'uppercase',
+    marginBottom: 4,
+  },
+  smallCardValue: {
+    color: '#FFF',
+    fontSize: 24,
+    fontWeight: 'bold',
   },
   chartCard: {
     backgroundColor: '#1F4068',
@@ -184,30 +235,6 @@ const styles = StyleSheet.create({
     color: '#888',
     textAlign: 'center',
     padding: 20,
-  },
-  bipCard: {
-    backgroundColor: '#F7931A',
-    borderRadius: 16,
-    padding: 20,
-    margin: 16,
-    alignItems: 'center',
-  },
-  bipTitle: {
-    color: '#1A1A2E',
-    fontSize: 14,
-    fontWeight: 'bold',
-    textTransform: 'uppercase',
-  },
-  bipValue: {
-    color: '#1A1A2E',
-    fontSize: 36,
-    fontWeight: 'bold',
-    marginVertical: 8,
-  },
-  bipDesc: {
-    color: '#1A1A2E',
-    opacity: 0.8,
-    fontSize: 12,
   },
 });
 
