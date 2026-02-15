@@ -24,7 +24,7 @@ const TimeFilter = ({ value, onChange }) => {
           <Text style={[
             styles.text,
             value === option.key && styles.textActive
-          ]]}>
+          ]}>
             {option.label}
           </Text>
         </TouchableOpacity>
