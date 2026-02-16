@@ -31,22 +31,7 @@ export default function App() {
           name="Dashboard"
           component={DashboardScreen}
           options={{
-            headerTitle: () => (
-              <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', width: '100%' }}>
-                <Image
-                  source={require('./assets/crawly_transparent.png')}
-                  style={{ width: 30, height: 30, borderRadius: 5 }}
-                />
-                <Text style={{ color: '#fff', fontSize: 20, fontWeight: 'bold' }}>Crawly</Text>
-                <Image
-                  source={require('./assets/crawly_transparent.png')}
-                  style={{ width: 30, height: 30, borderRadius: 5 }}
-                />
-              </View>
-            ),
-            headerTitleAlign: 'center',
-            headerTitleContainerStyle: { width: '100%' },
-            title: 'Crawly'
+            headerShown: false
           }}
         />
         <Stack.Screen name="NodeList" component={NodeListScreen} options={{ title: 'Nodes' }} />
