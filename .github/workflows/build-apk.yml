@@ -42,13 +42,15 @@ jobs:
     - name: Generate native project
       working-directory: ./mobile
       run: |
+        rm -rf android
         npx expo prebuild --platform android --clean --no-install
         echo "Verifying generated icons..."
-        ls -R android/app/src/main/res/mipmap* || echo "No mipmap directories found!"
+        find android/app/src/main/res -name "ic_launcher*"
       
     - name: Build Signed APK
       working-directory: ./mobile/android
-      run: ./gradlew assembleRelease
+      run: ./gradlew assembleRelease -Pandroid.enableMinifyInReleaseBuilds=true -Pandroid.enableShrinkResourcesInReleaseBuilds=true
+
       
     - name: Verify APK
       working-directory: ./mobile/android

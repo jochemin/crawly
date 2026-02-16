@@ -32,6 +32,7 @@
     "web": {
       "favicon": "./assets/favicon.png"
     },
+    "jsEngine": "hermes",
     "extra": {
       "eas": {
         "projectId": "13965cac-4b8e-4437-b620-c7f3b22cc052"
