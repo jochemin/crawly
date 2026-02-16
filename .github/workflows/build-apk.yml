@@ -45,11 +45,16 @@ jobs:
         rm -rf android
         npx expo prebuild --platform android --clean --no-install
         
-        # INYECTAR FIRMA DE RELEASE (Fix al error de propiedad desconocida)
+        # INYECTAR FIRMA DE RELEASE
         echo "Injecting signing configuration..."
         sed -i '/signingConfigs {/a \        release {\n            storeFile file("crawly-release.keystore")\n            storePassword "crawly123"\n            keyAlias "crawly"\n            keyPassword "crawly123"\n        }' android/app/build.gradle
         sed -i 's/signingConfig signingConfigs.debug/signingConfig signingConfigs.release/g' android/app/build.gradle
         cp crawly-release.keystore android/app/
+        
+        # FIX SHRINK RESOURCES ERROR (Removing unused resources requires unused code shrinking to be turned on)
+        echo "Forcing minification and shrinking..."
+        sed -i 's/minifyEnabled enableMinifyInReleaseBuilds/minifyEnabled true/g' android/app/build.gradle
+        sed -i 's/shrinkResources enableShrinkResourcesInReleaseBuilds/shrinkResources true/g' android/app/build.gradle
         
         # FORZAR ICONOS MANUALMENTE
         echo "Forcing icons into native resources..."
