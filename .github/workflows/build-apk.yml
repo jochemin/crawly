@@ -35,11 +35,16 @@ jobs:
       
     - name: Install dependencies
       working-directory: ./mobile
-      run: npm install
+      run: |
+        npm install
+        npm install -g sharp-cli
         
     - name: Generate native project
       working-directory: ./mobile
-      run: npx expo prebuild --platform android --clean --no-install
+      run: |
+        npx expo prebuild --platform android --clean --no-install
+        # Forzar la generación de iconos si prebuild falló silenciosamente
+        ls -R android/app/src/main/res/mipmap*
       
     - name: Build Signed APK
       working-directory: ./mobile/android
