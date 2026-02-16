@@ -45,7 +45,13 @@ jobs:
         rm -rf android
         npx expo prebuild --platform android --clean --no-install
         
-        # FORZAR ICONOS MANUALMENTE (Fix definitivo)
+        # INYECTAR FIRMA DE RELEASE (Fix al error de propiedad desconocida)
+        echo "Injecting signing configuration..."
+        sed -i '/signingConfigs {/a \        release {\n            storeFile file("crawly-release.keystore")\n            storePassword "crawly123"\n            keyAlias "crawly"\n            keyPassword "crawly123"\n        }' android/app/build.gradle
+        sed -i 's/signingConfig signingConfigs.debug/signingConfig signingConfigs.release/g' android/app/build.gradle
+        cp crawly-release.keystore android/app/
+        
+        # FORZAR ICONOS MANUALMENTE
         echo "Forcing icons into native resources..."
         mkdir -p android/app/src/main/res/mipmap-hdpi
         mkdir -p android/app/src/main/res/mipmap-mdpi
@@ -62,11 +68,6 @@ jobs:
         cp assets/icon.png android/app/src/main/res/mipmap-xhdpi/ic_launcher_round.png
         cp assets/icon.png android/app/src/main/res/mipmap-xxhdpi/ic_launcher_round.png
         cp assets/icon.png android/app/src/main/res/mipmap-xxxhdpi/ic_launcher_round.png
-        
-        # FORZAR FIRMA Y TAMAÑO
-        sed -i 's/signingConfig signingConfigs.debug/signingConfig signingConfigs.release/g' android/app/build.gradle
-        sed -i 's/universalApk true/universalApk false/g' android/app/build.gradle || echo "No universalApk toggle found"
-        cp crawly-release.keystore android/
       
     - name: Build Signed APK
       working-directory: ./mobile/android
