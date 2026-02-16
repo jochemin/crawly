@@ -1,12 +1,15 @@
-name: Build Android APK
+name: Build and Release Android APK
 
 on:
-  workflow_dispatch:  # Manual trigger
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Version number (e.g., 1.0.0)'
+        required: true
+        default: '1.0.0'
   push:
-    branches:
-      - main
     tags:
-      - 'v*'  # On version tags
+      - 'v*'
 
 jobs:
   build:
@@ -32,42 +35,76 @@ jobs:
       
     - name: Install dependencies
       working-directory: ./mobile
-      run: |
-        npm install
-        
-    - name: Verify assets exist
-      working-directory: ./mobile
-      run: |
-        ls -la assets/
+      run: npm install
         
     - name: Generate native project
       working-directory: ./mobile
       run: npx expo prebuild --platform android --clean --no-install
       
-    - name: Build APK
+    - name: Build Signed APK
       working-directory: ./mobile/android
       run: ./gradlew assembleRelease
       
-    - name: Sign APK (optional - creates debug APK for now)
+    - name: Verify APK
       working-directory: ./mobile/android
       run: |
-        # For now, use debug APK. For release, add signing config
         ls -la app/build/outputs/apk/release/
+        jarsigner -verify -verbose -certs app/build/outputs/apk/release/app-release.apk || true
         
-    - name: Upload APK to Release
-      if: startsWith(github.ref, 'refs/tags/')
-      uses: actions/upload-release-asset@v1
+    - name: Create Release
+      if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')
+      uses: softprops/action-gh-release@v1
+      with:
+        files: ./mobile/android/app/build/outputs/apk/release/app-release.apk
+        name: Crawly ${{ github.ref_name }}
+        body: |
+          ## Crawly Bitcoin Network Monitor
+          
+          ### Features
+          - Real-time Bitcoin network statistics
+          - Node distribution by protocol (IPv4, IPv6, Tor, I2P)
+          - Top 10 software clients
+          - Historical data charts
+          - BIP110 signaling tracking
+          
+          ### Installation
+          Download the APK and install on your Android device.
+          
+          **Note:** You may need to enable "Install from Unknown Sources" in your device settings.
+        draft: false
+        prerelease: false
       env:
         GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-      with:
-        upload_url: ${{ github.event.release.upload_url }}
-        asset_path: ./mobile/android/app/build/outputs/apk/release/app-release-unsigned.apk
-        asset_name: crawly-v${{ github.ref_name }}.apk
-        asset_content_type: application/vnd.android.package-archive
         
-    - name: Upload APK as artifact
-      if: ${{ !startsWith(github.ref, 'refs/tags/') }}
+    - name: Create Release (Manual)
+      if: github.event_name == 'workflow_dispatch'
+      uses: softprops/action-gh-release@v1
+      with:
+        files: ./mobile/android/app/build/outputs/apk/release/app-release.apk
+        name: Crawly v${{ github.event.inputs.version }}
+        tag_name: v${{ github.event.inputs.version }}
+        body: |
+          ## Crawly Bitcoin Network Monitor v${{ github.event.inputs.version }}
+          
+          ### Features
+          - Real-time Bitcoin network statistics
+          - Node distribution by protocol (IPv4, IPv6, Tor, I2P)
+          - Top 10 software clients
+          - Historical data charts
+          - BIP110 signaling tracking
+          
+          ### Installation
+          Download the APK and install on your Android device.
+          
+          **Note:** You may need to enable "Install from Unknown Sources" in your device settings.
+        draft: false
+        prerelease: false
+      env:
+        GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        
+    - name: Upload APK as artifact (for testing)
+      if: github.event_name == 'workflow_dispatch'
       uses: actions/upload-artifact@v4
       with:
-        name: crawly-apk
-        path: ./mobile/android/app/build/outputs/apk/release/*.apk
+        name: crawly-apk-signed
+        path: ./mobile/android/app/build/outputs/apk/release/app-release.apk
