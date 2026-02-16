@@ -8,17 +8,17 @@ const BigStatCard = ({ title, value, change, changeLabel, color = '#F7931A' }) =
   
   return (
     <View style={[styles.card, { borderLeftColor: color }]}>
-      <Text style={styles.title}>{title}</Text>
+      <Text style={styles.title} numberOfLines={1} adjustsFontSizeToFit={true}>{title}</Text>
       <Text style={styles.value} numberOfLines={1} adjustsFontSizeToFit={true}>{formattedValue}</Text>
       {change !== undefined && (
         <View style={styles.changeContainer}>
           <Text style={[
             styles.change,
             isPositive ? styles.positive : styles.negative
-          ]}>
+          ]} numberOfLines={1} adjustsFontSizeToFit={true}>
             {isPositive ? '↑' : '↓'} {Math.abs(change).toLocaleString()}
           </Text>
-          <Text style={styles.changeLabel}>{changeLabel}</Text>
+          <Text style={styles.changeLabel} numberOfLines={1} adjustsFontSizeToFit={true}>{changeLabel}</Text>
         </View>
       )}
     </View>
@@ -29,7 +29,8 @@ const styles = StyleSheet.create({
   card: {
     backgroundColor: '#1F4068',
     borderRadius: 16,
-    padding: 20,
+    paddingVertical: 20,
+    paddingHorizontal: 12,
     margin: 8,
     flex: 1,
     borderLeftWidth: 4,
@@ -38,6 +39,8 @@ const styles = StyleSheet.create({
     shadowOffset: { width: 0, height: 2 },
     shadowOpacity: 0.3,
     shadowRadius: 4,
+    minHeight: 120,
+    justifyContent: 'center',
   },
   title: {
     color: '#888',

@@ -26,7 +26,7 @@ const SoftwareClients = ({ data }) => {
   
   return (
     <View style={styles.card}>
-      <Text style={styles.title}>Top 10 Clients</Text>
+      <Text style={styles.title} numberOfLines={1} adjustsFontSizeToFit={true}>Top 10 Clients</Text>
       
       {data.slice(0, 10).map((item, index) => {
         const percentage = (item.node_count / maxCount) * 100;
