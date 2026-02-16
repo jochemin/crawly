@@ -58,7 +58,7 @@ const DashboardScreen = ({ navigation }) => {
     ipv4: stats?.ipv4_nodes || 0,
     ipv6: stats?.ipv6_nodes || 0,
     tor: stats?.tor_nodes || 0,
-    i2p: 0,
+    i2p: stats?.i2p_nodes || 0, // TODO: Backend needs to add i2p_nodes to /api/stats
   };
 
   const chartData = {
