@@ -34,6 +34,7 @@ struct Stats {
     ipv4_nodes: i64,
     ipv6_nodes: i64,
     tor_nodes: i64,
+    i2p_nodes: i64,
     core30_nodes: i64,
     knots_nodes: i64,
     bip110_nodes: i64,
@@ -368,13 +369,14 @@ async fn health_check() -> impl axum::response::IntoResponse {
 async fn get_stats(
     axum::Extension(db): axum::Extension<Arc<db::Database>>,
 ) -> impl axum::response::IntoResponse {
-    let (total, incoming, archive, ipv4, ipv6, tor, core30, knots, bip110) = tokio::join!(
+    let (total, incoming, archive, ipv4, ipv6, tor, i2p, core30, knots, bip110) = tokio::join!(
         db.get_total_nodes_count(),
         db.get_incoming_nodes_count(),
         db.get_archive_nodes_count(),
         db.get_ipv4_nodes_count(),
         db.get_ipv6_nodes_count(),
         db.get_tor_nodes_count(),
+        db.get_i2p_nodes_count(),
         db.get_core30_nodes_count(),
         db.get_knots_nodes_count(),
         db.get_bip110_nodes_count()
@@ -387,6 +389,7 @@ async fn get_stats(
         ipv4_nodes: ipv4.unwrap_or(0),
         ipv6_nodes: ipv6.unwrap_or(0),
         tor_nodes: tor.unwrap_or(0),
+        i2p_nodes: i2p.unwrap_or(0),
         core30_nodes: core30.unwrap_or(0),
         knots_nodes: knots.unwrap_or(0),
         bip110_nodes: bip110.unwrap_or(0),
