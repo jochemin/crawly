@@ -37,7 +37,7 @@ jobs:
         
     - name: Generate native project
       working-directory: ./mobile
-      run: npx expo prebuild --platform android
+      run: npx expo prebuild --platform android --clean --no-install
       
     - name: Build APK
       working-directory: ./mobile/android
