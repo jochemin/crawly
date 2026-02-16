@@ -3,7 +3,8 @@ import { View, Text, StyleSheet } from 'react-native';
 
 const BigStatCard = ({ title, value, change, changeLabel, color = '#F7931A' }) => {
   const isPositive = change >= 0;
-  const formattedValue = value?.toLocaleString() || '0';
+  // Formato compacto: sin separadores de miles para números grandes
+  const formattedValue = value?.toString() || '0';
   
   return (
     <View style={[styles.card, { borderLeftColor: color }]}>
