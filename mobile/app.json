@@ -44,13 +44,7 @@
         "expo-build-properties",
         {
           "android": {
-            "usesCleartextTraffic": true,
-            "enableProguardInReleaseBuilds": true,
-            "enableShrinkResourcesInReleaseBuilds": true,
-            "extraProguardRules": "-keep public class com.horcrux.svg.** { *; }",
-            "packagingOptions": {
-              "pickFirsts": ["**/libc++_shared.so"]
-            }
+            "usesCleartextTraffic": true
           }
         }
       ]

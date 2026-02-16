@@ -45,45 +45,71 @@ jobs:
         rm -rf android
         npx expo prebuild --platform android --clean --no-install
         
-        # INYECTAR FIRMA DE RELEASE
-        echo "Injecting signing configuration..."
-        sed -i '/signingConfigs {/a \        release {\n            storeFile file("crawly-release.keystore")\n            storePassword "crawly123"\n            keyAlias "crawly"\n            keyPassword "crawly123"\n        }' android/app/build.gradle
-        sed -i 's/signingConfig signingConfigs.debug/signingConfig signingConfigs.release/g' android/app/build.gradle
+        # 1. FIX SIZE: Configure architectures and minification in properties
+        echo "reactNativeArchitectures=arm64-v8a" >> android/gradle.properties
+        echo "android.enableMinifyInReleaseBuilds=true" >> android/gradle.properties
+        echo "android.enableShrinkResourcesInReleaseBuilds=true" >> android/gradle.properties
+        
+        # 2. FIX BUILD ERROR: Use Python to inject signing and force minify flags in build.gradle
+        python3 - <<EOF
+        import os
+        path = 'android/app/build.gradle'
+        with open(path, 'r') as f:
+            content = f.read()
+        
+        # Inject signing config
+        signing_block = """
+            release {
+                storeFile file("crawly-release.keystore")
+                storePassword "crawly123"
+                keyAlias "crawly"
+                keyPassword "crawly123"
+            }
+        """
+        if 'signingConfigs {' in content:
+            content = content.replace('signingConfigs {', 'signingConfigs {' + signing_block)
+        
+        # Force signingConfig and minify flags in release build type
+        import re
+        release_pattern = r'release\s*\{.*?\}'
+        release_block = """
+                release {
+                    signingConfig signingConfigs.release
+                    minifyEnabled true
+                    shrinkResources true
+                    proguardFiles getDefaultProguardFile("proguard-android.txt"), "proguard-rules.pro"
+                }
+        """
+        content = re.sub(release_pattern, release_block, content, flags=re.DOTALL)
+        
+        with open(path, 'w') as f:
+            f.write(content)
+        EOF
+        
+        # 3. FIX ICON: Bruteforce replace all launcher icons
+        echo "Replacing all launcher icons with assets/icon.png..."
         cp crawly-release.keystore android/app/
         
-        # FIX SHRINK RESOURCES ERROR (FORZADO MANUAL)
-        echo "Forcing minification and shrinking..."
-        # Buscamos la línea de minifyEnabled y la forzamos a true
-        sed -i 's/minifyEnabled .*/minifyEnabled true/g' android/app/build.gradle
-        # Buscamos la línea de shrinkResources y la forzamos a true
-        sed -i 's/shrinkResources .*/shrinkResources true/g' android/app/build.gradle
-        
-        # FORCE SIZE REDUCTION
-        echo "Configuring architecture split for size optimization..."
-        echo "reactNativeArchitectures=arm64-v8a" >> android/gradle.properties
-        
-        # FORZAR ICONOS
-        echo "Replacing icon files..."
         for dir in android/app/src/main/res/mipmap-*; do
-          cp assets/icon.png "$dir/ic_launcher.png" || true
-          cp assets/icon.png "$dir/ic_launcher_round.png" || true
-          rm -f "$dir/ic_launcher.webp" || true
-          rm -f "$dir/ic_launcher_round.webp" || true
-          rm -f "$dir/ic_launcher_foreground.png" || true
-          rm -f "$dir/ic_launcher_foreground.webp" || true
-          cp assets/icon.png "$dir/ic_launcher_foreground.png" || true
+          # Remove everything ic_launcher related
+          rm -f "\$dir"/ic_launcher*
+          # Copy our icon as the only launcher icon
+          cp assets/icon.png "\$dir/ic_launcher.png"
+          cp assets/icon.png "\$dir/ic_launcher_round.png"
+          cp assets/icon.png "\$dir/ic_launcher_foreground.png"
         done
+        
+        # Clear any xml launcher that might conflict
+        rm -rf android/app/src/main/res/mipmap-anydpi-v26
       
     - name: Build Signed APK
       working-directory: ./mobile/android
-      run: |
-        ./gradlew assembleRelease \
-          -PenableSeparateBuildPerCPUArchitecture=true
+      run: ./gradlew assembleRelease
       
     - name: Verify APK
       working-directory: ./mobile/android
       run: |
-        echo "Build result files:"
+        echo "Build result files (should be small):"
         ls -lh app/build/outputs/apk/release/
         
     - name: Upload APK as artifact (Test Build)
