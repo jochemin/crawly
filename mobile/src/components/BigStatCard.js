@@ -8,7 +8,7 @@ const BigStatCard = ({ title, value, change, changeLabel, color = '#F7931A' }) =
   return (
     <View style={[styles.card, { borderLeftColor: color }]}>
       <Text style={styles.title}>{title}</Text>
-      <Text style={styles.value}>{formattedValue}</Text>
+      <Text style={styles.value} numberOfLines={1} adjustsFontSizeToFit={true}>{formattedValue}</Text>
       {change !== undefined && (
         <View style={styles.changeContainer}>
           <Text style={[
@@ -48,7 +48,7 @@ const styles = StyleSheet.create({
   },
   value: {
     color: '#FFF',
-    fontSize: 32,
+    fontSize: 28,
     fontWeight: 'bold',
     marginBottom: 8,
   },
