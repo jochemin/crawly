@@ -56,9 +56,13 @@ jobs:
         sed -i 's/minifyEnabled enableMinifyInReleaseBuilds/minifyEnabled true/g' android/app/build.gradle
         sed -i 's/shrinkResources enableShrinkResourcesInReleaseBuilds/shrinkResources true/g' android/app/build.gradle
         
-        # FORZAR ICONOS MANUALMENTE (Eliminando duplicados webp para evitar error de compilación)
+        # FORZAR ICONOS MANUALMENTE
         echo "Forcing icons into native resources..."
-        find android/app/src/main/res -name "ic_launcher*.webp" -delete
+        # Eliminar configuraciones de iconos adaptativos que causan errores si faltan recursos
+        rm -rf android/app/src/main/res/mipmap-anydpi-v26
+        
+        # Limpiar cualquier rastro de iconos antiguos
+        find android/app/src/main/res -name "ic_launcher*" -delete
         
         mkdir -p android/app/src/main/res/mipmap-hdpi
         mkdir -p android/app/src/main/res/mipmap-mdpi
