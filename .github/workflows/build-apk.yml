@@ -45,19 +45,25 @@ jobs:
         rm -rf android
         npx expo prebuild --platform android --clean --no-install
         
-        # INYECTAR FIRMA DE RELEASE (FIX DE SEGURIDAD)
+        # INYECTAR FIRMA DE RELEASE
         echo "Injecting signing configuration..."
         sed -i '/signingConfigs {/a \        release {\n            storeFile file("crawly-release.keystore")\n            storePassword "crawly123"\n            keyAlias "crawly"\n            keyPassword "crawly123"\n        }' android/app/build.gradle
         sed -i 's/signingConfig signingConfigs.debug/signingConfig signingConfigs.release/g' android/app/build.gradle
         cp crawly-release.keystore android/app/
         
-        # FORCE SIZE REDUCTION (FIX DE TAMAÑO)
+        # FIX SHRINK RESOURCES ERROR (FORZADO MANUAL)
+        echo "Forcing minification and shrinking..."
+        # Buscamos la línea de minifyEnabled y la forzamos a true
+        sed -i 's/minifyEnabled .*/minifyEnabled true/g' android/app/build.gradle
+        # Buscamos la línea de shrinkResources y la forzamos a true
+        sed -i 's/shrinkResources .*/shrinkResources true/g' android/app/build.gradle
+        
+        # FORCE SIZE REDUCTION
         echo "Configuring architecture split for size optimization..."
         echo "reactNativeArchitectures=arm64-v8a" >> android/gradle.properties
         
-        # FORZAR ICONOS (REEMPLAZO SIN BORRAR METADATOS)
+        # FORZAR ICONOS
         echo "Replacing icon files..."
-        # Reemplazamos todos los archivos de imagen ic_launcher tanto png como webp
         for dir in android/app/src/main/res/mipmap-*; do
           cp assets/icon.png "$dir/ic_launcher.png" || true
           cp assets/icon.png "$dir/ic_launcher_round.png" || true
@@ -65,13 +71,14 @@ jobs:
           rm -f "$dir/ic_launcher_round.webp" || true
           rm -f "$dir/ic_launcher_foreground.png" || true
           rm -f "$dir/ic_launcher_foreground.webp" || true
-          # Para iconos adaptativos, usamos el cangrejo como foreground
           cp assets/icon.png "$dir/ic_launcher_foreground.png" || true
         done
       
     - name: Build Signed APK
       working-directory: ./mobile/android
-      run: ./gradlew assembleRelease
+      run: |
+        ./gradlew assembleRelease \
+          -PenableSeparateBuildPerCPUArchitecture=true
       
     - name: Verify APK
       working-directory: ./mobile/android
