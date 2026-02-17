@@ -6,7 +6,7 @@ import ProtocolDistribution from '../components/ProtocolDistribution';
 import SoftwareClients from '../components/SoftwareClients';
 import ChartCard from '../components/ChartCard';
 import SoftwareHistoryChart from '../components/SoftwareHistoryChart';
-import { fetchStats, fetchHistoricalStats, fetchIncomingStats, fetchSoftwareStats } from '../services/api';
+import { fetchStats, fetchHistoricalStats, fetchIncomingStats, fetchSoftwareStats, fetchSoftwareHistory } from '../services/api';
 
 const DashboardScreen = ({ navigation }) => {
   const [stats, setStats] = useState(null);
@@ -45,21 +45,9 @@ const DashboardScreen = ({ navigation }) => {
     return await fetchHistoricalStats(range);
   };
 
-  // Función mock para software history (hasta tener el endpoint real)
+  // Función para cargar historial de software con datos reales
   const loadSoftwareHistory = async (range) => {
-    // Por ahora devolvemos datos simulados basados en softwareData
-    const historyData = await fetchHistoricalStats(range);
-    
-    // Generar datos simulados para cada software top
-    const topSoftware = softwareData.slice(0, 10);
-    const timestamps = historyData.map(h => h.snapshot_time);
-    
-    const software = topSoftware.map((sw, index) => ({
-      name: sw.soft || 'Unknown',
-      counts: historyData.map(() => Math.floor(Math.random() * sw.node_count * 0.5) + Math.floor(sw.node_count * 0.5))
-    }));
-    
-    return { timestamps, software };
+    return await fetchSoftwareHistory(range);
   };
 
   if (loading) {

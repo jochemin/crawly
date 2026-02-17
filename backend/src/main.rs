@@ -96,6 +96,7 @@ async fn main() -> anyhow::Result<()> {
         .route("/api/nodes", get(get_recent_nodes_api))
         .route("/api/node/{address}", get(find_node_api))
         .route("/api/software_stats", get(get_software_stats))
+        .route("/api/software_history", get(get_software_history))
         .route("/api/incoming_stats", get(get_incoming_stats_api))
         .route("/api/stats/history", get(get_historical_stats))
         .route("/api/nodes/search", get(search_nodes_api))
@@ -678,6 +679,23 @@ async fn get_historical_stats(
         Err(e) => {
             tracing::error!("Fallo al obtener estadísticas históricas: {:?}", e);
             (axum::http::StatusCode::INTERNAL_SERVER_ERROR, Json(vec![]))
+        }
+    }
+}
+
+async fn get_software_history(
+    Query(params): Query<HistoryParams>,
+    axum::Extension(db): axum::Extension<Arc<db::Database>>,
+) -> impl axum::response::IntoResponse {
+    let range = params.range.unwrap_or_else(|| "24h".to_string());
+    match db.get_software_history_by_range(&range).await {
+        Ok(stats) => (axum::http::StatusCode::OK, Json(stats)),
+        Err(e) => {
+            tracing::error!("Fallo al obtener historial de software: {:?}", e);
+            (axum::http::StatusCode::INTERNAL_SERVER_ERROR, Json(serde_json::json!({
+                "timestamps": [],
+                "software": []
+            })))
         }
     }
 }
