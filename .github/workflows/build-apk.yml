@@ -45,26 +45,28 @@ jobs:
     - name: Generate native project
       working-directory: ./mobile
       env:
-        # Pasamos los secretos como variables de entorno al entorno de ejecución
         STORE_PWD: ${{ secrets.STOREPASSWORD }}
         KEY_PWD: ${{ secrets.KEYPASSWORD }}
+        KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }} # Tu nuevo secreto
       run: |
         rm -rf android
         npx expo prebuild --platform android --clean --no-install
         
-        # 1. Configuración de propiedades para optimizar tamaño
+        # 1. Decodificar el Keystore directamente en la carpeta android/app
+        echo $KEYSTORE_BASE64 | base64 -d > android/app/crawly-release.keystore
+        
+        # 2. Configuración de propiedades para optimizar tamaño
         echo "reactNativeArchitectures=arm64-v8a" >> android/gradle.properties
         echo "android.enableMinifyInReleaseBuilds=true" >> android/gradle.properties
         echo "android.enableShrinkResourcesInReleaseBuilds=true" >> android/gradle.properties
         echo "hermesEnabled=true" >> android/gradle.properties
         
-        # 2. Inyección de configuración de firma usando Secretos
+        # 3. Inyección de configuración de firma usando Python
         python3 - <<EOF
         import os
         import re
 
         path = 'android/app/build.gradle'
-        # Leemos los secretos desde las variables de entorno configuradas arriba
         store_password = os.environ.get('STORE_PWD')
         key_password = os.environ.get('KEY_PWD')
 
@@ -80,7 +82,6 @@ jobs:
             }}
         """
         
-        # Inyectamos el bloque de firma y forzamos optimizaciones
         content = re.sub(r'signingConfigs\s*\{', 'signingConfigs {' + signing_block, content)
         content = re.sub(r'enableSeparateBuildPerCPUArchitecture\s*=\s*.*', 'enableSeparateBuildPerCPUArchitecture = true', content)
         
@@ -100,8 +101,7 @@ jobs:
             f.write(content)
         EOF
         
-        # 3. Preparación de Keystore e iconos
-        cp crawly-release.keystore android/app/
+        # 4. Iconos (Bruteforce)
         for dir in android/app/src/main/res/mipmap-*; do
           if [ -d "$dir" ]; then
             rm -f "$dir"/ic_launcher*
