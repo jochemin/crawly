@@ -1,4 +1,4 @@
-name: Build Android APK (Test)
+name: Build Android APK & AAB (Test)
 
 on:
   workflow_dispatch:
@@ -21,59 +21,69 @@ jobs:
     - name: Checkout repository
       uses: actions/checkout@v4
       
-    - name: Setup Node.js
+    - name: Setup Node.js (with Cache)
       uses: actions/setup-node@v4
       with:
         node-version: '20'
+        cache: 'npm'
+        cache-dependency-path: ./mobile/package-lock.json
         
-    - name: Setup Java
+    - name: Setup Java (with Cache)
       uses: actions/setup-java@v4
       with:
         distribution: 'temurin'
         java-version: '17'
+        cache: 'gradle'
         
     - name: Setup Android SDK
       uses: android-actions/setup-android@v3
       
     - name: Install dependencies
       working-directory: ./mobile
-      run: npm install
+      run: npm ci
         
     - name: Generate native project
       working-directory: ./mobile
+      env:
+        # Pasamos los secretos como variables de entorno al entorno de ejecución
+        STORE_PWD: ${{ secrets.STOREPASSWORD }}
+        KEY_PWD: ${{ secrets.KEYPASSWORD }}
       run: |
         rm -rf android
         npx expo prebuild --platform android --clean --no-install
         
-        # 1. FIX SIZE: Configure properties
+        # 1. Configuración de propiedades para optimizar tamaño
         echo "reactNativeArchitectures=arm64-v8a" >> android/gradle.properties
         echo "android.enableMinifyInReleaseBuilds=true" >> android/gradle.properties
         echo "android.enableShrinkResourcesInReleaseBuilds=true" >> android/gradle.properties
         echo "hermesEnabled=true" >> android/gradle.properties
         
-        # 2. FIX BUILD ERROR: Aggressive Python injection
+        # 2. Inyección de configuración de firma usando Secretos
         python3 - <<EOF
         import os
         import re
+
         path = 'android/app/build.gradle'
+        # Leemos los secretos desde las variables de entorno configuradas arriba
+        store_password = os.environ.get('STORE_PWD')
+        key_password = os.environ.get('KEY_PWD')
+
         with open(path, 'r') as f:
             content = f.read()
         
-        # Inject signing config
-        signing_block = """
-            release {
+        signing_block = f"""
+            release {{
                 storeFile file("crawly-release.keystore")
-                storePassword "crawly123"
+                storePassword "{store_password}"
                 keyAlias "crawly"
-                keyPassword "crawly123"
-            }
+                keyPassword "{key_password}"
+            }}
         """
-        content = re.sub(r'signingConfigs\s*\{', 'signingConfigs {' + signing_block, content)
         
-        # FORCE SPLIT (Aggressive regex)
+        # Inyectamos el bloque de firma y forzamos optimizaciones
+        content = re.sub(r'signingConfigs\s*\{', 'signingConfigs {' + signing_block, content)
         content = re.sub(r'enableSeparateBuildPerCPUArchitecture\s*=\s*.*', 'enableSeparateBuildPerCPUArchitecture = true', content)
         
-        # FORCE RELEASE CONFIG (Aggressive regex)
         release_block = """
                 release {
                     signingConfig signingConfigs.release
@@ -90,7 +100,7 @@ jobs:
             f.write(content)
         EOF
         
-        # 3. FIX ICON: Bruteforce replace all launcher icons
+        # 3. Preparación de Keystore e iconos
         cp crawly-release.keystore android/app/
         for dir in android/app/src/main/res/mipmap-*; do
           if [ -d "$dir" ]; then
@@ -102,19 +112,20 @@ jobs:
         done
         rm -rf android/app/src/main/res/mipmap-anydpi-v26
       
-    - name: Build Signed APK
+    - name: Build Signed APK & AAB
       working-directory: ./mobile/android
-      run: ./gradlew assembleRelease
-      
-    - name: Verify APK
-      working-directory: ./mobile/android
-      run: |
-        echo "Check build artifacts:"
-        find app/build/outputs/apk/release/ -name "*.apk" -exec ls -lh {} +
+      run: ./gradlew assembleRelease bundleRelease
         
-    - name: Upload APK as artifact (Test Build)
+    - name: Upload APK as artifact
       if: "!startsWith(github.ref, 'refs/tags/')"
       uses: actions/upload-artifact@v4
       with:
-        name: crawly-apk-test
+        name: crawly-v${{ github.event.inputs.version || 'dev' }}-apk
         path: ./mobile/android/app/build/outputs/apk/release/*.apk
+
+    - name: Upload AAB (Bundle) as artifact
+      if: "!startsWith(github.ref, 'refs/tags/')"
+      uses: actions/upload-artifact@v4
+      with:
+        name: crawly-v${{ github.event.inputs.version || 'dev' }}-aab
+        path: ./mobile/android/app/build/outputs/bundle/release/*.aab
