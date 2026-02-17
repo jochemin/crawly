@@ -317,9 +317,8 @@ impl Database {
         Ok(count)
     }
     pub async fn get_recent_nodes(&self, limit: i64, offset: i64) -> Result<Vec<NodeInfo>> {
-        let nodes = sqlx::query_as!(
-            NodeInfo,
-            "SELECT address, soft, country, detected, bip110_signal
+        let records = sqlx::query!(
+            "SELECT address, soft, country, city, isp, detected, added, incoming, bip110_signal
             FROM bnetwork
             WHERE scanned IS NOT NULL
             ORDER BY scanned DESC
@@ -330,6 +329,21 @@ impl Database {
         .fetch_all(&self.0)
         .await
         .context("Fallo al obtener nodos recientes")?;
+
+        let nodes = records
+            .into_iter()
+            .map(|r| NodeInfo {
+                address: r.address,
+                soft: r.soft,
+                country: r.country,
+                city: r.city,
+                isp: r.isp,
+                detected: r.detected,
+                added: r.added,
+                incoming: r.incoming,
+                bip110_signal: r.bip110_signal,
+            })
+            .collect();
 
         Ok(nodes)
     }
