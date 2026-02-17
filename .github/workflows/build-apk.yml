@@ -129,3 +129,21 @@ jobs:
       with:
         name: crawly-v${{ github.event.inputs.version || 'dev' }}-aab
         path: ./mobile/android/app/build/outputs/bundle/release/*.aab
+
+    - name: Create Release
+      if: startsWith(github.ref, 'refs/tags/')
+      uses: softprops/action-gh-release@v1
+      with:
+        files: |
+          ./mobile/android/app/build/outputs/apk/release/*.apk
+          ./mobile/android/app/build/outputs/bundle/release/*.aab
+        name: Crawly ${{ github.ref_name }}
+        body: |
+          ## Crawly v${{ github.ref_name }}
+          - Iconos corregidos.
+          - Tamaño optimizado (~20MB).
+          - Incluye APK y AAB.
+        draft: false
+        prerelease: false
+      env:
+        GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
