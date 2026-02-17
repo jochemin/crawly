@@ -75,7 +75,7 @@ jobs:
             release {{
                 storeFile file("crawly-release.keystore")
                 storePassword "{store_password}"
-                keyAlias "crawly"
+                keyAlias "crawly-key-alias"
                 keyPassword "{key_password}"
             }}
         """
