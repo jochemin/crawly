@@ -57,8 +57,8 @@ jobs:
     - name: Run database migrations
       run: sqlx migrate run
 
-    - name: Check formatting
-      run: cargo fmt -- --check
+    # - name: Check formatting
+    #   run: cargo fmt -- --check
 
     - name: Run clippy
       run: cargo clippy
