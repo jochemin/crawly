@@ -889,61 +889,48 @@ impl Database {
             .await
             .context("Fallo al obtener historial de software")?;
 
+        if rows.is_empty() {
+            return Ok(serde_json::json!({
+                "timestamps": [],
+                "software": []
+            }));
+        }
+
         let timestamps: Vec<String> = rows
             .iter()
             .map(|(ts, _)| ts.to_rfc3339())
             .collect();
 
-        // Procesar top_software para cada timestamp
-        // El formato de top_software es: [{"client": "...", "count": N}, ...]
-        let mut software_map: std::collections::HashMap<String, Vec<i64>> = std::collections::HashMap::new();
-
+        // Collect all unique software names first
+        let mut all_software: std::collections::HashSet<String> = std::collections::HashSet::new();
         for (_, top_sw) in &rows {
-            if let Some(sw_list) = top_sw {
-                // Get all software names for this timestamp
-                let current_software: std::collections::HashSet<String> = if let Some(arr) = sw_list.as_array() {
-                    arr.iter()
-                        .filter_map(|item| item.get("client").and_then(|c| c.as_str()).map(|s| s.to_string()))
-                        .collect()
-                } else {
-                    std::collections::HashSet::new()
-                };
-
-                // Update counts for each known software
-                for (name, counts) in software_map.iter_mut() {
-                    if let Some(arr) = sw_list.as_array() {
-                        let count = arr
-                            .iter()
-                            .find(|item| item.get("client").and_then(|c| c.as_str()) == Some(name))
-                            .and_then(|item| item.get("count").and_then(|c| c.as_i64()))
-                            .unwrap_or(0);
-                        counts.push(count);
-                    } else {
-                        counts.push(0);
-                    }
-                }
-
-                // Add new software not yet in map
-                if let Some(arr) = sw_list.as_array() {
-                    for item in arr {
-                        if let Some(name) = item.get("client").and_then(|c| c.as_str()) {
-                            if !software_map.contains_key(name) {
-                                // Initialize with zeros for previous timestamps
-                                let mut counts = vec![0i64; timestamps.len() - 1];
-                                let count = item.get("count").and_then(|c| c.as_i64()).unwrap_or(0);
-                                counts.push(count);
-                                software_map.insert(name.to_string(), counts);
-                            }
-                        }
+            if let Some(arr) = top_sw.as_ref().and_then(|v| v.as_array()) {
+                for item in arr {
+                    if let Some(name) = item.get("soft").and_then(|s| s.as_str()) {
+                        all_software.insert(name.to_string());
                     }
                 }
             }
         }
 
-        // Convert to final format
-        let software: Vec<serde_json::Value> = software_map
+        // Build counts for each software across all timestamps
+        let software: Vec<serde_json::Value> = all_software
             .into_iter()
-            .map(|(name, counts)| {
+            .map(|name| {
+                let counts: Vec<i64> = rows
+                    .iter()
+                    .map(|(_, top_sw)| {
+                        if let Some(arr) = top_sw.as_ref().and_then(|v| v.as_array()) {
+                            arr.iter()
+                                .find(|item| item.get("soft").and_then(|s| s.as_str()) == Some(&name))
+                                .and_then(|item| item.get("node_count").and_then(|c| c.as_i64()))
+                                .unwrap_or(0)
+                        } else {
+                            0
+                        }
+                    })
+                    .collect();
+                
                 serde_json::json!({
                     "name": name,
                     "counts": counts
