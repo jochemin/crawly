@@ -884,7 +884,8 @@ impl Database {
             interval, filter_condition
         );
 
-        let rows = sqlx::query_as::<_, (chrono::DateTime<chrono::Utc>, Option<serde_json::Value>)>(&query)
+        // Use a simple struct to match the query result
+        let rows = sqlx::query_as::<_, HourlyStat>(&query)
             .fetch_all(&self.0)
             .await
             .context("Fallo al obtener historial de software")?;
@@ -898,16 +899,18 @@ impl Database {
 
         let timestamps: Vec<String> = rows
             .iter()
-            .map(|(ts, _)| ts.to_rfc3339())
+            .map(|row| row.snapshot_time.to_rfc3339())
             .collect();
 
         // Collect all unique software names first
         let mut all_software: std::collections::HashSet<String> = std::collections::HashSet::new();
-        for (_, top_sw) in &rows {
-            if let Some(arr) = top_sw.as_ref().and_then(|v| v.as_array()) {
-                for item in arr {
-                    if let Some(name) = item.get("soft").and_then(|s| s.as_str()) {
-                        all_software.insert(name.to_string());
+        for row in &rows {
+            if let Some(ref top_sw) = row.top_software {
+                if let Some(arr) = top_sw.as_array() {
+                    for item in arr {
+                        if let Some(name) = item.get("soft").and_then(|s| s.as_str()) {
+                            all_software.insert(name.to_string());
+                        }
                     }
                 }
             }
@@ -919,12 +922,16 @@ impl Database {
             .map(|name| {
                 let counts: Vec<i64> = rows
                     .iter()
-                    .map(|(_, top_sw)| {
-                        if let Some(arr) = top_sw.as_ref().and_then(|v| v.as_array()) {
-                            arr.iter()
-                                .find(|item| item.get("soft").and_then(|s| s.as_str()) == Some(&name))
-                                .and_then(|item| item.get("node_count").and_then(|c| c.as_i64()))
-                                .unwrap_or(0)
+                    .map(|row| {
+                        if let Some(ref top_sw) = row.top_software {
+                            if let Some(arr) = top_sw.as_array() {
+                                arr.iter()
+                                    .find(|item| item.get("soft").and_then(|s| s.as_str()) == Some(&name))
+                                    .and_then(|item| item.get("node_count").and_then(|c| c.as_i64()))
+                                    .unwrap_or(0)
+                            } else {
+                                0
+                            }
                         } else {
                             0
                         }
