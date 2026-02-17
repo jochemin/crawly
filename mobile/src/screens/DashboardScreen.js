@@ -1,14 +1,11 @@
 import React, { useEffect, useState } from 'react';
 import { View, Text, StyleSheet, ScrollView, RefreshControl, ActivityIndicator, Dimensions, Image } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { LineChart } from 'react-native-chart-kit';
 import BigStatCard from '../components/BigStatCard';
-import TimeFilter from '../components/TimeFilter';
 import ProtocolDistribution from '../components/ProtocolDistribution';
 import SoftwareClients from '../components/SoftwareClients';
+import ChartCard from '../components/ChartCard';
 import { fetchStats, fetchHistoricalStats, fetchIncomingStats, fetchSoftwareStats } from '../services/api';
-
-const screenWidth = Dimensions.get('window').width;
 
 const DashboardScreen = ({ navigation }) => {
   const [stats, setStats] = useState(null);
@@ -16,13 +13,12 @@ const DashboardScreen = ({ navigation }) => {
   const [softwareData, setSoftwareData] = useState([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
-  const [timeRange, setTimeRange] = useState('24h');
 
-  const loadData = async (range = '24h') => {
+  const loadData = async () => {
     try {
       const [statsData, historyData, incomingData, softwareStats] = await Promise.all([
         fetchStats(),
-        fetchHistoricalStats(range),
+        fetchHistoricalStats('all'),
         fetchIncomingStats(),
         fetchSoftwareStats()
       ]);
@@ -38,12 +34,12 @@ const DashboardScreen = ({ navigation }) => {
   };
 
   useEffect(() => {
-    loadData(timeRange);
-  }, [timeRange]);
+    loadData();
+  }, []);
 
   const onRefresh = () => {
     setRefreshing(true);
-    loadData(timeRange);
+    loadData();
   };
 
   if (loading) {
@@ -58,19 +54,7 @@ const DashboardScreen = ({ navigation }) => {
     ipv4: stats?.ipv4_nodes || 0,
     ipv6: stats?.ipv6_nodes || 0,
     tor: stats?.tor_nodes || 0,
-    i2p: stats?.i2p_nodes || 0, // TODO: Backend needs to add i2p_nodes to /api/stats
-  };
-
-  const chartData = {
-    labels: history.slice(-7).map((h, i) => {
-      const date = new Date(h.snapshot_time);
-      return `${date.getDate()}/${date.getMonth() + 1}`;
-    }),
-    datasets: [{
-      data: history.slice(-7).map(h => h.incoming_nodes || 0),
-      color: () => '#F7931A',
-      strokeWidth: 2
-    }]
+    i2p: stats?.i2p_nodes || 0,
   };
 
   return (
@@ -88,8 +72,6 @@ const DashboardScreen = ({ navigation }) => {
             <Text style={styles.subtitle}>Bitcoin Network Monitor</Text>
           </View>
         </View>
-
-        <TimeFilter value={timeRange} onChange={setTimeRange} />
 
         <View style={styles.statsRow}>
           <BigStatCard
@@ -124,33 +106,26 @@ const DashboardScreen = ({ navigation }) => {
 
         <SoftwareClients data={softwareData} />
 
-        <View style={styles.chartCard}>
-          <Text style={styles.chartTitle}>Listening Nodes History</Text>
-          {history.length > 0 ? (
-            <LineChart
-              data={chartData}
-              width={screenWidth - 64}
-              height={180}
-              chartConfig={{
-                backgroundColor: '#1F4068',
-                backgroundGradientFrom: '#1F4068',
-                backgroundGradientTo: '#1F4068',
-                decimalPlaces: 0,
-                color: () => '#F7931A',
-                labelColor: () => '#888',
-                style: { borderRadius: 16 },
-                propsForDots: { r: 4, strokeWidth: 2, stroke: '#F7931A' }
-              }}
-              bezier
-              withDots={false}
-              withShadow={false}
-              withInnerLines={false}
-              style={{ borderRadius: 16, marginVertical: 8 }}
-            />
-          ) : (
-            <Text style={styles.noData}>No historical data</Text>
-          )}
-        </View>
+        <ChartCard
+          title="Listening Nodes History"
+          data={history}
+          dataKey="incoming_nodes"
+          color="#F7931A"
+        />
+
+        <ChartCard
+          title="Total Nodes History"
+          data={history}
+          dataKey="total_nodes"
+          color="#4CAF50"
+        />
+
+        <ChartCard
+          title="Node Software History"
+          data={history}
+          dataKey="archive_nodes"
+          color="#2196F3"
+        />
       </ScrollView>
     </SafeAreaView>
   );
@@ -217,24 +192,6 @@ const styles = StyleSheet.create({
     color: '#FFF',
     fontSize: 24,
     fontWeight: 'bold',
-  },
-  chartCard: {
-    backgroundColor: '#1F4068',
-    borderRadius: 16,
-    padding: 20,
-    margin: 16,
-    elevation: 4,
-  },
-  chartTitle: {
-    color: '#FFF',
-    fontSize: 18,
-    fontWeight: 'bold',
-    marginBottom: 12,
-  },
-  noData: {
-    color: '#888',
-    textAlign: 'center',
-    padding: 20,
   },
 });
 

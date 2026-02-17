@@ -11,7 +11,11 @@ pub struct NodeInfo {
     pub address: String,
     pub soft: Option<String>,
     pub country: Option<String>,
+    pub city: Option<String>,
+    pub isp: Option<String>,
     pub detected: Option<chrono::DateTime<chrono::Utc>>,
+    pub added: Option<chrono::DateTime<chrono::Utc>>,
+    pub incoming: Option<bool>,
     pub bip110_signal: Option<bool>,
 }
 
@@ -330,9 +334,8 @@ impl Database {
         Ok(nodes)
     }
     pub async fn find_node_by_address(&self, address: &str) -> Result<Option<NodeInfo>> {
-        let node = sqlx::query_as!(
-            NodeInfo,
-            "SELECT address, soft, country, detected, bip110_signal
+        let record = sqlx::query!(
+            "SELECT address, soft, country, city, isp, detected, added, incoming, bip110_signal
             FROM bnetwork
             WHERE address = $1",
             address
@@ -341,7 +344,17 @@ impl Database {
         .await
         .context("Fallo al buscar nodo por dirección")?;
 
-        Ok(node)
+        Ok(record.map(|r| NodeInfo {
+            address: r.address,
+            soft: r.soft,
+            country: r.country,
+            city: r.city,
+            isp: r.isp,
+            detected: r.detected,
+            added: r.added,
+            incoming: r.incoming,
+            bip110_signal: r.bip110_signal,
+        }))
     }
 
     pub async fn get_archive_nodes_count(&self) -> Result<i64> {
@@ -803,9 +816,8 @@ impl Database {
 
     pub async fn search_nodes(&self, query: &str) -> Result<Vec<NodeInfo>> {
         let pattern = format!("%{}%", query);
-        let nodes = sqlx::query_as!(
-            NodeInfo,
-            "SELECT address, soft, country, detected, bip110_signal
+        let records = sqlx::query!(
+            "SELECT address, soft, country, city, isp, detected, added, incoming, bip110_signal
             FROM bnetwork
             WHERE address ILIKE $1 OR soft ILIKE $1
             ORDER BY detected DESC NULLS LAST
@@ -815,6 +827,21 @@ impl Database {
         .fetch_all(&self.0)
         .await
         .context("Fallo al buscar nodos")?;
+
+        let nodes = records
+            .into_iter()
+            .map(|r| NodeInfo {
+                address: r.address,
+                soft: r.soft,
+                country: r.country,
+                city: r.city,
+                isp: r.isp,
+                detected: r.detected,
+                added: r.added,
+                incoming: r.incoming,
+                bip110_signal: r.bip110_signal,
+            })
+            .collect();
 
         Ok(nodes)
     }
