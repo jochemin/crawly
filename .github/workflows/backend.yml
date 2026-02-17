@@ -67,7 +67,9 @@ jobs:
       run: cargo build --release
 
     - name: Generate SQLx offline data
-      run: cargo sqlx prepare -- --all-targets --all-features
+      run: |
+        cargo sqlx prepare -- --all-targets --all-features
+        ls -la .sqlx/  # Debug: verificar que se generó
 
     - name: Run tests
       run: cargo test --workspace -- --nocapture
@@ -83,7 +85,7 @@ jobs:
       uses: actions/upload-artifact@v4
       with:
         name: sqlx-offline-data
-        path: backend/.sqlx
+        path: backend/.sqlx/
         retention-days: 7
 
   docker:
@@ -98,7 +100,12 @@ jobs:
       uses: actions/download-artifact@v4
       with:
         name: sqlx-offline-data
-        path: backend/.sqlx
+        path: ./backend/.sqlx/
+
+    - name: Verify SQLx data
+      run: |
+        ls -la ./backend/.sqlx/ || echo "Directory not found"
+        find . -name "*.json" -path "*/.sqlx/*" | head -5
 
     - name: Set up Docker Buildx
       uses: docker/setup-buildx-action@v3
