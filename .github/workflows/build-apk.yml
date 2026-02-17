@@ -45,54 +45,45 @@ jobs:
         rm -rf android
         npx expo prebuild --platform android --clean --no-install
         
-        # 1. FIX SIZE: Configure architectures and minification in properties
+        # 1. FIX SIZE: Configure properties
         echo "reactNativeArchitectures=arm64-v8a" >> android/gradle.properties
         echo "android.enableMinifyInReleaseBuilds=true" >> android/gradle.properties
         echo "android.enableShrinkResourcesInReleaseBuilds=true" >> android/gradle.properties
         echo "hermesEnabled=true" >> android/gradle.properties
         
-        # 2. FIX BUILD ERROR: Use Python to inject signing and force minify flags in build.gradle
+        # 2. FIX BUILD ERROR: Aggressive Python injection
         python3 - <<EOF
         import os
         import re
         path = 'android/app/build.gradle'
-        if not os.path.exists(path):
-            print(f"Error: {path} not found")
-            exit(1)
-            
         with open(path, 'r') as f:
             content = f.read()
         
-        # Define the signing config block
+        # Inject signing config
         signing_block = """
-        release {
-            storeFile file("crawly-release.keystore")
-            storePassword "crawly123"
-            keyAlias "crawly"
-            keyPassword "crawly123"
-        }
+            release {
+                storeFile file("crawly-release.keystore")
+                storePassword "crawly123"
+                keyAlias "crawly"
+                keyPassword "crawly123"
+            }
         """
+        content = re.sub(r'signingConfigs\s*\{', 'signingConfigs {' + signing_block, content)
         
-        # Inject the release block into signingConfigs
-        if 'signingConfigs {' in content:
-            content = re.sub(r'(signingConfigs\s*\{)', r'\1' + signing_block, content)
+        # FORCE SPLIT (Aggressive regex)
+        content = re.sub(r'enableSeparateBuildPerCPUArchitecture\s*=\s*.*', 'enableSeparateBuildPerCPUArchitecture = true', content)
         
-        # Force splitting and minification settings
-        # Enable separate builds per architecture to reduce size
-        content = content.replace('enableSeparateBuildPerCPUArchitecture = false', 'enableSeparateBuildPerCPUArchitecture = true')
-        content = content.replace('enableSeparateBuildPerCPUArchitecture = findProperty', 'enableSeparateBuildPerCPUArchitecture = true //')
-        
-        release_build_type_block = """
-        release {
-            signingConfig signingConfigs.release
-            minifyEnabled true
-            shrinkResources true
-            proguardFiles getDefaultProguardFile("proguard-android.txt"), "proguard-rules.pro"
-        }
+        # FORCE RELEASE CONFIG (Aggressive regex)
+        release_block = """
+                release {
+                    signingConfig signingConfigs.release
+                    minifyEnabled true
+                    shrinkResources true
+                    proguardFiles getDefaultProguardFile("proguard-android.txt"), "proguard-rules.pro"
+                }
         """
-        
         content = re.sub(r'buildTypes\s*\{.*?release\s*\{.*?\}', 
-                         lambda m: m.group(0).split('release')[0] + release_build_type_block, 
+                         lambda m: m.group(0).split('release')[0] + release_block, 
                          content, flags=re.DOTALL)
         
         with open(path, 'w') as f:
@@ -100,23 +91,15 @@ jobs:
         EOF
         
         # 3. FIX ICON: Bruteforce replace all launcher icons
-        echo "Replacing all launcher icons with assets/icon.png..."
         cp crawly-release.keystore android/app/
-        
-        # Correctly iterate through mipmap directories and copy icons
         for dir in android/app/src/main/res/mipmap-*; do
           if [ -d "$dir" ]; then
-            echo "Processing directory: $dir"
-            # Remove everything ic_launcher related
             rm -f "$dir"/ic_launcher*
-            # Copy our icon as the only launcher icon
             cp assets/icon.png "$dir/ic_launcher.png"
             cp assets/icon.png "$dir/ic_launcher_round.png"
             cp assets/icon.png "$dir/ic_launcher_foreground.png"
           fi
         done
-        
-        # Clear any xml launcher that might conflict
         rm -rf android/app/src/main/res/mipmap-anydpi-v26
       
     - name: Build Signed APK
@@ -126,20 +109,8 @@ jobs:
     - name: Verify APK
       working-directory: ./mobile/android
       run: |
-        echo "Build result files (should be small):"
-        ls -lh app/build/outputs/apk/release/
-        
-    - name: Create Release
-      if: startsWith(github.ref, 'refs/tags/')
-      uses: softprops/action-gh-release@v1
-      with:
-        files: ./mobile/android/app/build/outputs/apk/release/*.apk
-        name: Crawly ${{ github.ref_name }}
-        body: "Automated release with fixed icons and reduced size."
-        draft: false
-        prerelease: false
-      env:
-        GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        echo "Check build artifacts:"
+        find app/build/outputs/apk/release/ -name "*.apk" -exec ls -lh {} +
         
     - name: Upload APK as artifact (Test Build)
       if: "!startsWith(github.ref, 'refs/tags/')"
