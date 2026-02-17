@@ -53,7 +53,12 @@ jobs:
         # 2. FIX BUILD ERROR: Use Python to inject signing and force minify flags in build.gradle
         python3 - <<EOF
         import os
+        import re
         path = 'android/app/build.gradle'
+        if not os.path.exists(path):
+            print(f"Error: {path} not found")
+            exit(1)
+            
         with open(path, 'r') as f:
             content = f.read()
         
@@ -70,7 +75,6 @@ jobs:
             content = content.replace('signingConfigs {', 'signingConfigs {' + signing_block)
         
         # Force signingConfig and minify flags in release build type
-        import re
         release_pattern = r'release\s*\{.*?\}'
         release_block = """
                 release {
@@ -90,13 +94,17 @@ jobs:
         echo "Replacing all launcher icons with assets/icon.png..."
         cp crawly-release.keystore android/app/
         
+        # Correctly iterate through mipmap directories and copy icons
         for dir in android/app/src/main/res/mipmap-*; do
-          # Remove everything ic_launcher related
-          rm -f "\$dir"/ic_launcher*
-          # Copy our icon as the only launcher icon
-          cp assets/icon.png "\$dir/ic_launcher.png"
-          cp assets/icon.png "\$dir/ic_launcher_round.png"
-          cp assets/icon.png "\$dir/ic_launcher_foreground.png"
+          if [ -d "$dir" ]; then
+            echo "Processing directory: $dir"
+            # Remove everything ic_launcher related
+            rm -f "$dir"/ic_launcher*
+            # Copy our icon as the only launcher icon
+            cp assets/icon.png "$dir/ic_launcher.png"
+            cp assets/icon.png "$dir/ic_launcher_round.png"
+            cp assets/icon.png "$dir/ic_launcher_foreground.png"
+          fi
         done
         
         # Clear any xml launcher that might conflict
