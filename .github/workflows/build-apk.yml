@@ -62,29 +62,39 @@ jobs:
         with open(path, 'r') as f:
             content = f.read()
         
-        # Inject signing config
+        # Define the signing config block
         signing_block = """
-            release {
-                storeFile file("crawly-release.keystore")
-                storePassword "crawly123"
-                keyAlias "crawly"
-                keyPassword "crawly123"
-            }
+        release {
+            storeFile file("crawly-release.keystore")
+            storePassword "crawly123"
+            keyAlias "crawly"
+            keyPassword "crawly123"
+        }
         """
-        if 'signingConfigs {' in content:
-            content = content.replace('signingConfigs {', 'signingConfigs {' + signing_block)
         
-        # Force signingConfig and minify flags in release build type
-        release_pattern = r'release\s*\{.*?\}'
-        release_block = """
-                release {
-                    signingConfig signingConfigs.release
-                    minifyEnabled true
-                    shrinkResources true
-                    proguardFiles getDefaultProguardFile("proguard-android.txt"), "proguard-rules.pro"
-                }
+        # Inject the release block into signingConfigs
+        if 'signingConfigs {' in content:
+            # We insert it right after the opening brace of signingConfigs
+            content = re.sub(r'(signingConfigs\s*\{)', r'\1' + signing_block, content)
+        
+        # Correctly update the release build type
+        # We need to ensure we're targeting the 'release' block inside 'buildTypes'
+        # The pattern looks for 'release {' and everything up to the next '}'
+        # and replaces it with a clean block that references our new signingConfig.
+        
+        release_build_type_block = """
+        release {
+            signingConfig signingConfigs.release
+            minifyEnabled true
+            shrinkResources true
+            proguardFiles getDefaultProguardFile("proguard-android.txt"), "proguard-rules.pro"
+        }
         """
-        content = re.sub(release_pattern, release_block, content, flags=re.DOTALL)
+        
+        # This regex is a bit more specific to target the release block inside buildTypes
+        content = re.sub(r'buildTypes\s*\{.*?release\s*\{.*?\}', 
+                         lambda m: m.group(0).split('release')[0] + release_build_type_block, 
+                         content, flags=re.DOTALL)
         
         with open(path, 'w') as f:
             f.write(content)
