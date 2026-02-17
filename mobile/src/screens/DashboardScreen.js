@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { View, Text, StyleSheet, ScrollView, RefreshControl, ActivityIndicator, Image } from 'react-native';
+import { View, Text, StyleSheet, ScrollView, RefreshControl, ActivityIndicator, Image, TouchableOpacity } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import BigStatCard from '../components/BigStatCard';
 import ProtocolDistribution from '../components/ProtocolDistribution';
@@ -122,6 +122,14 @@ const DashboardScreen = ({ navigation }) => {
           </View>
         </View>
 
+        {/* Botón Check Node */}
+        <TouchableOpacity 
+          style={styles.checkNodeButton}
+          onPress={() => navigation.navigate('CheckNode')}
+        >
+          <Text style={styles.checkNodeButtonText}>🔍 Check Node by Address</Text>
+        </TouchableOpacity>
+
         <ProtocolDistribution data={protocolData} />
 
         <SoftwareClients data={softwareData} />
@@ -208,6 +216,19 @@ const styles = StyleSheet.create({
   smallCardValue: {
     color: '#FFF',
     fontSize: 24,
+    fontWeight: 'bold',
+  },
+  checkNodeButton: {
+    backgroundColor: '#F7931A',
+    borderRadius: 16,
+    padding: 16,
+    marginHorizontal: 16,
+    marginVertical: 8,
+    alignItems: 'center',
+  },
+  checkNodeButtonText: {
+    color: '#1A1A2E',
+    fontSize: 16,
     fontWeight: 'bold',
   },
 });
