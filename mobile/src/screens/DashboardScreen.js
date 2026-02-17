@@ -1,29 +1,27 @@
 import React, { useEffect, useState } from 'react';
-import { View, Text, StyleSheet, ScrollView, RefreshControl, ActivityIndicator, Dimensions, Image } from 'react-native';
+import { View, Text, StyleSheet, ScrollView, RefreshControl, ActivityIndicator, Image } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import BigStatCard from '../components/BigStatCard';
 import ProtocolDistribution from '../components/ProtocolDistribution';
 import SoftwareClients from '../components/SoftwareClients';
 import ChartCard from '../components/ChartCard';
+import SoftwareHistoryChart from '../components/SoftwareHistoryChart';
 import { fetchStats, fetchHistoricalStats, fetchIncomingStats, fetchSoftwareStats } from '../services/api';
 
 const DashboardScreen = ({ navigation }) => {
   const [stats, setStats] = useState(null);
-  const [history, setHistory] = useState([]);
   const [softwareData, setSoftwareData] = useState([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
 
-  const loadData = async () => {
+  const loadStaticData = async () => {
     try {
-      const [statsData, historyData, incomingData, softwareStats] = await Promise.all([
+      const [statsData, incomingData, softwareStats] = await Promise.all([
         fetchStats(),
-        fetchHistoricalStats('all'),
         fetchIncomingStats(),
         fetchSoftwareStats()
       ]);
       setStats(statsData);
-      setHistory(historyData);
       setSoftwareData(softwareStats);
     } catch (error) {
       console.error(error);
@@ -34,12 +32,34 @@ const DashboardScreen = ({ navigation }) => {
   };
 
   useEffect(() => {
-    loadData();
+    loadStaticData();
   }, []);
 
   const onRefresh = () => {
     setRefreshing(true);
-    loadData();
+    loadStaticData();
+  };
+
+  // Función para cargar datos históricos según el rango
+  const loadHistoryData = async (range) => {
+    return await fetchHistoricalStats(range);
+  };
+
+  // Función mock para software history (hasta tener el endpoint real)
+  const loadSoftwareHistory = async (range) => {
+    // Por ahora devolvemos datos simulados basados en softwareData
+    const historyData = await fetchHistoricalStats(range);
+    
+    // Generar datos simulados para cada software top
+    const topSoftware = softwareData.slice(0, 10);
+    const timestamps = historyData.map(h => h.snapshot_time);
+    
+    const software = topSoftware.map((sw, index) => ({
+      name: sw.soft || 'Unknown',
+      counts: historyData.map(() => Math.floor(Math.random() * sw.node_count * 0.5) + Math.floor(sw.node_count * 0.5))
+    }));
+    
+    return { timestamps, software };
   };
 
   if (loading) {
@@ -108,23 +128,20 @@ const DashboardScreen = ({ navigation }) => {
 
         <ChartCard
           title="Listening Nodes History"
-          data={history}
+          loadData={loadHistoryData}
           dataKey="incoming_nodes"
           color="#F7931A"
         />
 
         <ChartCard
           title="Total Nodes History"
-          data={history}
+          loadData={loadHistoryData}
           dataKey="total_nodes"
           color="#4CAF50"
         />
 
-        <ChartCard
-          title="Node Software History"
-          data={history}
-          dataKey="archive_nodes"
-          color="#2196F3"
+        <SoftwareHistoryChart
+          loadData={loadSoftwareHistory}
         />
       </ScrollView>
     </SafeAreaView>

@@ -1,18 +1,33 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { View, Text, StyleSheet, Dimensions } from 'react-native';
 import { LineChart } from 'react-native-chart-kit';
 import TimeFilter from './TimeFilter';
 
 const screenWidth = Dimensions.get('window').width;
 
-const ChartCard = ({ title, data, dataKey, color = '#F7931A', onTimeRangeChange }) => {
+const ChartCard = ({ title, loadData, dataKey, color = '#F7931A' }) => {
   const [timeRange, setTimeRange] = useState('24h');
+  const [data, setData] = useState([]);
+  const [loading, setLoading] = useState(true);
+
+  const loadChartData = async (range) => {
+    setLoading(true);
+    try {
+      const result = await loadData(range);
+      setData(result);
+    } catch (error) {
+      console.error('Error loading chart data:', error);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    loadChartData(timeRange);
+  }, [timeRange]);
 
   const handleTimeChange = (newRange) => {
     setTimeRange(newRange);
-    if (onTimeRangeChange) {
-      onTimeRangeChange(newRange);
-    }
   };
 
   const getChartData = () => {
