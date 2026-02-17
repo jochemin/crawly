@@ -49,6 +49,7 @@ jobs:
         echo "reactNativeArchitectures=arm64-v8a" >> android/gradle.properties
         echo "android.enableMinifyInReleaseBuilds=true" >> android/gradle.properties
         echo "android.enableShrinkResourcesInReleaseBuilds=true" >> android/gradle.properties
+        echo "hermesEnabled=true" >> android/gradle.properties
         
         # 2. FIX BUILD ERROR: Use Python to inject signing and force minify flags in build.gradle
         python3 - <<EOF
@@ -74,13 +75,12 @@ jobs:
         
         # Inject the release block into signingConfigs
         if 'signingConfigs {' in content:
-            # We insert it right after the opening brace of signingConfigs
             content = re.sub(r'(signingConfigs\s*\{)', r'\1' + signing_block, content)
         
-        # Correctly update the release build type
-        # We need to ensure we're targeting the 'release' block inside 'buildTypes'
-        # The pattern looks for 'release {' and everything up to the next '}'
-        # and replaces it with a clean block that references our new signingConfig.
+        # Force splitting and minification settings
+        # Enable separate builds per architecture to reduce size
+        content = content.replace('enableSeparateBuildPerCPUArchitecture = false', 'enableSeparateBuildPerCPUArchitecture = true')
+        content = content.replace('enableSeparateBuildPerCPUArchitecture = findProperty', 'enableSeparateBuildPerCPUArchitecture = true //')
         
         release_build_type_block = """
         release {
@@ -91,7 +91,6 @@ jobs:
         }
         """
         
-        # This regex is a bit more specific to target the release block inside buildTypes
         content = re.sub(r'buildTypes\s*\{.*?release\s*\{.*?\}', 
                          lambda m: m.group(0).split('release')[0] + release_build_type_block, 
                          content, flags=re.DOTALL)
@@ -129,6 +128,18 @@ jobs:
       run: |
         echo "Build result files (should be small):"
         ls -lh app/build/outputs/apk/release/
+        
+    - name: Create Release
+      if: startsWith(github.ref, 'refs/tags/')
+      uses: softprops/action-gh-release@v1
+      with:
+        files: ./mobile/android/app/build/outputs/apk/release/*.apk
+        name: Crawly ${{ github.ref_name }}
+        body: "Automated release with fixed icons and reduced size."
+        draft: false
+        prerelease: false
+      env:
+        GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         
     - name: Upload APK as artifact (Test Build)
       if: "!startsWith(github.ref, 'refs/tags/')"
