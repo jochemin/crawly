@@ -94,16 +94,7 @@ jobs:
       run: |
         echo "Contents of ./backend:"
         ls -la ./backend/
-        echo ""
-        echo "Creating target/release directory structure"
-        mkdir -p ./backend/target/release
-        mv ./backend/bnetwork ./backend/target/release/bnetwork 2>/dev/null || echo "File already in place or not found"
-        echo ""
-        echo "Final structure:"
-        ls -la ./backend/target/release/
-
-    - name: Make binary executable
-      run: chmod +x ./backend/target/release/bnetwork
+        chmod +x ./backend/bnetwork
 
     - name: Set up Docker Buildx
       uses: docker/setup-buildx-action@v3

@@ -1,5 +1,5 @@
 # Dockerfile for CI - uses pre-compiled binary
-# This Dockerfile expects the binary to be already built and available at target/release/bnetwork
+# Place 'bnetwork' binary in the same directory as this Dockerfile
 
 FROM debian:bookworm-slim
 
@@ -17,14 +17,14 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 RUN groupadd -r appgroup -g 1000 && \
     useradd -r -u 1000 -g appgroup -s /sbin/nologin -d /app appuser
 
-# Copy pre-compiled binary
-COPY target/release/bnetwork /usr/local/bin/bnetwork
+# Copy pre-compiled binary (expected to be in build context root)
+COPY bnetwork /usr/local/bin/bnetwork
 
 # Copy migrations
 COPY migrations ./migrations
 
 # Set ownership
-RUN chown -R appuser:appgroup /app
+RUN chown -R appuser:appgroup /app /usr/local/bin/bnetwork
 
 # Switch to non-root user
 USER appuser
