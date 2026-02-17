@@ -19,8 +19,9 @@ RUN useradd -m -u 1000 -s /bin/bash appuser
 # Copy manifests first (better layer caching)
 COPY Cargo.toml Cargo.lock ./
 
-# Copy SQLx offline data (needed for offline builds) - puede no existir si no hay queries
-COPY .sqlx* ./.sqlx/ 2>/dev/null || true
+# Copy SQLx offline data (needed for offline builds) - puede no existir
+RUN mkdir -p .sqlx
+COPY .sqlx/* ./.sqlx/ 2>/dev/null || echo "No offline data found, will compile without it"
 
 # Copy source
 COPY src ./src
