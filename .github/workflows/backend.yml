@@ -88,7 +88,19 @@ jobs:
       uses: actions/download-artifact@v4
       with:
         name: bnetwork-binary
-        path: ./backend/target/release/
+        path: ./backend/
+
+    - name: Verify binary location
+      run: |
+        echo "Contents of ./backend:"
+        ls -la ./backend/
+        echo ""
+        echo "Creating target/release directory structure"
+        mkdir -p ./backend/target/release
+        mv ./backend/bnetwork ./backend/target/release/bnetwork 2>/dev/null || echo "File already in place or not found"
+        echo ""
+        echo "Final structure:"
+        ls -la ./backend/target/release/
 
     - name: Make binary executable
       run: chmod +x ./backend/target/release/bnetwork
