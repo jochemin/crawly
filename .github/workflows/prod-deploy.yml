@@ -149,6 +149,15 @@ jobs:
     - name: Checkout repository
       uses: actions/checkout@v4
 
+    - name: Get version from package.json
+      id: get_version
+      working-directory: ./mobile
+      run: |
+        VERSION=$(node -p "require('./package.json').version")
+        echo "VERSION=$VERSION" >> $GITHUB_ENV
+        echo "version=$VERSION" >> $GITHUB_OUTPUT
+        echo "Building version: $VERSION"
+
     - name: Setup Node.js
       uses: actions/setup-node@v4
       with:
@@ -166,10 +175,10 @@ jobs:
     - name: Setup Android SDK
       uses: android-actions/setup-android@v3
 
-    - name: Configure Production Backend URL
+    - name: Verify Production Backend URL
       working-directory: ./mobile
       run: |
-        # Production URL (already set in api.js, but ensure it's correct)
+        # Production URL should already be correct
         grep "BASE_URL" src/services/api.js
 
     - name: Install dependencies
@@ -203,13 +212,43 @@ jobs:
             f.write(content)
         EOF
 
-    - name: Build Signed APK
+    - name: Build Signed APK & AAB
       working-directory: ./mobile/android
-      run: ./gradlew assembleRelease
+      run: |
+        ./gradlew assembleRelease bundleRelease
 
     - name: Upload Production APK
       uses: actions/upload-artifact@v4
       with:
-        name: crawly-prod-apk
+        name: crawly-prod-v${{ env.VERSION }}-apk
         path: ./mobile/android/app/build/outputs/apk/release/*.apk
         retention-days: 7
+
+    - name: Upload Production AAB
+      uses: actions/upload-artifact@v4
+      with:
+        name: crawly-prod-v${{ env.VERSION }}-aab
+        path: ./mobile/android/app/build/outputs/bundle/release/*.aab
+        retention-days: 7
+
+    - name: Create GitHub Release
+      uses: softprops/action-gh-release@v1
+      with:
+        name: "Crawly v${{ env.VERSION }}"
+        tag_name: "v${{ env.VERSION }}"
+        files: |
+          ./mobile/android/app/build/outputs/apk/release/*.apk
+          ./mobile/android/app/build/outputs/bundle/release/*.aab
+        body: |
+          ## Crawly v${{ env.VERSION }}
+          
+          ### Production Release
+          - Backend: http://170.75.173.236:3000
+          - Includes APK and AAB (Play Store ready)
+          
+          ### Changes
+          See commit history for detailed changes.
+        draft: false
+        prerelease: false
+      env:
+        GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
