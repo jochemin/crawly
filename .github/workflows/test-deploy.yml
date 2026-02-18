@@ -48,11 +48,12 @@ jobs:
           fi
           
           echo "=== Fetching test branch ==="
-          git fetch origin test --depth=1
-          git checkout -f test || git checkout -f origin/test -b test
+          git fetch origin test --depth=1 --force
           git reset --hard origin/test
+          git checkout -f test 2>/dev/null || git checkout -f -b test origin/test
           
           echo "=== Repository updated ==="
+          git log --oneline -1
           
           # Kill existing backend
           pkill -f bnetwork 2>/dev/null || true
