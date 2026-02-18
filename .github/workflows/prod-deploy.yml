@@ -213,11 +213,21 @@ jobs:
       run: |
         rm -rf android
         npx expo prebuild --platform android --clean --no-install
+        
+        # Decode keystore and verify
+        echo "=== Decoding keystore ==="
         echo $KEYSTORE_BASE64 | base64 -d > android/app/crawly-release.keystore
+        ls -la android/app/crawly-release.keystore
+        
+        # Verify keystore contents
+        echo "=== Verifying keystore ==="
+        keytool -list -v -keystore android/app/crawly-release.keystore -storepass $STORE_PWD 2>&1 | grep -E "Alias|Valid" | head -10
+        
         echo "reactNativeArchitectures=arm64-v8a" >> android/gradle.properties
         echo "android.enableMinifyInReleaseBuilds=true" >> android/gradle.properties
         echo "android.enableShrinkResourcesInReleaseBuilds=true" >> android/gradle.properties
         echo "hermesEnabled=true" >> android/gradle.properties
+        
         python3 - <<EOF
         import os, re
         path = 'android/app/build.gradle'
@@ -225,11 +235,28 @@ jobs:
         key_pwd = os.environ.get('KEY_PWD')
         with open(path, 'r') as f:
             content = f.read()
+        
+        # Find the correct key alias from keystore
+        print("=== Original signingConfigs section ===")
+        match = re.search(r'signingConfigs\s*\{[^}]*\}', content, re.DOTALL)
+        if match:
+            print(match.group(0))
+        
+        # Inject signing config
         signing = f'release {{ storeFile file("crawly-release.keystore"); storePassword "{store_pwd}"; keyAlias "crawly-key-alias"; keyPassword "{key_pwd}"; }}'
         content = re.sub(r'signingConfigs\s*\{', f'signingConfigs {{ {signing}', content)
+        
         with open(path, 'w') as f:
             f.write(content)
+        
+        print("=== Updated signingConfigs section ===")
+        match = re.search(r'signingConfigs\s*\{[^}]*\}', content, re.DOTALL)
+        if match:
+            print(match.group(0))
         EOF
+        
+        echo "=== Final build.gradle signing section ==="
+        grep -A 10 "signingConfigs" android/app/build.gradle
 
     - name: Build Signed APK & AAB
       working-directory: ./mobile/android
