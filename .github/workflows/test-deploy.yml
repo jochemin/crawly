@@ -28,8 +28,9 @@ jobs:
         username: ${{ secrets.SSH_USER }}
         key: ${{ secrets.SSH_KEY }}
         port: ${{ secrets.SSH_PORT }}
-        timeout: 180s
-        command_timeout: 600s
+        timeout: 300s
+        command_timeout: 1200s
+        script_stop: false
         script: |
           set -e
           echo "=== Deploying to Raspberry Pi ==="
@@ -52,7 +53,6 @@ jobs:
           git reset --hard origin/test
           
           echo "=== Repository updated ==="
-          ls -la
           
           # Kill existing backend
           pkill -f bnetwork 2>/dev/null || true
@@ -61,23 +61,42 @@ jobs:
           # Check backend directory exists
           if [ ! -d "backend" ]; then
             echo "ERROR: backend directory not found!"
-            ls -la
             exit 1
           fi
           
-          # Build on Raspberry Pi (ARM64 native)
-          echo "=== Building backend on ARM64 ==="
+          # Build on Raspberry Pi (ARM64 native) - detached from SSH
+          echo "=== Building backend on ARM64 (this may take a while) ==="
           cd backend
-          echo "Current directory: $(pwd)"
-          ls -la
           
-          cargo build --release 2>&1 | tee build.log | tail -30
+          # Build with output to log file in background, then wait
+          cargo build --release > build.log 2>&1 &
+          BUILD_PID=$!
+          
+          echo "Build started with PID: $BUILD_PID"
+          
+          # Wait for build with periodic output to prevent SSH timeout
+          while kill -0 $BUILD_PID 2>/dev/null; do
+            echo "Building... (check build.log)"
+            tail -5 build.log 2>/dev/null || true
+            sleep 30
+          done
+          
+          wait $BUILD_PID
+          BUILD_STATUS=$?
+          
+          if [ $BUILD_STATUS -ne 0 ]; then
+            echo "ERROR: Build failed!"
+            cat build.log
+            exit 1
+          fi
           
           if [ ! -f "target/release/bnetwork" ]; then
             echo "ERROR: Binary not found after build!"
             cat build.log
             exit 1
           fi
+          
+          echo "=== Build complete ==="
           
           # Deploy binary
           echo "=== Deploying binary ==="
