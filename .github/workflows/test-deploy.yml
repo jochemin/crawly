@@ -7,10 +7,11 @@ on:
       - 'backend/**'
       - 'mobile/**'
       - '.github/workflows/test-deploy.yml'
+  workflow_dispatch:  # Manual trigger
 
 env:
   CARGO_TERM_COLOR: always
-  REPO_NAME: crawly
+  # Trigger: v2
 
 jobs:
   deploy-backend:
