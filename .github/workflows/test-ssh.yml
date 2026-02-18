@@ -1,0 +1,23 @@
+name: Test SSH Connection
+
+on:
+  workflow_dispatch: # Para lanzarlo a mano desde la pestaña Actions
+
+jobs:
+  test-connection:
+    # Asegúrate de haber creado el entorno 'Preview' o 'Production' en Settings
+    environment: Test
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: SSH Check
+        uses: appleboy/ssh-action@v1.0.3
+        with:
+          host: ${{ secrets.SSH_HOST }}
+          username: ${{ secrets.SSH_USER }}
+          key: ${{ secrets.SSH_KEY }}
+          port: 22
+          script: |
+            echo "Conexión exitosa!"
+            uptime
+            whoami
