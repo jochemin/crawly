@@ -27,8 +27,8 @@ jobs:
         username: ${{ secrets.SSH_USER }}
         key: ${{ secrets.SSH_KEY }}
         port: ${{ secrets.SSH_PORT }}
-        timeout: 120s
-        command_timeout: 300s
+        timeout: 180s
+        command_timeout: 600s
         script: |
           set -e
           echo "=== Deploying to Raspberry Pi ==="
@@ -45,17 +45,38 @@ jobs:
             git remote add origin "https://github.com/${{ github.repository }}.git"
           fi
           
-          git fetch origin test || true
-          git reset --hard origin/test 2>/dev/null || true
+          echo "=== Fetching test branch ==="
+          git fetch origin test --depth=1
+          git checkout -f test || git checkout -f origin/test -b test
+          git reset --hard origin/test
+          
+          echo "=== Repository updated ==="
+          ls -la
           
           # Kill existing backend
           pkill -f bnetwork 2>/dev/null || true
           sleep 2
           
+          # Check backend directory exists
+          if [ ! -d "backend" ]; then
+            echo "ERROR: backend directory not found!"
+            ls -la
+            exit 1
+          fi
+          
           # Build on Raspberry Pi (ARM64 native)
           echo "=== Building backend on ARM64 ==="
           cd backend
-          cargo build --release 2>&1 | tail -20
+          echo "Current directory: $(pwd)"
+          ls -la
+          
+          cargo build --release 2>&1 | tee build.log | tail -30
+          
+          if [ ! -f "target/release/bnetwork" ]; then
+            echo "ERROR: Binary not found after build!"
+            cat build.log
+            exit 1
+          fi
           
           # Deploy binary
           echo "=== Deploying binary ==="
