@@ -7,6 +7,7 @@ on:
         description: 'Version number'
         required: true
         default: '1.1.3'
+  # Disabled - now handled by test-deploy.yml and prod-deploy.yml
   #push:
     #branches:
       #- main
@@ -47,21 +48,18 @@ jobs:
       env:
         STORE_PWD: ${{ secrets.STOREPASSWORD }}
         KEY_PWD: ${{ secrets.KEYPASSWORD }}
-        KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }} # Tu nuevo secreto
+        KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
       run: |
         rm -rf android
         npx expo prebuild --platform android --clean --no-install
         
-        # 1. Decodificar el Keystore directamente en la carpeta android/app
         echo $KEYSTORE_BASE64 | base64 -d > android/app/crawly-release.keystore
         
-        # 2. Configuración de propiedades para optimizar tamaño
         echo "reactNativeArchitectures=arm64-v8a" >> android/gradle.properties
         echo "android.enableMinifyInReleaseBuilds=true" >> android/gradle.properties
         echo "android.enableShrinkResourcesInReleaseBuilds=true" >> android/gradle.properties
         echo "hermesEnabled=true" >> android/gradle.properties
         
-        # 3. Inyección de configuración de firma usando Python
         python3 - <<EOF
         import os
         import re
@@ -101,7 +99,6 @@ jobs:
             f.write(content)
         EOF
         
-        # 4. Iconos (Bruteforce)
         for dir in android/app/src/main/res/mipmap-*; do
           if [ -d "$dir" ]; then
             rm -f "$dir"/ic_launcher*

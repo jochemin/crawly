@@ -66,6 +66,17 @@ export const fetchHistoricalStats = async (range = '24h') => {
   }
 };
 
+export const fetchSoftwareHistory = async (range = '24h') => {
+  try {
+    const response = await fetch(`${BASE_URL}/api/software_history?range=${range}`);
+    if (!response.ok) throw new Error('Network response was not ok');
+    return await response.json();
+  } catch (error) {
+    console.error('Error fetching software history:', error);
+    throw error;
+  }
+};
+
 export const searchNodes = async (query) => {
   try {
     const response = await fetch(`${BASE_URL}/api/nodes/search?q=${encodeURIComponent(query)}`);

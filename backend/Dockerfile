@@ -3,6 +3,10 @@ FROM rust:1.75-slim-bookworm AS builder
 
 WORKDIR /app
 
+# Accept SQLX_OFFLINE build arg
+ARG SQLX_OFFLINE=false
+ENV SQLX_OFFLINE=${SQLX_OFFLINE}
+
 # Install build dependencies
 RUN apt-get update && apt-get install -y \
     pkg-config \
@@ -15,9 +19,16 @@ RUN useradd -m -u 1000 -s /bin/bash appuser
 # Copy manifests first (better layer caching)
 COPY Cargo.toml Cargo.lock ./
 
+# Copy SQLx offline data (needed for offline builds) - puede no existir
+RUN mkdir -p .sqlx
+COPY .sqlx/* ./.sqlx/ 2>/dev/null || echo "No offline data found, will compile without it"
+
 # Copy source
 COPY src ./src
 COPY migrations ./migrations
+
+# List contents for debugging
+RUN ls -la && ls -la .sqlx/ 2>/dev/null || echo "No .sqlx directory"
 
 # Build release binary
 RUN cargo build --release
