@@ -92,14 +92,26 @@ The project consists of two main components:
 
 ## 🤝 Contributing
 
-Contributions are welcome! Please feel free to submit a Pull Request.
+¡Las contribuciones son lo que hacen a la comunidad open source un lugar increíble para aprender e inspirar! Cualquier aportación es **muy apreciada**.
 
-1.  Fork the project
-2.  Create your feature branch (`git checkout -b feature/AmazingFeature`)
-3.  Commit your changes (`git commit -m 'Add some AmazingFeature'`)
-4.  Push to the branch (`git push origin feature/AmazingFeature`)
-5.  Open a Pull Request
+### 🛠️ Flujo de Desarrollo (CI/CD)
+Este proyecto utiliza un pipeline automatizado con **GitHub Actions** para garantizar la estabilidad:
 
+* **Entorno de Test**: Cada `push` a la rama `test` despliega automáticamente el backend en una Raspberry Pi y genera un APK de pruebas.
+* **Entorno de Producción**: Los cambios en `main` mediante **Tags** (`v*`) generan los artefactos finales (AAB) firmados para Google Play.
+
+### 🚀 Cómo empezar
+1. Haz un **Fork** del proyecto.
+2. Crea una rama para tu función (`git checkout -b feature/AmazingFeature`).
+3. **Backend (Rust)**: Asegúrate de tener un archivo `.env` local basado en la configuración del servidor.
+4. **Mobile (Expo)**: No olvides sincronizar el `package-lock.json` usando `npm install`.
+5. Haz un **Commit** de tus cambios (`git commit -m 'Add some AmazingFeature'`).
+6. Haz un **Push** a la rama (`git push origin feature/AmazingFeature`).
+7. Abre un **Pull Request** hacia la rama `test`.
+
+### ⚠️ Notas Importantes
+* **Seguridad**: Nunca subas archivos `.keystore` o `.env`. El sistema ya los maneja de forma segura mediante secretos de GitHub.
+* **Backend URL**: Si estás probando el entorno de test, el script de CI/CD cambiará automáticamente la `BASE_URL` en el móvil para apuntar a nuestro servidor de pruebas.
 ## 📄 License
 
 Distributed under the MIT License. See `LICENSE` for more information.
