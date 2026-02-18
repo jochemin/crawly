@@ -149,7 +149,23 @@ jobs:
     - name: Checkout repository
       uses: actions/checkout@v4
 
-    - name: Get version from package.json
+    - name: Verify version consistency
+      working-directory: ./mobile
+      run: |
+        # Read versions from both files
+        PKG_VERSION=$(node -p "require('./package.json').version")
+        APP_VERSION=$(node -p "require('./app.json').expo.version")
+        
+        echo "package.json version: $PKG_VERSION"
+        echo "app.json version: $APP_VERSION"
+        
+        if [ "$PKG_VERSION" != "$APP_VERSION" ]; then
+          echo "ERROR: Version mismatch between package.json and app.json!"
+          echo "Please update both files to the same version before releasing."
+          exit 1
+        fi
+        
+        echo "✓ Versions are consistent: $PKG_VERSION"
       id: get_version
       working-directory: ./mobile
       run: |
