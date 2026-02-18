@@ -857,10 +857,10 @@ impl Database {
             })
             .collect();
 
-        Ok(nodes)
-    }
-
-    pub async fn get_software_history_by_range(&self, range: &str) -> Result<serde_json::Value> {
+    pub async fn get_software_history_by_range(
+        &self,
+        range: &str,
+    ) -> Result<serde_json::Value> {
         let (interval, filter_condition) = match range {
             "1w" => ("'7 days'", "EXTRACT(HOUR FROM snapshot_time) % 6 = 0"),
             "1m" => ("'1 month'", "EXTRACT(HOUR FROM snapshot_time) = 0"),
@@ -870,6 +870,15 @@ impl Database {
             ),
             _ => ("'24 hours'", "TRUE"),
         };
+
+        // First, check if we have any data at all
+        let count_query = "SELECT COUNT(*) FROM hourly_stats";
+        let total_count: i64 = sqlx::query_scalar(count_query)
+            .fetch_one(&self.0)
+            .await
+            .unwrap_or(0);
+        
+        tracing::info!("[SoftwareHistory] Total hourly_stats rows: {}", total_count);
 
         let query = format!(
             r#"
@@ -884,16 +893,22 @@ impl Database {
             interval, filter_condition
         );
 
-        // Use a simple struct to match the query result
         let rows = sqlx::query_as::<_, HourlyStat>(&query)
             .fetch_all(&self.0)
             .await
             .context("Fallo al obtener historial de software")?;
 
+        tracing::info!("[SoftwareHistory] Found {} rows for range: {}", rows.len(), range);
+
         if rows.is_empty() {
             return Ok(serde_json::json!({
                 "timestamps": [],
-                "software": []
+                "software": [],
+                "debug": {
+                    "total_rows_in_table": total_count,
+                    "range": range,
+                    "message": "No data found for the specified range"
+                }
             }));
         }
 
@@ -902,7 +917,10 @@ impl Database {
             .map(|row| row.snapshot_time.to_rfc3339())
             .collect();
 
-        // Collect all unique software names first
+        // Check if we have top_software data
+        let rows_with_software = rows.iter().filter(|r| r.top_software.is_some()).count();
+        tracing::info!("[SoftwareHistory] Rows with top_software data: {}", rows_with_software);
+
         let mut all_software: std::collections::HashSet<String> = std::collections::HashSet::new();
         for row in &rows {
             if let Some(ref top_sw) = row.top_software {
@@ -916,7 +934,20 @@ impl Database {
             }
         }
 
-        // Build counts for each software across all timestamps
+        tracing::info!("[SoftwareHistory] Found {} unique software clients", all_software.len());
+
+        if all_software.is_empty() {
+            return Ok(serde_json::json!({
+                "timestamps": timestamps,
+                "software": [],
+                "debug": {
+                    "message": "No software data found in top_software field",
+                    "rows_with_software": rows_with_software,
+                    "total_rows": rows.len()
+                }
+            }));
+        }
+
         let software: Vec<serde_json::Value> = all_software
             .into_iter()
             .map(|name| {
@@ -926,8 +957,12 @@ impl Database {
                         if let Some(ref top_sw) = row.top_software {
                             if let Some(arr) = top_sw.as_array() {
                                 arr.iter()
-                                    .find(|item| item.get("soft").and_then(|s| s.as_str()) == Some(&name))
-                                    .and_then(|item| item.get("node_count").and_then(|c| c.as_i64()))
+                                    .find(|item| {
+                                        item.get("soft").and_then(|s| s.as_str()) == Some(&name)
+                                    })
+                                    .and_then(|item| {
+                                        item.get("node_count").and_then(|c| c.as_i64())
+                                    })
                                     .unwrap_or(0)
                             } else {
                                 0
@@ -937,7 +972,7 @@ impl Database {
                         }
                     })
                     .collect();
-                
+
                 serde_json::json!({
                     "name": name,
                     "counts": counts
