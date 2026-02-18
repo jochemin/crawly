@@ -233,24 +233,33 @@ jobs:
         path = 'android/app/build.gradle'
         store_pwd = os.environ.get('STORE_PWD')
         key_pwd = os.environ.get('KEY_PWD')
+        
         with open(path, 'r') as f:
             content = f.read()
         
-        # Find the correct key alias from keystore
-        print("=== Original signingConfigs section ===")
-        match = re.search(r'signingConfigs\s*\{[^}]*\}', content, re.DOTALL)
-        if match:
-            print(match.group(0))
+        # Create release signing config
+        release_config = '''
+        release {
+            storeFile file("crawly-release.keystore")
+            storePassword "''' + store_pwd + '''"
+            keyAlias "crawly-key-alias"
+            keyPassword "''' + key_pwd + '''"
+        }
+        '''
         
-        # Inject signing config
-        signing = f'release {{ storeFile file("crawly-release.keystore"); storePassword "{store_pwd}"; keyAlias "crawly-key-alias"; keyPassword "{key_pwd}"; }}'
-        content = re.sub(r'signingConfigs\s*\{', f'signingConfigs {{ {signing}', content)
+        # Find signingConfigs block and insert release config after debug
+        pattern = r'(signingConfigs\s*\{[^}]*debug\s*\{[^}]*\}[^}]*)\}'
+        
+        def replace_signing(match):
+            return match.group(1) + release_config + '\n    }'
+        
+        content = re.sub(pattern, replace_signing, content, flags=re.DOTALL)
         
         with open(path, 'w') as f:
             f.write(content)
         
         print("=== Updated signingConfigs section ===")
-        match = re.search(r'signingConfigs\s*\{[^}]*\}', content, re.DOTALL)
+        match = re.search(r'signingConfigs\s*\{[\s\S]*?\n    \}', content)
         if match:
             print(match.group(0))
         EOF
