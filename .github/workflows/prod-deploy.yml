@@ -1,0 +1,215 @@
+name: Production Deploy - Backend + APK
+
+on:
+  push:
+    branches: [ main ]
+    paths:
+      - 'backend/**'
+      - 'mobile/**'
+      - '.github/workflows/prod-deploy.yml'
+  workflow_dispatch:
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  deploy-backend:
+    runs-on: ubuntu-latest
+    environment: Production
+
+    steps:
+    - uses: actions/checkout@v4
+
+    - name: Deploy to Production Server
+      uses: appleboy/ssh-action@v1.0.3
+      with:
+        host: ${{ secrets.SSH_HOST }}
+        username: ${{ secrets.SSH_USER }}
+        key: ${{ secrets.SSH_KEY }}
+        port: ${{ secrets.SSH_PORT }}
+        timeout: 300s
+        command_timeout: 1200s
+        script_stop: false
+        script: |
+          set -e
+          echo "=== Deploying to Production ==="
+          
+          REPO_DIR="${HOME}/prod-backend"
+          DEPLOY_DIR="${HOME}/crawly"
+          BACKUP_DIR="${DEPLOY_DIR}/backup"
+          TIMESTAMP=$(date +%Y%m%d_%H%M%S)
+          
+          # Sync repository
+          if [ ! -d "${REPO_DIR}/.git" ]; then
+            echo "=== Initializing repository ==="
+            mkdir -p "${REPO_DIR}"
+            git clone --depth=1 --branch=main "https://github.com/${{ github.repository }}.git" "${REPO_DIR}"
+          fi
+
+          cd "${REPO_DIR}"
+          echo "=== Syncing code ==="
+          git fetch origin main --depth=1
+          git reset --hard origin/main
+          
+          echo "=== Repository synced ==="
+          
+          # Check backend directory exists
+          if [ ! -d "backend" ]; then
+            echo "ERROR: backend directory not found!"
+            exit 1
+          fi
+          
+          # Build backend
+          echo "=== Building backend ==="
+          cd backend
+          
+          # Copy .env file
+          echo "=== Copying .env file ==="
+          if [ -f "${HOME}/.env" ]; then
+            cp "${HOME}/.env" "${REPO_DIR}/backend/.env"
+            echo "✓ .env copied to backend/"
+          else
+            echo "ERROR: .env file not found in ${HOME}!"
+            exit 1
+          fi
+
+          # Build
+          cargo build --release > build.log 2>&1 &
+          BUILD_PID=$!
+          
+          echo "Build started with PID: $BUILD_PID"
+          
+          # Wait for build with periodic output
+          while kill -0 $BUILD_PID 2>/dev/null; do
+            echo "Building... (check build.log)"
+            tail -5 build.log 2>/dev/null || true
+            sleep 30
+          done
+          
+          wait $BUILD_PID
+          BUILD_STATUS=$?
+          
+          if [ $BUILD_STATUS -ne 0 ]; then
+            echo "ERROR: Build failed!"
+            cat build.log
+            exit 1
+          fi
+          
+          if [ ! -f "target/release/bnetwork" ]; then
+            echo "ERROR: Binary not found after build!"
+            cat build.log
+            exit 1
+          fi
+          
+          echo "=== Build complete ==="
+          
+          # Deploy binary
+          echo "=== Deploying binary ==="
+          mkdir -p "${DEPLOY_DIR}"
+          mkdir -p "${BACKUP_DIR}"
+          
+          # Backup old binary if exists
+          if [ -f "${DEPLOY_DIR}/bnetwork" ]; then
+            echo "=== Backing up old binary ==="
+            cp "${DEPLOY_DIR}/bnetwork" "${BACKUP_DIR}/bnetwork_${TIMESTAMP}"
+            echo "✓ Backup created: bnetwork_${TIMESTAMP}"
+          fi
+          
+          # Stop service
+          echo "=== Stopping service ==="
+          sudo systemctl stop crawly || true
+          sleep 2
+          
+          # Copy new binary
+          cp target/release/bnetwork "${DEPLOY_DIR}/"
+          chmod +x "${DEPLOY_DIR}/bnetwork"
+          
+          # Start service
+          echo "=== Starting service ==="
+          sudo systemctl start crawly
+          sleep 3
+          
+          # Check status
+          if systemctl is-active --quiet crawly; then
+            echo "✓ Service started successfully!"
+            curl -s http://localhost:3000/health || echo "Health check pending"
+          else
+            echo "✗ Service failed to start"
+            sudo systemctl status crawly
+            exit 1
+          fi
+          
+          echo "=== Production deployment complete ==="
+
+  build-apk:
+    runs-on: ubuntu-latest
+    needs: deploy-backend
+
+    steps:
+    - name: Checkout repository
+      uses: actions/checkout@v4
+
+    - name: Setup Node.js
+      uses: actions/setup-node@v4
+      with:
+        node-version: '20'
+        cache: 'npm'
+        cache-dependency-path: ./mobile/package-lock.json
+
+    - name: Setup Java
+      uses: actions/setup-java@v4
+      with:
+        distribution: 'temurin'
+        java-version: '17'
+        cache: 'gradle'
+
+    - name: Setup Android SDK
+      uses: android-actions/setup-android@v3
+
+    - name: Configure Production Backend URL
+      working-directory: ./mobile
+      run: |
+        # Production URL (already set in api.js, but ensure it's correct)
+        grep "BASE_URL" src/services/api.js
+
+    - name: Install dependencies
+      working-directory: ./mobile
+      run: npm install
+
+    - name: Generate native project
+      working-directory: ./mobile
+      env:
+        STORE_PWD: ${{ secrets.STOREPASSWORD }}
+        KEY_PWD: ${{ secrets.KEYPASSWORD }}
+        KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
+      run: |
+        rm -rf android
+        npx expo prebuild --platform android --clean --no-install
+        echo $KEYSTORE_BASE64 | base64 -d > android/app/crawly-release.keystore
+        echo "reactNativeArchitectures=arm64-v8a" >> android/gradle.properties
+        echo "android.enableMinifyInReleaseBuilds=true" >> android/gradle.properties
+        echo "android.enableShrinkResourcesInReleaseBuilds=true" >> android/gradle.properties
+        echo "hermesEnabled=true" >> android/gradle.properties
+        python3 - <<EOF
+        import os, re
+        path = 'android/app/build.gradle'
+        store_pwd = os.environ.get('STORE_PWD')
+        key_pwd = os.environ.get('KEY_PWD')
+        with open(path, 'r') as f:
+            content = f.read()
+        signing = f'release {{ storeFile file("crawly-release.keystore"); storePassword "{store_pwd}"; keyAlias "crawly-key-alias"; keyPassword "{key_pwd}"; }}'
+        content = re.sub(r'signingConfigs\s*\{', f'signingConfigs {{ {signing}', content)
+        with open(path, 'w') as f:
+            f.write(content)
+        EOF
+
+    - name: Build Signed APK
+      working-directory: ./mobile/android
+      run: ./gradlew assembleRelease
+
+    - name: Upload Production APK
+      uses: actions/upload-artifact@v4
+      with:
+        name: crawly-prod-apk
+        path: ./mobile/android/app/build/outputs/apk/release/*.apk
+        retention-days: 7
