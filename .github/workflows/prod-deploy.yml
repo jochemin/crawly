@@ -229,37 +229,49 @@ jobs:
         echo "hermesEnabled=true" >> android/gradle.properties
         
         python3 - <<EOF
-        import os, re
+        import os
+        import re
+
         path = 'android/app/build.gradle'
-        store_pwd = os.environ.get('STORE_PWD')
-        key_pwd = os.environ.get('KEY_PWD')
-        
+        store_password = os.environ.get('STORE_PWD')
+        key_password = os.environ.get('KEY_PWD')
+
         with open(path, 'r') as f:
             content = f.read()
         
-        # Create release signing config
-        release_config = '''
-        release {
-            storeFile file("crawly-release.keystore")
-            storePassword "''' + store_pwd + '''"
-            keyAlias "crawly-key-alias"
-            keyPassword "''' + key_pwd + '''"
-        }
-        '''
+        signing_block = """
+            release {
+                storeFile file("crawly-release.keystore")
+                storePassword "{}"
+                keyAlias "crawly-key-alias"
+                keyPassword "{}"
+            }
+        """.format(store_password, key_password)
         
-        # Find signingConfigs block and insert release config after debug
-        pattern = r'(signingConfigs\s*\{[^}]*debug\s*\{[^}]*\}[^}]*)\}'
+        content = re.sub(r'signingConfigs\s*\{', 'signingConfigs {' + signing_block, content)
         
-        def replace_signing(match):
-            return match.group(1) + release_config + '\n    }'
-        
-        content = re.sub(pattern, replace_signing, content, flags=re.DOTALL)
+        release_block = """
+                release {
+                    signingConfig signingConfigs.release
+                    minifyEnabled true
+                    shrinkResources true
+                    proguardFiles getDefaultProguardFile("proguard-android.txt"), "proguard-rules.pro"
+                }
+        """
+        content = re.sub(r'buildTypes\s*\{.*?release\s*\{.*?\}', 
+                         lambda m: m.group(0).split('release')[0] + release_block, 
+                         content, flags=re.DOTALL)
         
         with open(path, 'w') as f:
             f.write(content)
         
-        print("=== Updated signingConfigs section ===")
+        print("=== Final signingConfigs section ===")
         match = re.search(r'signingConfigs\s*\{[\s\S]*?\n    \}', content)
+        if match:
+            print(match.group(0))
+        
+        print("\n=== Final buildTypes section ===")
+        match = re.search(r'buildTypes\s*\{[\s\S]*?\n    \}', content)
         if match:
             print(match.group(0))
         EOF
