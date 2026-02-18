@@ -114,6 +114,8 @@ jobs:
           # Deploy binary
           echo "=== Deploying binary ==="
           mkdir -p "${DEPLOY_DIR}"
+          # Forzamos el borrado del binario viejo para evitar "Text file busy"
+          rm -f "${DEPLOY_DIR}/bnetwork"
           cp target/release/bnetwork "${DEPLOY_DIR}/"
           cd "${DEPLOY_DIR}"
           chmod +x bnetwork
