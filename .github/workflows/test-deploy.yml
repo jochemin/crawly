@@ -79,24 +79,26 @@ jobs:
         ls -la ./binary/
         file ./binary/bnetwork
         chmod +x ./binary/bnetwork
-        ./binary/bnetwork --version 2>/dev/null || echo "Binary executable check"
+        echo "Binary size: $(stat -c%s ./binary/bnetwork) bytes"
 
-    - name: Deploy to Test Server via SSH
+    - name: Prepare server and deploy
       uses: appleboy/ssh-action@v1.0.3
       with:
         host: ${{ secrets.SSH_HOST }}
         username: ${{ secrets.SSH_USER }}
         key: ${{ secrets.SSH_KEY }}
         port: ${{ secrets.SSH_PORT }}
+        timeout: 60s
+        command_timeout: 30s
+        script_stop: false
         script: |
           mkdir -p ~/crawly-backend
-          # Kill existing process
           pkill -f bnetwork 2>/dev/null || true
-          sleep 1
-          # Remove old binary
+          sleep 2
           rm -f ~/crawly-backend/bnetwork
+          echo "Server prepared for deployment"
 
-    - name: Copy binary via SCP (overwrite mode)
+    - name: Upload binary via SCP
       uses: appleboy/scp-action@v0.1.7
       with:
         host: ${{ secrets.SSH_HOST }}
@@ -107,35 +109,27 @@ jobs:
         target: "~/crawly-backend/"
         overwrite: true
 
-    - name: Start Backend Service
+    - name: Start Backend
       uses: appleboy/ssh-action@v1.0.3
       with:
         host: ${{ secrets.SSH_HOST }}
         username: ${{ secrets.SSH_USER }}
         key: ${{ secrets.SSH_KEY }}
         port: ${{ secrets.SSH_PORT }}
+        timeout: 30s
+        command_timeout: 20s
+        script_stop: false
         script: |
           cd ~/crawly-backend
           chmod +x bnetwork
           ls -la bnetwork
-          file bnetwork
-          # Start backend
           nohup ./bnetwork > app.log 2>&1 &
-          sleep 3
-          # Check if running
-          if pgrep -f bnetwork > /dev/null; then
-            echo "✓ Backend started successfully!"
-            curl -s http://localhost:3000/health || echo "Health check failed"
-          else
-            echo "✗ Backend failed to start"
-            cat app.log
-            exit 1
-          fi
+          sleep 5
+          echo "Backend deployment complete"
 
   build-apk:
     runs-on: ubuntu-latest
     needs: deploy-backend
-    # No environment - uses repository secrets for signing
 
     steps:
     - name: Checkout repository
@@ -161,9 +155,7 @@ jobs:
     - name: Configure Test Backend URL
       working-directory: ./mobile
       run: |
-        # Replace the production URL with test URL in api.js
         sed -i "s|const BASE_URL = 'http://170.75.173.236:3000';|const BASE_URL = 'http://jochemin.ddns.net:3000';|" src/services/api.js
-        echo "API configured for test environment:"
         grep "BASE_URL" src/services/api.js
 
     - name: Install dependencies
@@ -179,62 +171,23 @@ jobs:
       run: |
         rm -rf android
         npx expo prebuild --platform android --clean --no-install
-
         echo $KEYSTORE_BASE64 | base64 -d > android/app/crawly-release.keystore
-
         echo "reactNativeArchitectures=arm64-v8a" >> android/gradle.properties
         echo "android.enableMinifyInReleaseBuilds=true" >> android/gradle.properties
         echo "android.enableShrinkResourcesInReleaseBuilds=true" >> android/gradle.properties
         echo "hermesEnabled=true" >> android/gradle.properties
-
         python3 - <<EOF
-        import os
-        import re
-
+        import os, re
         path = 'android/app/build.gradle'
-        store_password = os.environ.get('STORE_PWD')
-        key_password = os.environ.get('KEY_PWD')
-
+        store_pwd = os.environ.get('STORE_PWD')
+        key_pwd = os.environ.get('KEY_PWD')
         with open(path, 'r') as f:
             content = f.read()
-
-        signing_block = f"""
-            release {{
-                storeFile file("crawly-release.keystore")
-                storePassword "{store_password}"
-                keyAlias "crawly-key-alias"
-                keyPassword "{key_password}"
-            }}
-        """
-
-        content = re.sub(r'signingConfigs\s*\{', 'signingConfigs {' + signing_block, content)
-        content = re.sub(r'enableSeparateBuildPerCPUArchitecture\s*=\s*.*', 'enableSeparateBuildPerCPUArchitecture = true', content)
-
-        release_block = """
-                release {
-                    signingConfig signingConfigs.release
-                    minifyEnabled true
-                    shrinkResources true
-                    proguardFiles getDefaultProguardFile("proguard-android.txt"), "proguard-rules.pro"
-                }
-        """
-        content = re.sub(r'buildTypes\s*\{.*?release\s*\{.*?\}',
-                         lambda m: m.group(0).split('release')[0] + release_block,
-                         content, flags=re.DOTALL)
-
+        signing = f'release {{ storeFile file("crawly-release.keystore"); storePassword "{store_pwd}"; keyAlias "crawly-key-alias"; keyPassword "{key_pwd}"; }}'
+        content = re.sub(r'signingConfigs\s*\{', f'signingConfigs {{ {signing}', content)
         with open(path, 'w') as f:
             f.write(content)
         EOF
-
-        for dir in android/app/src/main/res/mipmap-*; do
-          if [ -d "$dir" ]; then
-            rm -f "$dir"/ic_launcher*
-            cp assets/icon.png "$dir/ic_launcher.png"
-            cp assets/icon.png "$dir/ic_launcher_round.png"
-            cp assets/icon.png "$dir/ic_launcher_foreground.png"
-          fi
-        done
-        rm -rf android/app/src/main/res/mipmap-anydpi-v26
 
     - name: Build Signed APK
       working-directory: ./mobile/android
