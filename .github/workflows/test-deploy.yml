@@ -30,6 +30,7 @@ jobs:
         port: ${{ secrets.SSH_PORT }}
         timeout: 300s
         command_timeout: 1200s
+        keepalive_interval: 30s
         script_stop: false
         script: |
           set -e
@@ -49,7 +50,8 @@ jobs:
           echo "=== Repository cloned ==="
           
           # Kill existing backend
-          pkill -f bnetwork 2>/dev/null || true
+          echo "=== Stopping backend ==="
+          fuser -k 3000/tcp || true 
           sleep 2
           
           # Check backend directory exists
