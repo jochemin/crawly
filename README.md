@@ -92,26 +92,28 @@ The project consists of two main components:
 
 ## 🤝 Contributing
 
-¡Las contribuciones son lo que hacen a la comunidad open source un lugar increíble para aprender e inspirar! Cualquier aportación es **muy apreciada**.
+Contributions are what make the open-source community such an amazing place to learn, inspire, and create. Any contributions you make are **greatly appreciated**.
 
-### 🛠️ Flujo de Desarrollo (CI/CD)
-Este proyecto utiliza un pipeline automatizado con **GitHub Actions** para garantizar la estabilidad:
+### 🛠️ Our CI/CD Pipeline
+This project uses a fully automated pipeline powered by **GitHub Actions** to ensure stability across environments:
 
-* **Entorno de Test**: Cada `push` a la rama `test` despliega automáticamente el backend en una Raspberry Pi y genera un APK de pruebas.
-* **Entorno de Producción**: Los cambios en `main` mediante **Tags** (`v*`) generan los artefactos finales (AAB) firmados para Google Play.
+* **Test Environment**: Pushes to the `test` branch trigger an automated deployment to a Raspberry Pi (Backend) and generate a fresh Test APK (Mobile).
+* **Production Environment**: Pushes to `main` via **Version Tags** (`v*`) trigger the generation of signed Production App Bundles (AAB) ready for Google Play.
 
-### 🚀 Cómo empezar
-1. Haz un **Fork** del proyecto.
-2. Crea una rama para tu función (`git checkout -b feature/AmazingFeature`).
-3. **Backend (Rust)**: Asegúrate de tener un archivo `.env` local basado en la configuración del servidor.
-4. **Mobile (Expo)**: No olvides sincronizar el `package-lock.json` usando `npm install`.
-5. Haz un **Commit** de tus cambios (`git commit -m 'Add some AmazingFeature'`).
-6. Haz un **Push** a la rama (`git push origin feature/AmazingFeature`).
-7. Abre un **Pull Request** hacia la rama `test`.
+### 🚀 How to Contribute
 
-### ⚠️ Notas Importantes
-* **Seguridad**: Nunca subas archivos `.keystore` o `.env`. El sistema ya los maneja de forma segura mediante secretos de GitHub.
-* **Backend URL**: Si estás probando el entorno de test, el script de CI/CD cambiará automáticamente la `BASE_URL` en el móvil para apuntar a nuestro servidor de pruebas.
+1.  **Fork** the Project.
+2.  Create your Feature Branch (`git checkout -b feature/AmazingFeature`).
+3.  **Backend (Rust)**: Ensure you have a local `.env` file. Do not commit this file; the CI/CD handles secrets securely on the server.
+4.  **Mobile (Expo)**: Always use `npm install` to keep the `package-lock.json` in sync.
+5.  **Commit** your changes (`git commit -m 'Add some AmazingFeature'`).
+6.  **Push** to the Branch (`git push origin feature/AmazingFeature`).
+7.  Open a **Pull Request** against the `test` branch for verification.
+
+### ⚠️ Important Technical Notes
+* **Dynamic Configuration**: Our CI/CD script automatically patches the `BASE_URL` in `mobile/src/services/api.js` during the build process to point to the correct environment. You don't need to change this manually for deployment.
+* **ARM64 Compatibility**: The backend is compiled natively for ARM64 (Raspberry Pi). If you add dependencies, ensure they are compatible with Linux ARM64 architectures.
+  
 ## 📄 License
 
 Distributed under the MIT License. See `LICENSE` for more information.
