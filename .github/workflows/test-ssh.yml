@@ -10,14 +10,13 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-      - name: SSH Check
+      - name: SSH Check on custom port
         uses: appleboy/ssh-action@v1.0.3
         with:
           host: ${{ secrets.SSH_HOST }}
           username: ${{ secrets.SSH_USER }}
           key: ${{ secrets.SSH_KEY }}
-          port: 22
+          port: ${{ secrets.SSH_PORT }} # <-- Aquí configuramos el puerto personalizado
           script: |
-            echo "Conexión exitosa!"
+            echo "Conectado al servidor de TEST por el puerto ${{ secrets.SSH_PORT }}"
             uptime
-            whoami
