@@ -74,25 +74,14 @@ jobs:
         name: bnetwork-test-binary
         path: ./binary/
 
-    - name: Verify binary
+    - name: Verify binary locally
       run: |
         ls -la ./binary/
         file ./binary/bnetwork
         chmod +x ./binary/bnetwork
+        ./binary/bnetwork --version 2>/dev/null || echo "Binary executable check"
 
-    - name: Deploy to Test Server
-      uses: appleboy/scp-action@v0.1.7
-      with:
-        host: ${{ secrets.SSH_HOST }}
-        username: ${{ secrets.SSH_USER }}
-        key: ${{ secrets.SSH_KEY }}
-        port: ${{ secrets.SSH_PORT }}
-        source: "./binary/bnetwork"
-        target: "~/crawly-backend/"
-        strip_components: 1
-        debug: true
-
-    - name: Restart Backend Service
+    - name: Deploy to Test Server via SSH
       uses: appleboy/ssh-action@v1.0.3
       with:
         host: ${{ secrets.SSH_HOST }}
@@ -100,19 +89,48 @@ jobs:
         key: ${{ secrets.SSH_KEY }}
         port: ${{ secrets.SSH_PORT }}
         script: |
-          echo "Deploying new backend version..."
+          mkdir -p ~/crawly-backend
+          # Kill existing process
+          pkill -f bnetwork 2>/dev/null || true
+          sleep 1
+          # Remove old binary
+          rm -f ~/crawly-backend/bnetwork
+
+    - name: Copy binary via SCP (overwrite mode)
+      uses: appleboy/scp-action@v0.1.7
+      with:
+        host: ${{ secrets.SSH_HOST }}
+        username: ${{ secrets.SSH_USER }}
+        key: ${{ secrets.SSH_KEY }}
+        port: ${{ secrets.SSH_PORT }}
+        source: "binary/bnetwork"
+        target: "~/crawly-backend/"
+        overwrite: true
+
+    - name: Start Backend Service
+      uses: appleboy/ssh-action@v1.0.3
+      with:
+        host: ${{ secrets.SSH_HOST }}
+        username: ${{ secrets.SSH_USER }}
+        key: ${{ secrets.SSH_KEY }}
+        port: ${{ secrets.SSH_PORT }}
+        script: |
           cd ~/crawly-backend
           chmod +x bnetwork
+          ls -la bnetwork
           file bnetwork
-          # Kill any existing process
-          pkill -f bnetwork || true
-          sleep 2
-          # Start new instance
+          # Start backend
           nohup ./bnetwork > app.log 2>&1 &
-          sleep 2
-          echo "Backend status:"
-          pgrep -f bnetwork && echo "Running" || echo "Not running"
-          echo "Backend deployed successfully!"
+          sleep 3
+          # Check if running
+          if pgrep -f bnetwork > /dev/null; then
+            echo "✓ Backend started successfully!"
+            curl -s http://localhost:3000/health || echo "Health check failed"
+          else
+            echo "✗ Backend failed to start"
+            cat app.log
+            exit 1
+          fi
 
   build-apk:
     runs-on: ubuntu-latest
