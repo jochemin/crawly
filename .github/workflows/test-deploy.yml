@@ -10,6 +10,7 @@ on:
 
 env:
   CARGO_TERM_COLOR: always
+  REPO_NAME: crawly
 
 jobs:
   deploy-backend:
@@ -32,16 +33,20 @@ jobs:
           set -e
           echo "=== Deploying to Raspberry Pi ==="
           
+          REPO_DIR="${HOME}/test-backend"
+          DEPLOY_DIR="${HOME}/crawly-backend"
+          
           # Update code
-          cd ~/crawly-repo 2>/dev/null || cd ~
-          if [ ! -d "crawly-repo" ]; then
-            git clone https://github.com/jochemin/crawly.git crawly-repo
-            cd crawly-repo
-          else
-            cd crawly-repo
-            git fetch origin
-            git reset --hard origin/test
+          mkdir -p "${REPO_DIR}"
+          cd "${REPO_DIR}"
+          
+          if [ ! -d ".git" ]; then
+            git init
+            git remote add origin "https://github.com/${{ github.repository }}.git"
           fi
+          
+          git fetch origin test || true
+          git reset --hard origin/test 2>/dev/null || true
           
           # Kill existing backend
           pkill -f bnetwork 2>/dev/null || true
@@ -54,9 +59,9 @@ jobs:
           
           # Deploy binary
           echo "=== Deploying binary ==="
-          mkdir -p ~/crawly-backend
-          cp target/release/bnetwork ~/crawly-backend/
-          cd ~/crawly-backend
+          mkdir -p "${DEPLOY_DIR}"
+          cp target/release/bnetwork "${DEPLOY_DIR}/"
+          cd "${DEPLOY_DIR}"
           chmod +x bnetwork
           
           # Start backend
