@@ -306,12 +306,12 @@ jobs:
         body: |
           ## Crawly v${{ env.VERSION }}
           
-          ### Production Release
-          - Backend: http://170.75.173.236:3000
-          - Includes APK and AAB (Play Store ready)
-          
           ### Changes
           See commit history for detailed changes.
+          
+          ### Installation
+          - **APK**: Download and install directly on Android devices
+          - **AAB**: For Google Play Store upload
         draft: false
         prerelease: false
       env:
