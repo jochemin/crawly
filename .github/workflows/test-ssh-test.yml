@@ -1,4 +1,4 @@
-name: Test SSH Connection
+name: Test SSH Connection -TEST-
 
 on:
   workflow_dispatch: # Para lanzarlo a mano desde la pestaña Actions
