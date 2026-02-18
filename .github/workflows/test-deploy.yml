@@ -68,16 +68,17 @@ jobs:
     environment: Test
 
     steps:
-    - uses: actions/checkout@v4
-
     - name: Download binary
       uses: actions/download-artifact@v4
       with:
         name: bnetwork-test-binary
-        path: ./
+        path: ./binary/
 
-    - name: Make binary executable
-      run: chmod +x ./bnetwork
+    - name: Verify binary
+      run: |
+        ls -la ./binary/
+        file ./binary/bnetwork
+        chmod +x ./binary/bnetwork
 
     - name: Deploy to Test Server
       uses: appleboy/scp-action@v0.1.7
@@ -86,9 +87,10 @@ jobs:
         username: ${{ secrets.SSH_USER }}
         key: ${{ secrets.SSH_KEY }}
         port: ${{ secrets.SSH_PORT }}
-        source: "./bnetwork"
+        source: "./binary/bnetwork"
         target: "~/crawly-backend/"
-        strip_components: 0
+        strip_components: 1
+        debug: true
 
     - name: Restart Backend Service
       uses: appleboy/ssh-action@v1.0.3
@@ -101,14 +103,15 @@ jobs:
           echo "Deploying new backend version..."
           cd ~/crawly-backend
           chmod +x bnetwork
-          # Restart the service (adjust command based on your setup)
-          if systemctl --user is-active --quiet crawly; then
-            systemctl --user restart crawly
-          else
-            echo "Starting service..."
-            # Or use your custom start command
-            nohup ./bnetwork > app.log 2>&1 &
-          fi
+          file bnetwork
+          # Kill any existing process
+          pkill -f bnetwork || true
+          sleep 2
+          # Start new instance
+          nohup ./bnetwork > app.log 2>&1 &
+          sleep 2
+          echo "Backend status:"
+          pgrep -f bnetwork && echo "Running" || echo "Not running"
           echo "Backend deployed successfully!"
 
   build-apk:
