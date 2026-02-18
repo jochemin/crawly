@@ -1,33 +1,27 @@
 import React, { useEffect, useState } from 'react';
-import { View, Text, StyleSheet, ScrollView, RefreshControl, ActivityIndicator, Dimensions, Image } from 'react-native';
+import { View, Text, StyleSheet, ScrollView, RefreshControl, ActivityIndicator, Image, TouchableOpacity } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { LineChart } from 'react-native-chart-kit';
 import BigStatCard from '../components/BigStatCard';
-import TimeFilter from '../components/TimeFilter';
 import ProtocolDistribution from '../components/ProtocolDistribution';
 import SoftwareClients from '../components/SoftwareClients';
-import { fetchStats, fetchHistoricalStats, fetchIncomingStats, fetchSoftwareStats } from '../services/api';
-
-const screenWidth = Dimensions.get('window').width;
+import ChartCard from '../components/ChartCard';
+import SoftwareHistoryChart from '../components/SoftwareHistoryChart';
+import { fetchStats, fetchHistoricalStats, fetchIncomingStats, fetchSoftwareStats, fetchSoftwareHistory } from '../services/api';
 
 const DashboardScreen = ({ navigation }) => {
   const [stats, setStats] = useState(null);
-  const [history, setHistory] = useState([]);
   const [softwareData, setSoftwareData] = useState([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
-  const [timeRange, setTimeRange] = useState('24h');
 
-  const loadData = async (range = '24h') => {
+  const loadStaticData = async () => {
     try {
-      const [statsData, historyData, incomingData, softwareStats] = await Promise.all([
+      const [statsData, incomingData, softwareStats] = await Promise.all([
         fetchStats(),
-        fetchHistoricalStats(range),
         fetchIncomingStats(),
         fetchSoftwareStats()
       ]);
       setStats(statsData);
-      setHistory(historyData);
       setSoftwareData(softwareStats);
     } catch (error) {
       console.error(error);
@@ -38,12 +32,22 @@ const DashboardScreen = ({ navigation }) => {
   };
 
   useEffect(() => {
-    loadData(timeRange);
-  }, [timeRange]);
+    loadStaticData();
+  }, []);
 
   const onRefresh = () => {
     setRefreshing(true);
-    loadData(timeRange);
+    loadStaticData();
+  };
+
+  // Función para cargar datos históricos según el rango
+  const loadHistoryData = async (range) => {
+    return await fetchHistoricalStats(range);
+  };
+
+  // Función para cargar historial de software con datos reales
+  const loadSoftwareHistory = async (range) => {
+    return await fetchSoftwareHistory(range);
   };
 
   if (loading) {
@@ -58,19 +62,7 @@ const DashboardScreen = ({ navigation }) => {
     ipv4: stats?.ipv4_nodes || 0,
     ipv6: stats?.ipv6_nodes || 0,
     tor: stats?.tor_nodes || 0,
-    i2p: stats?.i2p_nodes || 0, // TODO: Backend needs to add i2p_nodes to /api/stats
-  };
-
-  const chartData = {
-    labels: history.slice(-7).map((h, i) => {
-      const date = new Date(h.snapshot_time);
-      return `${date.getDate()}/${date.getMonth() + 1}`;
-    }),
-    datasets: [{
-      data: history.slice(-7).map(h => h.incoming_nodes || 0),
-      color: () => '#F7931A',
-      strokeWidth: 2
-    }]
+    i2p: stats?.i2p_nodes || 0,
   };
 
   return (
@@ -88,8 +80,6 @@ const DashboardScreen = ({ navigation }) => {
             <Text style={styles.subtitle}>Bitcoin Network Monitor</Text>
           </View>
         </View>
-
-        <TimeFilter value={timeRange} onChange={setTimeRange} />
 
         <View style={styles.statsRow}>
           <BigStatCard
@@ -120,37 +110,35 @@ const DashboardScreen = ({ navigation }) => {
           </View>
         </View>
 
+        {/* Botón Check Node */}
+        <TouchableOpacity 
+          style={styles.checkNodeButton}
+          onPress={() => navigation.navigate('CheckNode')}
+        >
+          <Text style={styles.checkNodeButtonText}>🔍 Check Node by Address</Text>
+        </TouchableOpacity>
+
         <ProtocolDistribution data={protocolData} />
 
         <SoftwareClients data={softwareData} />
 
-        <View style={styles.chartCard}>
-          <Text style={styles.chartTitle}>Listening Nodes History</Text>
-          {history.length > 0 ? (
-            <LineChart
-              data={chartData}
-              width={screenWidth - 64}
-              height={180}
-              chartConfig={{
-                backgroundColor: '#1F4068',
-                backgroundGradientFrom: '#1F4068',
-                backgroundGradientTo: '#1F4068',
-                decimalPlaces: 0,
-                color: () => '#F7931A',
-                labelColor: () => '#888',
-                style: { borderRadius: 16 },
-                propsForDots: { r: 4, strokeWidth: 2, stroke: '#F7931A' }
-              }}
-              bezier
-              withDots={false}
-              withShadow={false}
-              withInnerLines={false}
-              style={{ borderRadius: 16, marginVertical: 8 }}
-            />
-          ) : (
-            <Text style={styles.noData}>No historical data</Text>
-          )}
-        </View>
+        <ChartCard
+          title="Listening Nodes History"
+          loadData={loadHistoryData}
+          dataKey="incoming_nodes"
+          color="#F7931A"
+        />
+
+        <ChartCard
+          title="Total Nodes History"
+          loadData={loadHistoryData}
+          dataKey="total_nodes"
+          color="#4CAF50"
+        />
+
+        <SoftwareHistoryChart
+          loadData={loadSoftwareHistory}
+        />
       </ScrollView>
     </SafeAreaView>
   );
@@ -218,23 +206,18 @@ const styles = StyleSheet.create({
     fontSize: 24,
     fontWeight: 'bold',
   },
-  chartCard: {
-    backgroundColor: '#1F4068',
+  checkNodeButton: {
+    backgroundColor: '#F7931A',
     borderRadius: 16,
-    padding: 20,
-    margin: 16,
-    elevation: 4,
+    padding: 16,
+    marginHorizontal: 16,
+    marginVertical: 8,
+    alignItems: 'center',
   },
-  chartTitle: {
-    color: '#FFF',
-    fontSize: 18,
+  checkNodeButtonText: {
+    color: '#1A1A2E',
+    fontSize: 16,
     fontWeight: 'bold',
-    marginBottom: 12,
-  },
-  noData: {
-    color: '#888',
-    textAlign: 'center',
-    padding: 20,
   },
 });
 

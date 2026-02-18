@@ -11,7 +11,11 @@ pub struct NodeInfo {
     pub address: String,
     pub soft: Option<String>,
     pub country: Option<String>,
+    pub city: Option<String>,
+    pub isp: Option<String>,
     pub detected: Option<chrono::DateTime<chrono::Utc>>,
+    pub added: Option<chrono::DateTime<chrono::Utc>>,
+    pub incoming: Option<bool>,
     pub bip110_signal: Option<bool>,
 }
 
@@ -313,9 +317,8 @@ impl Database {
         Ok(count)
     }
     pub async fn get_recent_nodes(&self, limit: i64, offset: i64) -> Result<Vec<NodeInfo>> {
-        let nodes = sqlx::query_as!(
-            NodeInfo,
-            "SELECT address, soft, country, detected, bip110_signal
+        let records = sqlx::query!(
+            "SELECT address, soft, country, city, isp, detected, added, incoming, bip110_signal
             FROM bnetwork
             WHERE scanned IS NOT NULL
             ORDER BY scanned DESC
@@ -327,12 +330,26 @@ impl Database {
         .await
         .context("Fallo al obtener nodos recientes")?;
 
+        let nodes = records
+            .into_iter()
+            .map(|r| NodeInfo {
+                address: r.address,
+                soft: r.soft,
+                country: r.country,
+                city: r.city,
+                isp: r.isp,
+                detected: r.detected,
+                added: r.added,
+                incoming: r.incoming,
+                bip110_signal: r.bip110_signal,
+            })
+            .collect();
+
         Ok(nodes)
     }
     pub async fn find_node_by_address(&self, address: &str) -> Result<Option<NodeInfo>> {
-        let node = sqlx::query_as!(
-            NodeInfo,
-            "SELECT address, soft, country, detected, bip110_signal
+        let record = sqlx::query!(
+            "SELECT address, soft, country, city, isp, detected, added, incoming, bip110_signal
             FROM bnetwork
             WHERE address = $1",
             address
@@ -341,7 +358,17 @@ impl Database {
         .await
         .context("Fallo al buscar nodo por dirección")?;
 
-        Ok(node)
+        Ok(record.map(|r| NodeInfo {
+            address: r.address,
+            soft: r.soft,
+            country: r.country,
+            city: r.city,
+            isp: r.isp,
+            detected: r.detected,
+            added: r.added,
+            incoming: r.incoming,
+            bip110_signal: r.bip110_signal,
+        }))
     }
 
     pub async fn get_archive_nodes_count(&self) -> Result<i64> {
@@ -803,9 +830,8 @@ impl Database {
 
     pub async fn search_nodes(&self, query: &str) -> Result<Vec<NodeInfo>> {
         let pattern = format!("%{}%", query);
-        let nodes = sqlx::query_as!(
-            NodeInfo,
-            "SELECT address, soft, country, detected, bip110_signal
+        let records = sqlx::query!(
+            "SELECT address, soft, country, city, isp, detected, added, incoming, bip110_signal
             FROM bnetwork
             WHERE address ILIKE $1 OR soft ILIKE $1
             ORDER BY detected DESC NULLS LAST
@@ -816,6 +842,156 @@ impl Database {
         .await
         .context("Fallo al buscar nodos")?;
 
+        let nodes = records
+            .into_iter()
+            .map(|r| NodeInfo {
+                address: r.address,
+                soft: r.soft,
+                country: r.country,
+                city: r.city,
+                isp: r.isp,
+                detected: r.detected,
+                added: r.added,
+                incoming: r.incoming,
+                bip110_signal: r.bip110_signal,
+            })
+            .collect();
+
         Ok(nodes)
+    }
+
+    pub async fn get_software_history_by_range(
+        &self,
+        range: &str,
+    ) -> Result<serde_json::Value> {
+        let (interval, filter_condition) = match range {
+            "1w" => ("'7 days'", "EXTRACT(HOUR FROM snapshot_time) % 6 = 0"),
+            "1m" => ("'1 month'", "EXTRACT(HOUR FROM snapshot_time) = 0"),
+            "1y" => (
+                "'1 year'",
+                "EXTRACT(DOW FROM snapshot_time) = 0 AND EXTRACT(HOUR FROM snapshot_time) = 0",
+            ),
+            _ => ("'24 hours'", "TRUE"),
+        };
+
+        // First, check if we have any data at all
+        let count_query = "SELECT COUNT(*) FROM hourly_stats";
+        let total_count: i64 = sqlx::query_scalar(count_query)
+            .fetch_one(&self.0)
+            .await
+            .unwrap_or(0);
+        
+        tracing::info!("[SoftwareHistory] Total hourly_stats rows: {}", total_count);
+
+        let query = format!(
+            r#"
+            SELECT 
+                snapshot_time, 
+                total_nodes, 
+                incoming_nodes, 
+                archive_nodes, 
+                ipv4_nodes, 
+                ipv6_nodes, 
+                onion_nodes, 
+                top_software
+            FROM hourly_stats
+            WHERE snapshot_time > NOW() - INTERVAL {} 
+            AND {}
+            ORDER BY snapshot_time ASC
+            "#,
+            interval, filter_condition
+        );
+
+        let rows = sqlx::query_as::<_, HourlyStat>(&query)
+            .fetch_all(&self.0)
+            .await
+            .context("Fallo al obtener historial de software")?;
+
+        tracing::info!("[SoftwareHistory] Found {} rows for range: {}", rows.len(), range);
+
+        if rows.is_empty() {
+            return Ok(serde_json::json!({
+                "timestamps": [],
+                "software": [],
+                "debug": {
+                    "total_rows_in_table": total_count,
+                    "range": range,
+                    "message": "No data found for the specified range"
+                }
+            }));
+        }
+
+        let timestamps: Vec<String> = rows
+            .iter()
+            .map(|row| row.snapshot_time.to_rfc3339())
+            .collect();
+
+        // Check if we have top_software data
+        let rows_with_software = rows.iter().filter(|r| r.top_software.is_some()).count();
+        tracing::info!("[SoftwareHistory] Rows with top_software data: {}", rows_with_software);
+
+        let mut all_software: std::collections::HashSet<String> = std::collections::HashSet::new();
+        for row in &rows {
+            if let Some(ref top_sw) = row.top_software {
+                if let Some(arr) = top_sw.as_array() {
+                    for item in arr {
+                        if let Some(name) = item.get("soft").and_then(|s| s.as_str()) {
+                            all_software.insert(name.to_string());
+                        }
+                    }
+                }
+            }
+        }
+
+        tracing::info!("[SoftwareHistory] Found {} unique software clients", all_software.len());
+
+        if all_software.is_empty() {
+            return Ok(serde_json::json!({
+                "timestamps": timestamps,
+                "software": [],
+                "debug": {
+                    "message": "No software data found in top_software field",
+                    "rows_with_software": rows_with_software,
+                    "total_rows": rows.len()
+                }
+            }));
+        }
+
+        let software: Vec<serde_json::Value> = all_software
+            .into_iter()
+            .map(|name| {
+                let counts: Vec<i64> = rows
+                    .iter()
+                    .map(|row| {
+                        if let Some(ref top_sw) = row.top_software {
+                            if let Some(arr) = top_sw.as_array() {
+                                arr.iter()
+                                    .find(|item| {
+                                        item.get("soft").and_then(|s| s.as_str()) == Some(&name)
+                                    })
+                                    .and_then(|item| {
+                                        item.get("node_count").and_then(|c| c.as_i64())
+                                    })
+                                    .unwrap_or(0)
+                            } else {
+                                0
+                            }
+                        } else {
+                            0
+                        }
+                    })
+                    .collect();
+
+                serde_json::json!({
+                    "name": name,
+                    "counts": counts
+                })
+            })
+            .collect();
+
+        Ok(serde_json::json!({
+            "timestamps": timestamps,
+            "software": software
+        }))
     }
 }
