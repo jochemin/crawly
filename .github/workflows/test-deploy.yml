@@ -66,6 +66,16 @@ jobs:
           echo "=== Building backend on ARM64 (this may take a while) ==="
           cd backend
           
+          # 1. Copiar el archivo .env desde el HOME a la carpeta del backend
+          echo "=== Copying .env file ==="
+          if [ -f "${HOME}/.env" ]; then
+            cp "${HOME}/.env" "${REPO_DIR}/backend/.env"
+            echo "✓ .env copied to backend/"
+          else
+            echo "ERROR: .env file not found in ${HOME}!"
+            exit 1
+          fi
+
           # Build with output to log file in background, then wait
           cargo build --release > build.log 2>&1 &
           BUILD_PID=$!
