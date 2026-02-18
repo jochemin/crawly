@@ -30,7 +30,6 @@ jobs:
         port: ${{ secrets.SSH_PORT }}
         timeout: 300s
         command_timeout: 1200s
-        keepalive_interval: 30s
         script_stop: false
         script: |
           set -e
