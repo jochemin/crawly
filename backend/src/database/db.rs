@@ -883,7 +883,13 @@ impl Database {
         let query = format!(
             r#"
             SELECT 
-                snapshot_time,
+                snapshot_time, 
+                total_nodes, 
+                incoming_nodes, 
+                archive_nodes, 
+                ipv4_nodes, 
+                ipv6_nodes, 
+                onion_nodes, 
                 top_software
             FROM hourly_stats
             WHERE snapshot_time > NOW() - INTERVAL {} 
