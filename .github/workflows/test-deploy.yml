@@ -40,13 +40,19 @@ jobs:
           REPO_DIR="${HOME}/test-backend"
           DEPLOY_DIR="${HOME}/crawly-backend"
           
-          # Delete and re-clone to avoid git issues
-          echo "=== Cleaning and cloning fresh repository ==="
-          rm -rf "${REPO_DIR}"
-          mkdir -p "${REPO_DIR}"
+          # Sync repository (shallow clone or update)
+          if [ ! -d "${REPO_DIR}/.git" ]; then
+            echo "=== Initializing repository ==="
+            mkdir -p "${REPO_DIR}"
+            git clone --depth=1 --branch=test "https://github.com/${{ github.repository }}.git" "${REPO_DIR}"
+          fi
+
           cd "${REPO_DIR}"
+          echo "=== Syncing code ==="
+          git fetch origin test --depth=1
+          git reset --hard origin/test
           
-          git clone --depth=1 --branch=test "https://github.com/${{ github.repository }}.git" .
+          echo "=== Repository synced ==="
           
           echo "=== Repository cloned ==="
           
