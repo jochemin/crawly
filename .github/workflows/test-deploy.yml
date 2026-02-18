@@ -10,7 +10,6 @@ on:
 
 env:
   CARGO_TERM_COLOR: always
-  TEST_BACKEND_URL: ${{ secrets.TEST_BACKEND_URL }}
 
 jobs:
   build-backend:
@@ -115,7 +114,7 @@ jobs:
   build-apk:
     runs-on: ubuntu-latest
     needs: deploy-backend
-    environment: Test
+    # No environment - uses repository secrets for signing
 
     steps:
     - name: Checkout repository
@@ -142,7 +141,7 @@ jobs:
       working-directory: ./mobile
       run: |
         # Replace the production URL with test URL in api.js
-        sed -i "s|const BASE_URL = 'http://170.75.173.236:3000';|const BASE_URL = '${{ secrets.TEST_BACKEND_URL }}';|" src/services/api.js
+        sed -i "s|const BASE_URL = 'http://170.75.173.236:3000';|const BASE_URL = 'http://jochemin.ddns.net:3000';|" src/services/api.js
         echo "API configured for test environment:"
         grep "BASE_URL" src/services/api.js
 
