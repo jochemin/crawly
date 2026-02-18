@@ -1,0 +1,228 @@
+name: Test Deploy - Backend + APK
+
+on:
+  push:
+    branches: [ test ]
+    paths:
+      - 'backend/**'
+      - 'mobile/**'
+      - '.github/workflows/test-deploy.yml'
+
+env:
+  CARGO_TERM_COLOR: always
+  TEST_BACKEND_URL: ${{ secrets.TEST_BACKEND_URL }}
+
+jobs:
+  build-backend:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:15
+        env:
+          POSTGRES_USER: github_actions
+          POSTGRES_PASSWORD: password
+          POSTGRES_DB: test_db
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    env:
+      CARGO_TERM_COLOR: always
+      DATABASE_URL: postgres://github_actions:password@localhost:5432/test_db
+    defaults:
+      run:
+        working-directory: ./backend
+
+    steps:
+    - uses: actions/checkout@v4
+
+    - name: Install Rust toolchain
+      uses: dtolnay/rust-toolchain@stable
+
+    - name: Cache cargo dependencies
+      uses: Swatinem/rust-cache@v2
+      with:
+        workspaces: ./backend
+
+    - name: Install sqlx-cli
+      run: cargo install sqlx-cli --no-default-features --features postgres
+
+    - name: Run database migrations
+      run: sqlx migrate run
+
+    - name: Build release binary
+      run: cargo build --release
+
+    - name: Upload binary artifact
+      uses: actions/upload-artifact@v4
+      with:
+        name: bnetwork-test-binary
+        path: backend/target/release/bnetwork
+        retention-days: 1
+
+  deploy-backend:
+    runs-on: ubuntu-latest
+    needs: build-backend
+    environment: Test
+
+    steps:
+    - uses: actions/checkout@v4
+
+    - name: Download binary
+      uses: actions/download-artifact@v4
+      with:
+        name: bnetwork-test-binary
+        path: ./
+
+    - name: Make binary executable
+      run: chmod +x ./bnetwork
+
+    - name: Deploy to Test Server
+      uses: appleboy/scp-action@v0.1.7
+      with:
+        host: ${{ secrets.SSH_HOST }}
+        username: ${{ secrets.SSH_USER }}
+        key: ${{ secrets.SSH_KEY }}
+        port: ${{ secrets.SSH_PORT }}
+        source: "./bnetwork"
+        target: "~/crawly-backend/"
+        strip_components: 0
+
+    - name: Restart Backend Service
+      uses: appleboy/ssh-action@v1.0.3
+      with:
+        host: ${{ secrets.SSH_HOST }}
+        username: ${{ secrets.SSH_USER }}
+        key: ${{ secrets.SSH_KEY }}
+        port: ${{ secrets.SSH_PORT }}
+        script: |
+          echo "Deploying new backend version..."
+          cd ~/crawly-backend
+          chmod +x bnetwork
+          # Restart the service (adjust command based on your setup)
+          if systemctl --user is-active --quiet crawly; then
+            systemctl --user restart crawly
+          else
+            echo "Starting service..."
+            # Or use your custom start command
+            nohup ./bnetwork > app.log 2>&1 &
+          fi
+          echo "Backend deployed successfully!"
+
+  build-apk:
+    runs-on: ubuntu-latest
+    needs: deploy-backend
+    environment: Test
+
+    steps:
+    - name: Checkout repository
+      uses: actions/checkout@v4
+
+    - name: Setup Node.js
+      uses: actions/setup-node@v4
+      with:
+        node-version: '20'
+        cache: 'npm'
+        cache-dependency-path: ./mobile/package-lock.json
+
+    - name: Setup Java
+      uses: actions/setup-java@v4
+      with:
+        distribution: 'temurin'
+        java-version: '17'
+        cache: 'gradle'
+
+    - name: Setup Android SDK
+      uses: android-actions/setup-android@v3
+
+    - name: Configure Test Backend URL
+      working-directory: ./mobile
+      run: |
+        # Replace the production URL with test URL in api.js
+        sed -i "s|const BASE_URL = 'http://170.75.173.236:3000';|const BASE_URL = '${{ secrets.TEST_BACKEND_URL }}';|" src/services/api.js
+        echo "API configured for test environment:"
+        grep "BASE_URL" src/services/api.js
+
+    - name: Install dependencies
+      working-directory: ./mobile
+      run: npm install
+
+    - name: Generate native project
+      working-directory: ./mobile
+      env:
+        STORE_PWD: ${{ secrets.STOREPASSWORD }}
+        KEY_PWD: ${{ secrets.KEYPASSWORD }}
+        KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
+      run: |
+        rm -rf android
+        npx expo prebuild --platform android --clean --no-install
+
+        echo $KEYSTORE_BASE64 | base64 -d > android/app/crawly-release.keystore
+
+        echo "reactNativeArchitectures=arm64-v8a" >> android/gradle.properties
+        echo "android.enableMinifyInReleaseBuilds=true" >> android/gradle.properties
+        echo "android.enableShrinkResourcesInReleaseBuilds=true" >> android/gradle.properties
+        echo "hermesEnabled=true" >> android/gradle.properties
+
+        python3 - <<EOF
+        import os
+        import re
+
+        path = 'android/app/build.gradle'
+        store_password = os.environ.get('STORE_PWD')
+        key_password = os.environ.get('KEY_PWD')
+
+        with open(path, 'r') as f:
+            content = f.read()
+
+        signing_block = f"""
+            release {{
+                storeFile file("crawly-release.keystore")
+                storePassword "{store_password}"
+                keyAlias "crawly-key-alias"
+                keyPassword "{key_password}"
+            }}
+        """
+
+        content = re.sub(r'signingConfigs\s*\{', 'signingConfigs {' + signing_block, content)
+        content = re.sub(r'enableSeparateBuildPerCPUArchitecture\s*=\s*.*', 'enableSeparateBuildPerCPUArchitecture = true', content)
+
+        release_block = """
+                release {
+                    signingConfig signingConfigs.release
+                    minifyEnabled true
+                    shrinkResources true
+                    proguardFiles getDefaultProguardFile("proguard-android.txt"), "proguard-rules.pro"
+                }
+        """
+        content = re.sub(r'buildTypes\s*\{.*?release\s*\{.*?\}',
+                         lambda m: m.group(0).split('release')[0] + release_block,
+                         content, flags=re.DOTALL)
+
+        with open(path, 'w') as f:
+            f.write(content)
+        EOF
+
+        for dir in android/app/src/main/res/mipmap-*; do
+          if [ -d "$dir" ]; then
+            rm -f "$dir"/ic_launcher*
+            cp assets/icon.png "$dir/ic_launcher.png"
+            cp assets/icon.png "$dir/ic_launcher_round.png"
+            cp assets/icon.png "$dir/ic_launcher_foreground.png"
+          fi
+        done
+        rm -rf android/app/src/main/res/mipmap-anydpi-v26
+
+    - name: Build Signed APK
+      working-directory: ./mobile/android
+      run: ./gradlew assembleRelease
+
+    - name: Upload Test APK
+      uses: actions/upload-artifact@v4
+      with:
+        name: crawly-test-apk
+        path: ./mobile/android/app/build/outputs/apk/release/*.apk
+        retention-days: 7
