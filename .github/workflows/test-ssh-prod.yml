@@ -1,0 +1,21 @@
+name: Test SSH Connection
+
+on:
+  workflow_dispatch: # Para lanzarlo a mano desde la pestaña Actions
+
+jobs:
+  test-connection:
+    # Asegúrate de haber creado el entorno 'Preview' o 'Production' en Settings
+    environment: Production
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: SSH Check on custom port
+        uses: appleboy/ssh-action@v1.0.3
+        with:
+          host: ${{ secrets.SSH_HOST }}
+          username: ${{ secrets.SSH_USER }}
+          key: ${{ secrets.SSH_KEY }}
+          script: |
+            echo "Conectado al servidor de PROD"
+            uptime
