@@ -31,6 +31,8 @@ jobs:
         script_stop: false
         script: |
           set -e
+          # Cargar el entorno de Rust/Cargo
+          source $HOME/.cargo/env
           echo "=== Deploying to Production ==="
           
           REPO_DIR="${HOME}/prod-backend"
