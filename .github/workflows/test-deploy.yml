@@ -38,25 +38,15 @@ jobs:
           REPO_DIR="${HOME}/test-backend"
           DEPLOY_DIR="${HOME}/crawly-backend"
           
-          # Update code
+          # Delete and re-clone to avoid git issues
+          echo "=== Cleaning and cloning fresh repository ==="
+          rm -rf "${REPO_DIR}"
           mkdir -p "${REPO_DIR}"
           cd "${REPO_DIR}"
           
-          if [ ! -d ".git" ]; then
-            git init
-            git remote add origin "https://github.com/${{ github.repository }}.git"
-          fi
+          git clone --depth=1 --branch=test "https://github.com/${{ github.repository }}.git" .
           
-          echo "=== Fetching test branch ==="
-          # Clean any local changes and reset to origin
-          git clean -fd
-          git fetch origin test --depth=1 --force
-          git checkout -f test 2>/dev/null || git checkout -b test origin/test
-          git branch -u origin/test
-          git reset --hard origin/test
-          
-          echo "=== Repository updated ==="
-          git log --oneline -1
+          echo "=== Repository cloned ==="
           
           # Kill existing backend
           pkill -f bnetwork 2>/dev/null || true
