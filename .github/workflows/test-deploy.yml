@@ -48,9 +48,12 @@ jobs:
           fi
           
           echo "=== Fetching test branch ==="
+          # Clean any local changes and reset to origin
+          git clean -fd
           git fetch origin test --depth=1 --force
+          git checkout -f test 2>/dev/null || git checkout -b test origin/test
+          git branch -u origin/test
           git reset --hard origin/test
-          git checkout -f test 2>/dev/null || git checkout -f -b test origin/test
           
           echo "=== Repository updated ==="
           git log --oneline -1
