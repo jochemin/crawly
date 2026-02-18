@@ -26,7 +26,6 @@ jobs:
         host: ${{ secrets.SSH_HOST }}
         username: ${{ secrets.SSH_USER }}
         key: ${{ secrets.SSH_KEY }}
-        port: ${{ secrets.SSH_PORT }}
         timeout: 300s
         command_timeout: 1200s
         script_stop: false
@@ -166,13 +165,12 @@ jobs:
         fi
         
         echo "✓ Versions are consistent: $PKG_VERSION"
-      id: get_version
-      working-directory: ./mobile
-      run: |
+        
         VERSION=$(node -p "require('./package.json').version")
         echo "VERSION=$VERSION" >> $GITHUB_ENV
         echo "version=$VERSION" >> $GITHUB_OUTPUT
         echo "Building version: $VERSION"
+      id: get_version
 
     - name: Setup Node.js
       uses: actions/setup-node@v4
