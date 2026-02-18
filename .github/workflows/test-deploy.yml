@@ -12,120 +12,67 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
-  build-backend:
+  deploy-backend:
     runs-on: ubuntu-latest
-    services:
-      postgres:
-        image: postgres:15
-        env:
-          POSTGRES_USER: github_actions
-          POSTGRES_PASSWORD: password
-          POSTGRES_DB: test_db
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd pg_isready
-          --health-interval 10s
-          --health-timeout 5s
-          --health-retries 5
-    env:
-      CARGO_TERM_COLOR: always
-      DATABASE_URL: postgres://github_actions:password@localhost:5432/test_db
-    defaults:
-      run:
-        working-directory: ./backend
+    environment: Test
 
     steps:
     - uses: actions/checkout@v4
 
-    - name: Install Rust toolchain
-      uses: dtolnay/rust-toolchain@stable
-
-    - name: Cache cargo dependencies
-      uses: Swatinem/rust-cache@v2
-      with:
-        workspaces: ./backend
-
-    - name: Install sqlx-cli
-      run: cargo install sqlx-cli --no-default-features --features postgres
-
-    - name: Run database migrations
-      run: sqlx migrate run
-
-    - name: Build release binary
-      run: cargo build --release
-
-    - name: Upload binary artifact
-      uses: actions/upload-artifact@v4
-      with:
-        name: bnetwork-test-binary
-        path: backend/target/release/bnetwork
-        retention-days: 1
-
-  deploy-backend:
-    runs-on: ubuntu-latest
-    needs: build-backend
-    environment: Test
-
-    steps:
-    - name: Download binary
-      uses: actions/download-artifact@v4
-      with:
-        name: bnetwork-test-binary
-        path: ./binary/
-
-    - name: Verify binary locally
-      run: |
-        ls -la ./binary/
-        file ./binary/bnetwork
-        chmod +x ./binary/bnetwork
-        echo "Binary size: $(stat -c%s ./binary/bnetwork) bytes"
-
-    - name: Prepare server and deploy
+    - name: Deploy and Build on Raspberry Pi
       uses: appleboy/ssh-action@v1.0.3
       with:
         host: ${{ secrets.SSH_HOST }}
         username: ${{ secrets.SSH_USER }}
         key: ${{ secrets.SSH_KEY }}
         port: ${{ secrets.SSH_PORT }}
-        timeout: 60s
-        command_timeout: 30s
-        script_stop: false
+        timeout: 120s
+        command_timeout: 300s
         script: |
-          mkdir -p ~/crawly-backend
+          set -e
+          echo "=== Deploying to Raspberry Pi ==="
+          
+          # Update code
+          cd ~/crawly-repo 2>/dev/null || cd ~
+          if [ ! -d "crawly-repo" ]; then
+            git clone https://github.com/jochemin/crawly.git crawly-repo
+            cd crawly-repo
+          else
+            cd crawly-repo
+            git fetch origin
+            git reset --hard origin/test
+          fi
+          
+          # Kill existing backend
           pkill -f bnetwork 2>/dev/null || true
           sleep 2
-          rm -f ~/crawly-backend/bnetwork
-          echo "Server prepared for deployment"
-
-    - name: Upload binary via SCP
-      uses: appleboy/scp-action@v0.1.7
-      with:
-        host: ${{ secrets.SSH_HOST }}
-        username: ${{ secrets.SSH_USER }}
-        key: ${{ secrets.SSH_KEY }}
-        port: ${{ secrets.SSH_PORT }}
-        source: "binary/bnetwork"
-        target: "~/crawly-backend/"
-        overwrite: true
-
-    - name: Start Backend
-      uses: appleboy/ssh-action@v1.0.3
-      with:
-        host: ${{ secrets.SSH_HOST }}
-        username: ${{ secrets.SSH_USER }}
-        key: ${{ secrets.SSH_KEY }}
-        port: ${{ secrets.SSH_PORT }}
-        timeout: 30s
-        command_timeout: 20s
-        script_stop: false
-        script: |
+          
+          # Build on Raspberry Pi (ARM64 native)
+          echo "=== Building backend on ARM64 ==="
+          cd backend
+          cargo build --release 2>&1 | tail -20
+          
+          # Deploy binary
+          echo "=== Deploying binary ==="
+          mkdir -p ~/crawly-backend
+          cp target/release/bnetwork ~/crawly-backend/
           cd ~/crawly-backend
           chmod +x bnetwork
-          ls -la bnetwork
+          
+          # Start backend
+          echo "=== Starting backend ==="
           nohup ./bnetwork > app.log 2>&1 &
-          sleep 5
-          echo "Backend deployment complete"
+          sleep 3
+          
+          # Check status
+          if pgrep -f bnetwork > /dev/null; then
+            echo "✓ Backend started successfully!"
+            curl -s http://localhost:3000/health || echo "Health check pending"
+          else
+            echo "✗ Backend failed to start"
+            cat app.log
+            exit 1
+          fi
 
   build-apk:
     runs-on: ubuntu-latest
