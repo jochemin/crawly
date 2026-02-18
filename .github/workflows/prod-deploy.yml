@@ -228,7 +228,7 @@ jobs:
         echo "android.enableShrinkResourcesInReleaseBuilds=true" >> android/gradle.properties
         echo "hermesEnabled=true" >> android/gradle.properties
         
-        python3 - <<EOF
+        python3 - <<'PYEOF'
         import os
         import re
 
@@ -242,11 +242,13 @@ jobs:
         signing_block = """
             release {
                 storeFile file("crawly-release.keystore")
-                storePassword "{}"
+                storePassword "STORAGE_PWD_PLACEHOLDER"
                 keyAlias "crawly-key-alias"
-                keyPassword "{}"
+                keyPassword "KEY_PWD_PLACEHOLDER"
             }
-        """.format(store_password, key_password)
+        """
+        signing_block = signing_block.replace("STORAGE_PWD_PLACEHOLDER", store_password)
+        signing_block = signing_block.replace("KEY_PWD_PLACEHOLDER", key_password)
         
         content = re.sub(r'signingConfigs\s*\{', 'signingConfigs {' + signing_block, content)
         
@@ -269,12 +271,7 @@ jobs:
         match = re.search(r'signingConfigs\s*\{[\s\S]*?\n    \}', content)
         if match:
             print(match.group(0))
-        
-        print("\n=== Final buildTypes section ===")
-        match = re.search(r'buildTypes\s*\{[\s\S]*?\n    \}', content)
-        if match:
-            print(match.group(0))
-        EOF
+        PYEOF
         
         echo "=== Final build.gradle signing section ==="
         grep -A 10 "signingConfigs" android/app/build.gradle
