@@ -857,6 +857,9 @@ impl Database {
             })
             .collect();
 
+        Ok(nodes)
+    }
+
     pub async fn get_software_history_by_range(
         &self,
         range: &str,
