@@ -121,6 +121,9 @@ jobs:
           sudo systemctl stop crawly || true
           sleep 2
           
+          # Forzamos el borrado del binario viejo para evitar "Text file busy"
+          rm -f "${DEPLOY_DIR}/bnetwork"
+          
           # Copy new binary
           cp target/release/bnetwork "${DEPLOY_DIR}/"
           chmod +x "${DEPLOY_DIR}/bnetwork"
