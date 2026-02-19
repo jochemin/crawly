@@ -281,38 +281,50 @@ jobs:
       run: |
         ./gradlew assembleRelease bundleRelease
 
-    - name: Upload Production APK
-      uses: actions/upload-artifact@v4
-      with:
-        name: crawly-prod-v${{ env.VERSION }}-apk
-        path: ./mobile/android/app/build/outputs/apk/release/*.apk
-        retention-days: 7
-
-    - name: Upload Production AAB
-      uses: actions/upload-artifact@v4
-      with:
-        name: crawly-prod-v${{ env.VERSION }}-aab
-        path: ./mobile/android/app/build/outputs/bundle/release/*.aab
-        retention-days: 7
+    - name: Generate APK Checksum
+      working-directory: ./mobile/android/app/build/outputs/apk/release/
+      run: |
+        sha256sum *.apk > checksums.txt
+        # Guardamos el hash en una variable para usarlo en el cuerpo de la release
+        echo "APK_HASH=$(cat checksums.txt)" >> $GITHUB_ENV
 
     - name: Create GitHub Release
+      if: startsWith(github.ref, 'refs/tags/')
       uses: softprops/action-gh-release@v1
       with:
         name: "Crawly v${{ env.VERSION }}"
-        tag_name: "v${{ env.VERSION }}"
+        tag_name: "${{ github.ref_name }}" # Usa el tag exacto que disparó el push
         files: |
           ./mobile/android/app/build/outputs/apk/release/*.apk
+          ./mobile/android/app/build/outputs/apk/release/checksums.txt
           ./mobile/android/app/build/outputs/bundle/release/*.aab
         body: |
-          ## Crawly v${{ env.VERSION }}
+          ## 🚀 Crawly v${{ env.VERSION }}
           
-          ### Changes
-          See commit history for detailed changes.
+          ### 🔒 Security & Integrity
+          **SHA-256 Checksum:**
+          ```
+          ${{ env.APK_HASH }}
+          ```
+          *You can verify the APK integrity by running `sha256sum -c checksums.txt`.*
+
+          ### 📦 Installation
+          - **APK**: Direct install for Android devices.
+          - **AAB**: Production bundle for Google Play Store.
           
-          ### Installation
-          - **APK**: Download and install directly on Android devices
-          - **AAB**: For Google Play Store upload
+          ### 📝 Changes
+          Full changelog available in commit history.
         draft: false
         prerelease: false
       env:
         GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+    - name: Upload Production Artifacts (Internal)
+      uses: actions/upload-artifact@v4
+      with:
+        name: crawly-prod-v${{ env.VERSION }}-all
+        path: |
+          ./mobile/android/app/build/outputs/apk/release/*.apk
+          ./mobile/android/app/build/outputs/apk/release/checksums.txt
+          ./mobile/android/app/build/outputs/bundle/release/*.aab
+        retention-days: 7
