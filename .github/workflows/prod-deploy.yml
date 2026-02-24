@@ -75,6 +75,7 @@ jobs:
           fi
 
           # Build
+          export SQLX_OFFLINE=true
           cargo build --release > build.log 2>&1 &
           BUILD_PID=$!
           
