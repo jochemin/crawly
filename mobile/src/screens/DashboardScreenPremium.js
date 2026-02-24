@@ -11,7 +11,6 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { LinearGradient } from 'expo-linear-gradient';
-import { BlurView } from 'expo-blur';
 import BigStatCard from '../components/BigStatCard';
 import ProtocolDistribution from '../components/ProtocolDistribution';
 import SoftwareClients from '../components/SoftwareClients';
