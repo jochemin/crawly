@@ -434,11 +434,11 @@ impl Database {
     }
 
     pub async fn get_bip110_nodes_count(&self) -> Result<i64> {
-        let count = sqlx::query_scalar!(
-            r#"SELECT COUNT(*) FROM bnetwork WHERE (soft LIKE '%+bip110%' OR soft LIKE '%UASF-BIP110%') AND incoming = TRUE"#
+        let count: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM bnetwork WHERE (soft LIKE '%+bip110%' OR soft LIKE '%UASF-BIP110%') AND incoming = TRUE"
         )
         .fetch_one(&self.0)
-        .await?
+        .await
         .unwrap_or(0);
         Ok(count)
     }
