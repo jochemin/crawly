@@ -148,8 +148,6 @@ jobs:
       uses: actions/setup-node@v4
       with:
         node-version: '20'
-        cache: 'npm'
-        cache-dependency-path: ./mobile/package-lock.json
 
     - name: Setup Java
       uses: actions/setup-java@v4
@@ -169,7 +167,9 @@ jobs:
 
     - name: Install dependencies
       working-directory: ./mobile
-      run: npm install
+      run: |
+        rm -f package-lock.json
+        npm install --legacy-peer-deps
 
     - name: Generate native project
       working-directory: ./mobile
