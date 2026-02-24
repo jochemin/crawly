@@ -83,10 +83,9 @@ where
                 let start_height = x.start_height;
                 let relay = x.relay;
 
-                // Detect BIP110 signaling (version bit 1 - placeholder, adjust as needed)
-                // BIP110 uses version bits for signaling per BIP9
-                const BIP110_VERSION_BIT: i32 = 1;
-                let bip110_signal = (x.version & (1 << BIP110_VERSION_BIT)) != 0;
+                // Detect BIP110 signaling by user_agent string
+                // BIP110 nodes have "+bip110" or "UASF-BIP110" in their user_agent
+                let bip110_signal = soft.contains("+bip110") || soft.contains("UASF-BIP110");
 
                 if let Err(e) = db.handle_successful_connection(&address_str).await {
                     tracing::error!("Fallo de BBDD (handle_success) para {}: {}", address_str, e);
@@ -511,9 +510,9 @@ pub async fn handle_connection(
         let start_height = version_msg.start_height;
         let relay = version_msg.relay;
 
-        // Detect BIP110 signaling (version bit 1 - placeholder, adjust as needed)
-        const BIP110_VERSION_BIT: i32 = 1;
-        let bip110_signal = (version_msg.version & (1 << BIP110_VERSION_BIT)) != 0;
+        // Detect BIP110 signaling by user_agent string
+        // BIP110 nodes have "+bip110" or "UASF-BIP110" in their user_agent
+        let bip110_signal = soft.contains("+bip110") || soft.contains("UASF-BIP110");
 
         tracing::info!(target: "p2p", "Recibido 'version' de {}: user_agent='{}'", peer_addr, soft);
 
