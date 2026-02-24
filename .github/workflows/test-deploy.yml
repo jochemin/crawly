@@ -2,7 +2,7 @@ name: Test Deploy - Backend + APK
 
 on:
   push:
-    branches: [ test ]
+    branches: [ test, crawly/premium-ui-redesign ]
     paths:
       - 'backend/**'
       - 'mobile/**'
