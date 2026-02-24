@@ -433,6 +433,16 @@ impl Database {
         Ok(count)
     }
 
+    pub async fn get_bip110_nodes_count(&self) -> Result<i64> {
+        let count = sqlx::query_scalar!(
+            r#"SELECT COUNT(*) FROM bnetwork WHERE (soft LIKE '%+bip110%' OR soft LIKE '%UASF-BIP110%') AND incoming = TRUE"#
+        )
+        .fetch_one(&self.0)
+        .await?
+        .unwrap_or(0);
+        Ok(count)
+    }
+
     pub async fn handle_successful_connection(&self, address_with_port: &str) -> Result<()> {
         let now = Utc::now();
         let address_part = if let Some((host, _port)) = address_with_port.rsplit_once(':') {
