@@ -2,13 +2,8 @@ name: Production Deploy - Backend + APK
 
 on:
   push:
-    branches: [ main ]
     tags:
       - 'v*'
-    paths:
-      - 'backend/**'
-      - 'mobile/**'
-      - '.github/workflows/prod-deploy.yml'
   workflow_dispatch:
 
 env:
