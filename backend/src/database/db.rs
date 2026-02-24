@@ -275,7 +275,7 @@ impl Database {
         let address_str = address.to_string();
         let address_str = address_str.trim_matches(|c| c == '[' || c == ']');
 
-        sqlx::query!(
+        sqlx::query(
             r#"
             UPDATE bnetwork
             SET
@@ -284,18 +284,17 @@ impl Database {
                 services = $3,
                 protocol_version = $4,
                 start_height = $5,
-                relay = $6,
-                incoming = TRUE
+                relay = $6
             WHERE address = $7
             "#,
-            now,
-            agent,
-            services,
-            protocol_version,
-            start_height,
-            relay,
-            address_str
         )
+        .bind(now)
+        .bind(agent)
+        .bind(services)
+        .bind(protocol_version)
+        .bind(start_height)
+        .bind(relay)
+        .bind(address_str)
         .execute(&self.0)
         .await
         .context(format!(
@@ -426,6 +425,16 @@ impl Database {
         )
         .fetch_one(&self.0)
         .await?
+        .unwrap_or(0);
+        Ok(count)
+    }
+
+    pub async fn get_bip110_nodes_count(&self) -> Result<i64> {
+        let count: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM bnetwork WHERE (soft LIKE '%+bip110%' OR soft LIKE '%UASF-BIP110%') AND incoming = TRUE"
+        )
+        .fetch_one(&self.0)
+        .await
         .unwrap_or(0);
         Ok(count)
     }

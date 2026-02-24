@@ -74,7 +74,7 @@ jobs:
             exit 1
           fi
 
-          # Build
+          # Build with database connection for SQLx query verification
           cargo build --release > build.log 2>&1 &
           BUILD_PID=$!
           
