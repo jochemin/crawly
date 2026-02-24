@@ -265,7 +265,6 @@ impl Database {
         protocol_version: i32,
         start_height: i32,
         relay: bool,
-        bip110_signal: bool,
     ) -> Result<()> {
         let address = if let Some((host, _port)) = address_with_port.rsplit_once(':') {
             host
@@ -286,9 +285,8 @@ impl Database {
                 protocol_version = $4,
                 start_height = $5,
                 relay = $6,
-                incoming = TRUE,
-                bip110_signal = $7
-            WHERE address = $8
+                incoming = TRUE
+            WHERE address = $7
             "#,
             now,
             agent,
@@ -296,7 +294,6 @@ impl Database {
             protocol_version,
             start_height,
             relay,
-            bip110_signal,
             address_str
         )
         .execute(&self.0)
