@@ -2,7 +2,7 @@ extern crate bitcoin;
 extern crate data_encoding;
 extern crate rand;
 
-use crate::common::type_address;
+use crate::common::{is_publicly_routable, type_address};
 use anyhow::{Context, Result};
 use rand::Rng;
 
@@ -161,6 +161,16 @@ where
                 for addr in x {
                     let type_addr = type_address(addr.1.address);
                     let services_str = addr.1.services.to_string();
+                    if type_addr.address_type == "ipv4" || type_addr.address_type == "ipv6" {
+                        let routable = match type_addr.address.parse::<IpAddr>() {
+                            Ok(ip) => is_publicly_routable(ip),
+                            Err(_) => false,
+                        };
+                        if addr.1.port == 0 || !routable {
+                            tracing::warn!(target: "p2p", "Dirección no ruteable en Addr: {}:{} (anunciada por {}); se descarta.", type_addr.address, addr.1.port, address_str);
+                            continue;
+                        }
+                    }
                     if let Err(e) = db
                         .upsert_addrv2_node(
                             &type_addr.address_type,
@@ -197,6 +207,7 @@ where
                     let mut filtered_count = 0;
                     let mut future_count = 0;
                     let mut attack_count = 0;
+                    let mut unroutable_count = 0;
 
                     for entry in messages_to_process {
                         let node_time = entry.time;
@@ -299,6 +310,18 @@ where
                             }
                         };
 
+                        if addr_type == "ipv4" || addr_type == "ipv6" {
+                            let routable = match addr_str.parse::<IpAddr>() {
+                                Ok(ip) => is_publicly_routable(ip),
+                                Err(_) => false,
+                            };
+                            if entry.port == 0 || !routable {
+                                tracing::warn!(target: "p2p", "Dirección no ruteable en AddrV2: {} (puerto {}); se descarta.", addr_str, entry.port);
+                                unroutable_count += 1;
+                                continue;
+                            }
+                        }
+
                         let mut port_to_store = entry.port;
                         if port_to_store == 0 && (addr_type == "i2p" || addr_type == "onionv2") {
                             port_to_store = 8333;
@@ -313,10 +336,10 @@ where
 
                         nodes_to_insert.insert(addr_str, node_to_store);
 
-                        if filtered_count > 0 || future_count > 0 || attack_count > 0 {
-                            tracing::debug!(target: "p2p", 
-                            "AddrV2 filtrado: {} nodos aceptados, {} filtrados (>48h), {} normalizados (futuro cercano), {} rechazados (ataque/error)",
-                            nodes_to_insert.len(), filtered_count, future_count, attack_count);
+                        if filtered_count > 0 || future_count > 0 || attack_count > 0 || unroutable_count > 0 {
+                            tracing::debug!(target: "p2p",
+                            "AddrV2 filtrado: {} nodos aceptados, {} filtrados (>48h), {} normalizados (futuro cercano), {} rechazados (ataque/error), {} no ruteables",
+                            nodes_to_insert.len(), filtered_count, future_count, attack_count, unroutable_count);
                         }
                     }
 

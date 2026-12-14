@@ -114,11 +114,94 @@ pub fn ipv6_to_onion(ipv6: String) -> String {
     return encode1;
 }
 
-pub fn isprivate(addr: [u16; 8]) -> bool {
-    let ipv6 = Ipv6Addr::from(addr);
-    match ipv6.to_ipv4() {
-        Some(ip) => return ip.is_private(),
-        None => false,
+/// Returns true only if the address can be publicly routed from the internet.
+/// Rejects loopback, private, link-local, CGNAT, documentation, benchmarking,
+/// multicast and reserved ranges (IPv4 and IPv6), including IPv4-mapped and
+/// IPv4-compatible addresses whose embedded IPv4 part is not routable.
+pub fn is_publicly_routable(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(v4) => {
+            let o = v4.octets();
+            if o[0] == 0 {
+                return false; // 0.0.0.0/8 "this network"
+            }
+            if o[0] == 127 {
+                return false; // 127.0.0.0/8 loopback
+            }
+            if o[0] == 10 {
+                return false; // 10.0.0.0/8 private
+            }
+            if o[0] == 172 && (o[1] & 0xF0) == 16 {
+                return false; // 172.16.0.0/12 private
+            }
+            if o[0] == 192 && o[1] == 168 {
+                return false; // 192.168.0.0/16 private
+            }
+            if o[0] == 169 && o[1] == 254 {
+                return false; // 169.254.0.0/16 link-local
+            }
+            if o[0] == 100 && (o[1] & 0xC0) == 64 {
+                return false; // 100.64.0.0/10 CGNAT
+            }
+            if o[0] == 198 && (o[1] & 0xFE) == 18 {
+                return false; // 198.18.0.0/15 benchmarking
+            }
+            if o[0] == 192 && o[1] == 0 && o[2] == 0 {
+                return false; // 192.0.0.0/24 IETF protocol assignments
+            }
+            if o[0] == 192 && o[1] == 0 && o[2] == 2 {
+                return false; // 192.0.2.0/24 documentation (TEST-NET-1)
+            }
+            if o[0] == 198 && o[1] == 51 && o[2] == 100 {
+                return false; // 198.51.100.0/24 documentation (TEST-NET-2)
+            }
+            if o[0] == 203 && o[1] == 0 && o[2] == 113 {
+                return false; // 203.0.113.0/24 documentation (TEST-NET-3)
+            }
+            if (o[0] & 0xF0) == 224 {
+                return false; // 224.0.0.0/4 multicast
+            }
+            if (o[0] & 0xF0) == 240 {
+                return false; // 240.0.0.0/4 reserved (includes 255.255.255.255 broadcast)
+            }
+            true
+        }
+        IpAddr::V6(v6) => {
+            let s = v6.segments();
+            if s.iter().all(|&seg| seg == 0) {
+                return false; // :: unspecified
+            }
+            if s[0..7].iter().all(|&seg| seg == 0) && s[7] == 1 {
+                return false; // ::1 loopback
+            }
+            if (s[0] & 0xFE00) == 0xFC00 {
+                return false; // fc00::/7 unique local
+            }
+            if (s[0] & 0xFFC0) == 0xFE80 {
+                return false; // fe80::/10 link-local
+            }
+            if (s[0] & 0xFF00) == 0xFF00 {
+                return false; // ff00::/8 multicast
+            }
+            if s[0] == 0x2001 && s[1] == 0x0DB8 {
+                return false; // 2001:db8::/32 documentation
+            }
+            if s[0] == 0x0100 && s[1] == 0 && s[2] == 0 && s[3] == 0 {
+                return false; // 100::/64 discard-only
+            }
+            if s[0..5].iter().all(|&seg| seg == 0) && (s[5] == 0 || s[5] == 0xFFFF) {
+                // ::ffff:0:0/96 (IPv4-mapped) or ::/96 (IPv4-compatible):
+                // routability is decided by the embedded IPv4 address.
+                let embedded = [
+                    (s[6] >> 8) as u8,
+                    (s[6] & 0xFF) as u8,
+                    (s[7] >> 8) as u8,
+                    (s[7] & 0xFF) as u8,
+                ];
+                return is_publicly_routable(IpAddr::V4(std::net::Ipv4Addr::from(embedded)));
+            }
+            true
+        }
     }
 }
 
@@ -188,6 +271,78 @@ impl GeoIpReader {
         let new_reader = Reader::open_readfile(path)?;
         self.reader.store(Arc::new(new_reader));
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_publicly_routable;
+    use std::net::{IpAddr, Ipv4Addr};
+
+    fn v4(o1: u8, o2: u8, o3: u8, o4: u8) -> IpAddr {
+        IpAddr::V4(Ipv4Addr::new(o1, o2, o3, o4))
+    }
+
+    fn v6(s: &str) -> IpAddr {
+        s.parse().unwrap()
+    }
+
+    #[test]
+    fn ipv4_routable() {
+        assert!(is_publicly_routable(v4(8, 8, 8, 8)));
+        assert!(is_publicly_routable(v4(1, 1, 1, 1)));
+        assert!(is_publicly_routable(v4(172, 15, 0, 1))); // just outside 172.16.0.0/12
+        assert!(is_publicly_routable(v4(172, 32, 0, 1))); // just outside 172.16.0.0/12
+        assert!(is_publicly_routable(v4(100, 128, 0, 1))); // just outside 100.64.0.0/10
+        assert!(is_publicly_routable(v4(198, 20, 0, 1))); // just outside 198.18.0.0/15
+        assert!(is_publicly_routable(v4(192, 1, 1, 1)));
+    }
+
+    #[test]
+    fn ipv4_not_routable() {
+        assert!(!is_publicly_routable(v4(0, 0, 0, 0)));
+        assert!(!is_publicly_routable(v4(0, 1, 2, 3))); // 0.0.0.0/8
+        assert!(!is_publicly_routable(v4(127, 0, 0, 1))); // loopback
+        assert!(!is_publicly_routable(v4(127, 255, 255, 255)));
+        assert!(!is_publicly_routable(v4(10, 0, 0, 1))); // private
+        assert!(!is_publicly_routable(v4(172, 16, 0, 1)));
+        assert!(!is_publicly_routable(v4(172, 31, 255, 255)));
+        assert!(!is_publicly_routable(v4(192, 168, 1, 1)));
+        assert!(!is_publicly_routable(v4(169, 254, 10, 1))); // link-local
+        assert!(!is_publicly_routable(v4(100, 64, 0, 1))); // CGNAT
+        assert!(!is_publicly_routable(v4(100, 127, 255, 254)));
+        assert!(!is_publicly_routable(v4(192, 0, 0, 1))); // 192.0.0.0/24
+        assert!(!is_publicly_routable(v4(192, 0, 2, 1))); // TEST-NET-1
+        assert!(!is_publicly_routable(v4(198, 18, 0, 1))); // benchmarking
+        assert!(!is_publicly_routable(v4(198, 51, 100, 1))); // TEST-NET-2
+        assert!(!is_publicly_routable(v4(203, 0, 113, 1))); // TEST-NET-3
+        assert!(!is_publicly_routable(v4(224, 0, 0, 1))); // multicast
+        assert!(!is_publicly_routable(v4(239, 255, 255, 255)));
+        assert!(!is_publicly_routable(v4(240, 0, 0, 1))); // reserved
+        assert!(!is_publicly_routable(v4(255, 255, 255, 255))); // broadcast
+    }
+
+    #[test]
+    fn ipv6_routable() {
+        assert!(is_publicly_routable(v6("2001:4860:4860::8888")));
+        assert!(is_publicly_routable(v6("2606:4700:4700::1111")));
+        assert!(is_publicly_routable(v6("2a00:1450:4001::200e")));
+        assert!(is_publicly_routable(v6("::ffff:8.8.8.8"))); // mapped, embedded v4 routable
+    }
+
+    #[test]
+    fn ipv6_not_routable() {
+        assert!(!is_publicly_routable(v6("::")));
+        assert!(!is_publicly_routable(v6("::1"))); // loopback
+        assert!(!is_publicly_routable(v6("fc00::1"))); // unique local
+        assert!(!is_publicly_routable(v6("fd12:3456:789a::1")));
+        assert!(!is_publicly_routable(v6("fe80::1"))); // link-local
+        assert!(!is_publicly_routable(v6("ff02::1"))); // multicast
+        assert!(!is_publicly_routable(v6("2001:db8::1"))); // documentation
+        assert!(!is_publicly_routable(v6("100::1"))); // discard-only
+        assert!(!is_publicly_routable(v6("::ffff:127.0.0.1"))); // mapped, embedded v4 loopback
+        assert!(!is_publicly_routable(v6("::ffff:192.168.1.1"))); // mapped, embedded v4 private
+        assert!(!is_publicly_routable(v6("::192.168.0.1"))); // IPv4-compatible, embedded v4 private
     }
 }
 
