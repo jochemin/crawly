@@ -96,7 +96,7 @@ const DashboardScreen = ({ navigation }) => {
           <Text style={styles.errorText}>Could not load network data.</Text>
           <TouchableOpacity
             style={styles.retryButton}
-            onPress={loadStaticData}
+            onPress={() => { setLoading(true); loadStaticData(); }}
             accessibilityRole="button"
             accessibilityLabel="Retry"
           >
