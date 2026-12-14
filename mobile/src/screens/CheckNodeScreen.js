@@ -3,6 +3,32 @@ import { View, Text, TextInput, TouchableOpacity, StyleSheet, ScrollView, Activi
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { fetchNodeDetails } from '../services/api';
 
+const normalizeAddress = (input) => {
+    const trimmed = input.trim();
+
+    // Bracketed IPv6: "[ipv6]" or "[ipv6]:port"
+    if (trimmed.startsWith('[')) {
+        const closing = trimmed.indexOf(']');
+        if (closing !== -1) {
+            return trimmed.slice(1, closing);
+        }
+    }
+
+    // Exactly one colon: IPv4, .onion, .i2p or hostname with port -> drop ":port"
+    let address = trimmed;
+    if ((address.match(/:/g) || []).length === 1) {
+        address = address.slice(0, address.indexOf(':'));
+    }
+
+    // Lowercase .onion/.i2p addresses
+    const lowerCased = address.toLowerCase();
+    if (lowerCased.endsWith('.onion') || lowerCased.endsWith('.i2p')) {
+        return lowerCased;
+    }
+
+    return address;
+};
+
 const CheckNodeScreen = () => {
     const [address, setAddress] = useState('');
     const [node, setNode] = useState(null);
@@ -15,14 +41,20 @@ const CheckNodeScreen = () => {
         setError('');
         setNode(null);
         try {
-            const data = await fetchNodeDetails(address.trim());
+            const data = await fetchNodeDetails(normalizeAddress(address));
             if (data) {
                 setNode(data);
             } else {
                 setError('Node not found');
             }
         } catch (err) {
-            setError('Error fetching node details');
+            if (err.status === 404) {
+                setError('Node not found. It may not have been discovered yet, or it has been offline for more than 2 days.');
+            } else if (err.timeout) {
+                setError('The server did not respond. Please try again.');
+            } else {
+                setError('Could not check the node. Check your connection and try again.');
+            }
             console.error(err);
         } finally {
             setLoading(false);
@@ -44,7 +76,7 @@ const CheckNodeScreen = () => {
             <View style={styles.inputContainer}>
                 <TextInput
                     style={styles.input}
-                    placeholder="Enter node address (IP:port or onion)"
+                    placeholder="IP, [IPv6], .onion or .i2p (port optional)"
                     placeholderTextColor="#888"
                     value={address}
                     onChangeText={setAddress}
