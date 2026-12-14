@@ -27,6 +27,8 @@ const DashboardScreen = ({ navigation }) => {
   const [softwareData, setSoftwareData] = useState([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
+  const [error, setError] = useState(null);
+  const [lastUpdated, setLastUpdated] = useState(null);
 
   const loadStaticData = async () => {
     try {
@@ -39,8 +41,11 @@ const DashboardScreen = ({ navigation }) => {
       setStats(statsData);
       setSoftwareData(softwareStats);
       setChanges(buildChanges(statsData, history));
-    } catch (error) {
-      console.error(error);
+      setError(null);
+      setLastUpdated(new Date());
+    } catch (err) {
+      console.error(err);
+      setError(err);
     } finally {
       setLoading(false);
       setRefreshing(false);
@@ -74,6 +79,34 @@ const DashboardScreen = ({ navigation }) => {
     );
   }
 
+  if (error && !stats) {
+    return (
+      <SafeAreaView style={styles.container}>
+        <View style={styles.header}>
+          <Image
+            source={require('../../assets/crawly_transparent.png')}
+            style={styles.logoImage}
+          />
+          <View>
+            <Text style={styles.logo}>Crawly</Text>
+            <Text style={styles.subtitle}>Bitcoin Network Monitor</Text>
+          </View>
+        </View>
+        <View style={styles.errorContainer}>
+          <Text style={styles.errorText}>Could not load network data.</Text>
+          <TouchableOpacity
+            style={styles.retryButton}
+            onPress={loadStaticData}
+            accessibilityRole="button"
+            accessibilityLabel="Retry"
+          >
+            <Text style={styles.retryButtonText}>Retry</Text>
+          </TouchableOpacity>
+        </View>
+      </SafeAreaView>
+    );
+  }
+
   const protocolData = {
     ipv4: stats?.ipv4_nodes || 0,
     ipv6: stats?.ipv6_nodes || 0,
@@ -96,6 +129,16 @@ const DashboardScreen = ({ navigation }) => {
             <Text style={styles.subtitle}>Bitcoin Network Monitor</Text>
           </View>
         </View>
+
+        {lastUpdated && (
+          <Text style={styles.updatedText}>
+            Updated {lastUpdated.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })}
+          </Text>
+        )}
+
+        {error && stats && (
+          <Text style={styles.warningText}>Showing cached data – refresh failed</Text>
+        )}
 
         <View style={styles.statsRow}>
           <BigStatCard
@@ -183,6 +226,29 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     backgroundColor: '#1A1A2E',
   },
+  errorContainer: {
+    flex: 1,
+    justifyContent: 'center',
+    alignItems: 'center',
+    padding: 20,
+  },
+  errorText: {
+    color: '#888',
+    fontSize: 16,
+    textAlign: 'center',
+    marginBottom: 20,
+  },
+  retryButton: {
+    backgroundColor: '#F7931A',
+    borderRadius: 16,
+    paddingVertical: 12,
+    paddingHorizontal: 40,
+  },
+  retryButtonText: {
+    color: '#1A1A2E',
+    fontSize: 16,
+    fontWeight: 'bold',
+  },
   header: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -205,6 +271,18 @@ const styles = StyleSheet.create({
     fontSize: 14,
     color: '#888',
     marginTop: 2,
+  },
+  updatedText: {
+    color: '#888',
+    fontSize: 12,
+    textAlign: 'center',
+    marginBottom: 4,
+  },
+  warningText: {
+    color: '#F7931A',
+    fontSize: 12,
+    textAlign: 'center',
+    marginBottom: 8,
   },
   statsRow: {
     flexDirection: 'row',
