@@ -21,6 +21,22 @@ use tokio_socks::tcp::Socks5Stream;
 
 use sha3::{Digest, Sha3_256};
 use std::collections::HashMap;
+use std::sync::OnceLock;
+
+static TOR_PROXY_ADDR: OnceLock<String> = OnceLock::new();
+static I2P_PROXY_ADDR: OnceLock<String> = OnceLock::new();
+
+fn tor_proxy_addr() -> &'static str {
+    TOR_PROXY_ADDR.get_or_init(|| {
+        std::env::var("TOR_PROXY").unwrap_or_else(|_| "127.0.0.1:9050".to_string())
+    })
+}
+
+fn i2p_proxy_addr() -> &'static str {
+    I2P_PROXY_ADDR.get_or_init(|| {
+        std::env::var("I2P_PROXY").unwrap_or_else(|_| "127.0.0.1:4446".to_string())
+    })
+}
 
 async fn handle_stream<S>(
     db: &crate::db::Database,
@@ -120,7 +136,7 @@ where
                     .context("Fallo al enviar 'verack'")?;
             }
             message::NetworkMessage::Verack => {
-                tracing::info!(target: "p2p", "Handshake completado con {}", address_str);
+                tracing::debug!(target: "p2p", "Handshake completado con {}", address_str);
                 let getaddr_message = message::RawNetworkMessage::new(
                     Network::Bitcoin.magic(),
                     message::NetworkMessage::GetAddr,
@@ -141,7 +157,7 @@ where
                     .context("Fallo al enviar 'pong'")?;
             }
             message::NetworkMessage::Addr(ref x) => {
-                tracing::info!(target: "p2p", "Recibido mensaje Addr con {} direcciones de {}", x.len(), address_str);
+                tracing::debug!(target: "p2p", "Recibido mensaje Addr con {} direcciones de {}", x.len(), address_str);
                 for addr in x {
                     let type_addr = type_address(addr.1.address);
                     let services_str = addr.1.services.to_string();
@@ -160,7 +176,7 @@ where
                 break;
             }
             message::NetworkMessage::AddrV2(ref addrv2_messages) => {
-                tracing::info!(target: "p2p", "Recibido AddrV2 ({} nodos) de {}", addrv2_messages.len(), address_str);
+                tracing::debug!(target: "p2p", "Recibido AddrV2 ({} nodos) de {}", addrv2_messages.len(), address_str);
 
                 let messages_to_process: Vec<_> = addrv2_messages.iter().cloned().collect();
                 let db_clone = db.clone();
@@ -298,7 +314,7 @@ where
                         nodes_to_insert.insert(addr_str, node_to_store);
 
                         if filtered_count > 0 || future_count > 0 || attack_count > 0 {
-                            tracing::info!(target: "p2p", 
+                            tracing::debug!(target: "p2p", 
                             "AddrV2 filtrado: {} nodos aceptados, {} filtrados (>48h), {} normalizados (futuro cercano), {} rechazados (ataque/error)",
                             nodes_to_insert.len(), filtered_count, future_count, attack_count);
                         }
@@ -375,7 +391,7 @@ pub async fn converse(db: &crate::db::Database, address: SocketAddr) -> Result<(
             .await
             .context("Fallo al enviar el mensaje 'version'")?;
 
-        tracing::info!(target: "p2p", "Enviado mensaje 'version' a {}. Esperando respuesta...", address);
+        tracing::debug!(target: "p2p", "Enviado mensaje 'version' a {}. Esperando respuesta...", address);
 
         handle_stream(db, address.to_string(), stream).await
     };
@@ -390,7 +406,7 @@ pub async fn converse(db: &crate::db::Database, address: SocketAddr) -> Result<(
 }
 
 pub async fn converse_tor(db: &crate::db::Database, onion_address: &str, port: u16) -> Result<()> {
-    let proxy_addr = "127.0.0.1:9050";
+    let proxy_addr = tor_proxy_addr();
     let conversation_timeout = Duration::from_secs(60);
     let full_address = format!("{}:{}", onion_address, port);
     let full_address_clone = full_address.clone();
@@ -425,7 +441,7 @@ pub async fn converse_tor(db: &crate::db::Database, onion_address: &str, port: u
 }
 
 pub async fn converse_i2p(db: &crate::db::Database, onion_address: &str, port: u16) -> Result<()> {
-    let proxy_addr = "127.0.0.1:4446";
+    let proxy_addr = i2p_proxy_addr();
     let conversation_timeout = Duration::from_secs(60);
     let full_address = format!("{}:{}", onion_address, port);
     let full_address_clone = full_address.clone();
@@ -505,7 +521,7 @@ pub async fn handle_connection(
         let start_height = version_msg.start_height;
         let relay = version_msg.relay;
 
-        tracing::info!(target: "p2p", "Recibido 'version' de {}: user_agent='{}'", peer_addr, soft);
+        tracing::debug!(target: "p2p", "Recibido 'version' de {}: user_agent='{}'", peer_addr, soft);
 
         db.update_inbound_node_info(
             peer_addr.to_string().as_str(),

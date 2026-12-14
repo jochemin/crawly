@@ -1,4 +1,4 @@
-use anyhow::Result;
+use anyhow::{Context, Result};
 use axum::extract::{Path, Query};
 use axum::{routing::get, Json, Router};
 use flate2::read::GzDecoder;
@@ -42,8 +42,12 @@ struct Stats {
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
-    tracing_subscriber::fmt::init();
     dotenvy::dotenv().ok();
+
+    let env_filter = tracing_subscriber::EnvFilter::try_from_default_env()
+        .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info"));
+    tracing_subscriber::fmt().with_env_filter(env_filter).init();
+
     let database_url =
         env::var("DATABASE_URL").expect("La variable de entorno DATABASE_URL debe estar definida");
 
@@ -104,11 +108,23 @@ async fn main() -> anyhow::Result<()> {
         .layer(axum::Extension(app_state))
         .fallback_service(ServeDir::new("public"));
 
-    let addr = std::net::SocketAddr::from(([0, 0, 0, 0], 3000));
+    let server_host = env::var("SERVER_HOST").unwrap_or_else(|_| "0.0.0.0".to_string());
+    let server_port = env::var("SERVER_PORT").unwrap_or_else(|_| "3000".to_string());
+    let addr = format!("{}:{}", server_host, server_port)
+        .parse::<std::net::SocketAddr>()
+        .with_context(|| {
+            format!(
+                "SERVER_HOST/SERVER_PORT no forman una dirección válida: {}:{}",
+                server_host, server_port
+            )
+        })?;
+
+    let listener = tokio::net::TcpListener::bind(addr)
+        .await
+        .with_context(|| format!("Fallo al hacer bind del servidor web en {}", addr))?;
     tracing::info!("Servidor web escuchando en {}", addr);
 
     tokio::spawn(async move {
-        let listener = tokio::net::TcpListener::bind(addr).await.unwrap();
         if let Err(e) = axum::serve(listener, app).await {
             tracing::error!("Fallo en el servidor web: {}", e);
         }
@@ -359,12 +375,32 @@ async fn download_and_update_maxmind_db(
     Ok(())
 }
 
-async fn health_check() -> impl axum::response::IntoResponse {
-    Json(json!({
-        "status": "healthy",
-        "service": "bnetwork",
-        "version": env!("CARGO_PKG_VERSION")
-    }))
+async fn health_check(
+    axum::Extension(db): axum::Extension<Arc<db::Database>>,
+) -> impl axum::response::IntoResponse {
+    match sqlx::query("SELECT 1").execute(&db.0).await {
+        Ok(_) => (
+            axum::http::StatusCode::OK,
+            Json(json!({
+                "status": "healthy",
+                "service": "bnetwork",
+                "version": env!("CARGO_PKG_VERSION"),
+                "db": "ok"
+            })),
+        ),
+        Err(e) => {
+            tracing::error!("Fallo al verificar la base de datos en /health: {}", e);
+            (
+                axum::http::StatusCode::SERVICE_UNAVAILABLE,
+                Json(json!({
+                    "status": "unhealthy",
+                    "service": "bnetwork",
+                    "version": env!("CARGO_PKG_VERSION"),
+                    "db": "error"
+                })),
+            )
+        }
+    }
 }
 
 async fn get_stats(
@@ -441,7 +477,7 @@ async fn run_listener_task(db: db::Database, mut shutdown_rx: broadcast::Receive
     loop {
         tokio::select! {
             Ok((socket, addr)) = listener.accept() => {
-                tracing::info!("[Listener] Nueva conexión entrante aceptada desde: {}", addr);
+                tracing::debug!("[Listener] Nueva conexión entrante aceptada desde: {}", addr);
                 let db_clone = db.clone();
 
                 tokio::spawn(async move {
