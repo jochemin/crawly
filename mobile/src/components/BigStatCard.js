@@ -2,21 +2,23 @@ import React from 'react';
 import { View, Text, StyleSheet } from 'react-native';
 
 const BigStatCard = ({ title, value, change, changeLabel, color = '#F7931A' }) => {
-  const isPositive = change >= 0;
+  const hasChange = change !== undefined && change !== null;
+  const isZero = hasChange && change === 0;
+  const isNegative = hasChange && change < 0;
   // Formato compacto: sin separadores de miles para números grandes
   const formattedValue = value?.toString() || '0';
-  
+
   return (
     <View style={[styles.card, { borderLeftColor: color }]}>
       <Text style={styles.title} numberOfLines={1} adjustsFontSizeToFit={true}>{title}</Text>
       <Text style={styles.value} numberOfLines={1} adjustsFontSizeToFit={true}>{formattedValue}</Text>
-      {change !== undefined && (
+      {hasChange && (
         <View style={styles.changeContainer}>
           <Text style={[
             styles.change,
-            isPositive ? styles.positive : styles.negative
+            isZero ? styles.zeroChange : (isNegative ? styles.negative : styles.positive)
           ]} numberOfLines={1} adjustsFontSizeToFit={true}>
-            {isPositive ? '↑' : '↓'} {Math.abs(change).toLocaleString()}
+            {isZero ? '0' : `${isNegative ? '↓' : '↑'} ${Math.abs(change).toLocaleString()}`}
           </Text>
           <Text style={styles.changeLabel} numberOfLines={1} adjustsFontSizeToFit={true}>{changeLabel}</Text>
         </View>
@@ -69,7 +71,10 @@ const styles = StyleSheet.create({
     color: '#4CAF50',
   },
   negative: {
-    color: '#E94560',
+    color: '#E74C3C',
+  },
+  zeroChange: {
+    color: '#888',
   },
   changeLabel: {
     color: '#666',

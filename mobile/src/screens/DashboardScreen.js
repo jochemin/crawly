@@ -8,21 +8,37 @@ import ChartCard from '../components/ChartCard';
 import SoftwareHistoryChart from '../components/SoftwareHistoryChart';
 import { fetchStats, fetchHistoricalStats, fetchIncomingStats, fetchSoftwareStats, fetchSoftwareHistory } from '../services/api';
 
+// change = valor actual - valor del punto más antiguo del histórico de 24h
+const buildChanges = (statsData, history) => {
+  if (!Array.isArray(history) || history.length === 0) return null;
+  const oldest = history.reduce((acc, point) =>
+    new Date(point.snapshot_time) < new Date(acc.snapshot_time) ? point : acc
+  );
+  const diff = (current, past) => (current != null && past != null ? current - past : undefined);
+  return {
+    listening: diff(statsData?.incoming_nodes, oldest.incoming_nodes),
+    total: diff(statsData?.total_nodes, oldest.total_nodes)
+  };
+};
+
 const DashboardScreen = ({ navigation }) => {
   const [stats, setStats] = useState(null);
+  const [changes, setChanges] = useState(null);
   const [softwareData, setSoftwareData] = useState([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
 
   const loadStaticData = async () => {
     try {
-      const [statsData, incomingData, softwareStats] = await Promise.all([
+      const [statsData, incomingData, softwareStats, history] = await Promise.all([
         fetchStats(),
         fetchIncomingStats(),
-        fetchSoftwareStats()
+        fetchSoftwareStats(),
+        fetchHistoricalStats('24h').catch(() => null)
       ]);
       setStats(statsData);
       setSoftwareData(softwareStats);
+      setChanges(buildChanges(statsData, history));
     } catch (error) {
       console.error(error);
     } finally {
@@ -85,15 +101,15 @@ const DashboardScreen = ({ navigation }) => {
           <BigStatCard
             title="Listening Nodes"
             value={stats?.incoming_nodes}
-            change={234}
-            changeLabel="vs last period"
+            change={changes?.listening}
+            changeLabel="vs 24h ago"
             color="#F7931A"
           />
           <BigStatCard
             title="Total Nodes"
             value={stats?.total_nodes}
-            change={1024}
-            changeLabel="vs last period"
+            change={changes?.total}
+            changeLabel="vs 24h ago"
             color="#4CAF50"
           />
         </View>
