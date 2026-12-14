@@ -74,6 +74,20 @@ pub struct SoftwareVersionStat {
     pub node_count: Option<i64>,
 }
 
+#[derive(Serialize, sqlx::FromRow, Debug)]
+pub struct CombinedStats {
+    pub total_nodes: i64,
+    pub incoming_nodes: i64,
+    pub archive_nodes: i64,
+    pub ipv4_nodes: i64,
+    pub ipv6_nodes: i64,
+    pub tor_nodes: i64,
+    pub i2p_nodes: i64,
+    pub core30_nodes: i64,
+    pub knots_nodes: i64,
+    pub bip110_nodes: i64,
+}
+
 impl Database {
     pub async fn new() -> Result<Self> {
         dotenvy::dotenv().ok();
@@ -311,6 +325,31 @@ impl Database {
             .unwrap_or(0);
         Ok(count)
     }
+
+    pub async fn get_combined_stats(&self) -> Result<CombinedStats> {
+        let stats = sqlx::query_as!(
+            CombinedStats,
+            r#"
+            SELECT
+                COUNT(*) AS "total_nodes!",
+                COUNT(*) FILTER (WHERE incoming = TRUE) AS "incoming_nodes!",
+                COUNT(*) FILTER (WHERE services ~ '(NETWORK\||NETWORK\))' AND incoming = TRUE) AS "archive_nodes!",
+                COUNT(*) FILTER (WHERE type = 'ipv4' AND incoming = TRUE) AS "ipv4_nodes!",
+                COUNT(*) FILTER (WHERE type = 'ipv6' AND incoming = TRUE) AS "ipv6_nodes!",
+                COUNT(*) FILTER (WHERE type IN ('onionv2', 'onionv3') AND incoming = TRUE) AS "tor_nodes!",
+                COUNT(*) FILTER (WHERE type = 'i2p' AND incoming = TRUE) AS "i2p_nodes!",
+                COUNT(*) FILTER (WHERE soft LIKE '/Satoshi:30%' AND incoming = TRUE) AS "core30_nodes!",
+                COUNT(*) FILTER (WHERE soft LIKE '%Knots%' AND incoming = TRUE) AS "knots_nodes!",
+                COUNT(*) FILTER (WHERE (soft LIKE '%+bip110%' OR soft LIKE '%UASF-BIP110%') AND incoming = TRUE) AS "bip110_nodes!"
+            FROM bnetwork
+            "#
+        )
+        .fetch_one(&self.0)
+        .await
+        .context("Fallo al obtener las estadísticas combinadas")?;
+
+        Ok(stats)
+    }
     pub async fn get_recent_nodes(&self, limit: i64, offset: i64) -> Result<Vec<NodeInfo>> {
         let records = sqlx::query!(
             "SELECT address, soft, country, city, isp, detected, added, incoming
@@ -401,44 +440,6 @@ impl Database {
         .unwrap_or(0);
         Ok(count)
     }
-    pub async fn get_i2p_nodes_count(&self) -> Result<i64> {
-        let count = sqlx::query_scalar!(
-            r#"SELECT COUNT(*) FROM bnetwork WHERE type = 'i2p' AND incoming = TRUE"#
-        )
-        .fetch_one(&self.0)
-        .await?
-        .unwrap_or(0);
-        Ok(count)
-    }
-    pub async fn get_knots_nodes_count(&self) -> Result<i64> {
-        let count = sqlx::query_scalar!(
-            r#"SELECT COUNT(*) FROM bnetwork  WHERE soft LIKE '%Knots%' AND incoming = TRUE"#
-        )
-        .fetch_one(&self.0)
-        .await?
-        .unwrap_or(0);
-        Ok(count)
-    }
-    pub async fn get_core30_nodes_count(&self) -> Result<i64> {
-        let count = sqlx::query_scalar!(
-            r#"SELECT COUNT(*) FROM bnetwork  WHERE soft LIKE '/Satoshi:30%' AND incoming = TRUE"#
-        )
-        .fetch_one(&self.0)
-        .await?
-        .unwrap_or(0);
-        Ok(count)
-    }
-
-    pub async fn get_bip110_nodes_count(&self) -> Result<i64> {
-        let count: i64 = sqlx::query_scalar(
-            "SELECT COUNT(*) FROM bnetwork WHERE (soft LIKE '%+bip110%' OR soft LIKE '%UASF-BIP110%') AND incoming = TRUE"
-        )
-        .fetch_one(&self.0)
-        .await
-        .unwrap_or(0);
-        Ok(count)
-    }
-
     pub async fn handle_successful_connection(&self, address_with_port: &str) -> Result<()> {
         let now = Utc::now();
         let address_part = if let Some((host, _port)) = address_with_port.rsplit_once(':') {

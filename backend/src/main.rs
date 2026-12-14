@@ -1,4 +1,5 @@
 use anyhow::{Context, Result};
+use arc_swap::ArcSwap;
 use axum::extract::{Path, Query};
 use axum::{routing::get, Json, Router};
 use flate2::read::GzDecoder;
@@ -38,6 +39,94 @@ struct Stats {
     core30_nodes: i64,
     knots_nodes: i64,
     bip110_nodes: i64,
+    updated_at: String,
+}
+
+struct StatsCache {
+    stats: ArcSwap<serde_json::Value>,
+    incoming_stats: ArcSwap<serde_json::Value>,
+}
+
+impl Default for StatsCache {
+    fn default() -> Self {
+        Self {
+            stats: ArcSwap::from(Arc::new(
+                serde_json::to_value(zero_stats())
+                    .expect("Las estadísticas iniciales siempre se serializan"),
+            )),
+            incoming_stats: ArcSwap::from(Arc::new(json!([]))),
+        }
+    }
+}
+
+fn zero_stats() -> Stats {
+    Stats {
+        total_nodes: 0,
+        incoming_nodes: 0,
+        archive_nodes: 0,
+        ipv4_nodes: 0,
+        ipv6_nodes: 0,
+        tor_nodes: 0,
+        i2p_nodes: 0,
+        core30_nodes: 0,
+        knots_nodes: 0,
+        bip110_nodes: 0,
+        updated_at: chrono::Utc::now().to_rfc3339(),
+    }
+}
+
+async fn refresh_stats_cache(db: &db::Database, cache: &StatsCache) {
+    let (stats_res, incoming_res) =
+        tokio::join!(db.get_combined_stats(), db.get_incoming_stats_by_protocol());
+
+    match stats_res {
+        Ok(stats) => {
+            let payload = Stats {
+                total_nodes: stats.total_nodes,
+                incoming_nodes: stats.incoming_nodes,
+                archive_nodes: stats.archive_nodes,
+                ipv4_nodes: stats.ipv4_nodes,
+                ipv6_nodes: stats.ipv6_nodes,
+                tor_nodes: stats.tor_nodes,
+                i2p_nodes: stats.i2p_nodes,
+                core30_nodes: stats.core30_nodes,
+                knots_nodes: stats.knots_nodes,
+                bip110_nodes: stats.bip110_nodes,
+                updated_at: chrono::Utc::now().to_rfc3339(),
+            };
+            match serde_json::to_value(payload) {
+                Ok(value) => cache.stats.store(Arc::new(value)),
+                Err(e) => tracing::warn!("[Stats] Fallo al serializar las estadísticas: {}", e),
+            }
+        }
+        Err(e) => {
+            tracing::warn!(
+                "[Stats] Fallo al calcular las estadísticas; se mantiene el último valor: {}",
+                e
+            );
+        }
+    }
+
+    match incoming_res {
+        Ok(incoming) => cache.incoming_stats.store(Arc::new(json!(incoming))),
+        Err(e) => {
+            tracing::warn!(
+                "[Stats] Fallo al calcular incoming_stats; se mantiene el último valor: {}",
+                e
+            );
+        }
+    }
+}
+
+async fn run_stats_cache_task(db: db::Database, cache: Arc<StatsCache>) {
+    let mut interval = tokio::time::interval(Duration::from_secs(60));
+    // El primer tick de un interval es inmediato; se descarta porque el cálculo
+    // inicial ya se realizó en el arranque, antes de empezar a servir peticiones.
+    interval.tick().await;
+    loop {
+        interval.tick().await;
+        refresh_stats_cache(&db, &cache).await;
+    }
 }
 
 #[tokio::main]
@@ -92,6 +181,10 @@ async fn main() -> anyhow::Result<()> {
         }
     }
 
+    let stats_cache = Arc::new(StatsCache::default());
+    tracing::info!("Calculando las estadísticas iniciales para la caché...");
+    refresh_stats_cache(&db, &stats_cache).await;
+
     let app_state = db.clone();
 
     let app = Router::new()
@@ -106,6 +199,7 @@ async fn main() -> anyhow::Result<()> {
         .route("/api/nodes/search", get(search_nodes_api))
         .layer(CorsLayer::permissive())
         .layer(axum::Extension(app_state))
+        .layer(axum::Extension(stats_cache.clone()))
         .fallback_service(ServeDir::new("public"));
 
     let server_host = env::var("SERVER_HOST").unwrap_or_else(|_| "0.0.0.0".to_string());
@@ -171,6 +265,7 @@ async fn main() -> anyhow::Result<()> {
 
     sched.start().await?;
 
+    tokio::spawn(run_stats_cache_task((*db).clone(), stats_cache.clone()));
     tokio::spawn(run_db_cleanup_task((*db).clone(), shutdown_tx.subscribe()));
     tokio::spawn(run_ip_enrichment_task(
         (*db).clone(),
@@ -404,35 +499,9 @@ async fn health_check(
 }
 
 async fn get_stats(
-    axum::Extension(db): axum::Extension<Arc<db::Database>>,
+    axum::Extension(cache): axum::Extension<Arc<StatsCache>>,
 ) -> impl axum::response::IntoResponse {
-    let (total, incoming, archive, ipv4, ipv6, tor, i2p, core30, knots, bip110) = tokio::join!(
-        db.get_total_nodes_count(),
-        db.get_incoming_nodes_count(),
-        db.get_archive_nodes_count(),
-        db.get_ipv4_nodes_count(),
-        db.get_ipv6_nodes_count(),
-        db.get_tor_nodes_count(),
-        db.get_i2p_nodes_count(),
-        db.get_core30_nodes_count(),
-        db.get_knots_nodes_count(),
-        db.get_bip110_nodes_count()
-    );
-
-    let stats = Stats {
-        total_nodes: total.unwrap_or(0),
-        incoming_nodes: incoming.unwrap_or(0),
-        archive_nodes: archive.unwrap_or(0),
-        ipv4_nodes: ipv4.unwrap_or(0),
-        ipv6_nodes: ipv6.unwrap_or(0),
-        tor_nodes: tor.unwrap_or(0),
-        i2p_nodes: i2p.unwrap_or(0),
-        core30_nodes: core30.unwrap_or(0),
-        knots_nodes: knots.unwrap_or(0),
-        bip110_nodes: bip110.unwrap_or(0),
-    };
-
-    Json(stats)
+    Json(cache.stats.load_full())
 }
 
 async fn find_node_api(
@@ -712,15 +781,12 @@ async fn search_nodes_api(
 }
 
 async fn get_incoming_stats_api(
-    axum::Extension(db): axum::Extension<Arc<db::Database>>,
+    axum::Extension(cache): axum::Extension<Arc<StatsCache>>,
 ) -> impl axum::response::IntoResponse {
-    match db.get_incoming_stats_by_protocol().await {
-        Ok(stats) => (axum::http::StatusCode::OK, Json(stats)),
-        Err(e) => {
-            tracing::error!("Fallo al obtener incoming_stats: {:?}", e);
-            (axum::http::StatusCode::INTERNAL_SERVER_ERROR, Json(vec![]))
-        }
-    }
+    (
+        axum::http::StatusCode::OK,
+        Json(cache.incoming_stats.load_full()),
+    )
 }
 
 #[derive(Deserialize)]
