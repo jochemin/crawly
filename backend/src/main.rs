@@ -474,15 +474,38 @@ async fn run_listener_task(db: db::Database, mut shutdown_rx: broadcast::Receive
     };
     tracing::info!("[Listener] Escuchando conexiones Bitcoin entrantes en el puerto 8333...");
 
+    let connection_semaphore = Arc::new(Semaphore::new(128));
+
     loop {
         tokio::select! {
             Ok((socket, addr)) = listener.accept() => {
+                let permit = match connection_semaphore.clone().try_acquire_owned() {
+                    Ok(permit) => permit,
+                    Err(_) => {
+                        tracing::debug!("[Listener] Límite de conexiones entrantes simultáneas alcanzado. Rechazando conexión desde: {}", addr);
+                        continue;
+                    }
+                };
+
                 tracing::debug!("[Listener] Nueva conexión entrante aceptada desde: {}", addr);
                 let db_clone = db.clone();
 
                 tokio::spawn(async move {
-                    if let Err(e) = p2p::handle_connection(&db_clone, socket, addr).await {
-                         tracing::warn!("[Listener] Conversación entrante con {} falló: {}", addr, e);
+                    let _permit = permit;
+
+                    match tokio::time::timeout(
+                        Duration::from_secs(30),
+                        p2p::handle_connection(&db_clone, socket, addr),
+                    )
+                    .await
+                    {
+                        Ok(Ok(())) => {}
+                        Ok(Err(e)) => {
+                            tracing::warn!("[Listener] Conversación entrante con {} falló: {}", addr, e);
+                        }
+                        Err(_) => {
+                            tracing::warn!("[Listener] Timeout global de la conexión entrante con {}. Cerrando.", addr);
+                        }
                     }
                 });
             }
