@@ -1,10 +1,31 @@
 const BASE_URL = 'http://170.75.173.236:3000';
 
+const request = async (path, { timeoutMs = 15000 } = {}) => {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const response = await fetch(`${BASE_URL}${path}`, { signal: controller.signal });
+    if (!response.ok) {
+      const error = new Error(`Request failed with status ${response.status}`);
+      error.status = response.status;
+      throw error;
+    }
+    return await response.json();
+  } catch (error) {
+    if (error.name === 'AbortError') {
+      const timeoutError = new Error('Request timed out');
+      timeoutError.timeout = true;
+      throw timeoutError;
+    }
+    throw error;
+  } finally {
+    clearTimeout(timer);
+  }
+};
+
 export const fetchStats = async () => {
   try {
-    const response = await fetch(`${BASE_URL}/api/stats`);
-    if (!response.ok) throw new Error('Network response was not ok');
-    return await response.json();
+    return await request('/api/stats');
   } catch (error) {
     console.error('Error fetching stats:', error);
     throw error;
@@ -13,9 +34,7 @@ export const fetchStats = async () => {
 
 export const fetchRecentNodes = async (limit = 20, page = 1) => {
   try {
-    const response = await fetch(`${BASE_URL}/api/nodes?limit=${limit}&page=${page}`);
-    if (!response.ok) throw new Error('Network response was not ok');
-    return await response.json();
+    return await request(`/api/nodes?limit=${limit}&page=${page}`);
   } catch (error) {
     console.error('Error fetching recent nodes:', error);
     throw error;
@@ -24,9 +43,7 @@ export const fetchRecentNodes = async (limit = 20, page = 1) => {
 
 export const fetchNodeDetails = async (address) => {
   try {
-    const response = await fetch(`${BASE_URL}/api/node/${address}`);
-    if (!response.ok) throw new Error('Network response was not ok');
-    return await response.json();
+    return await request(`/api/node/${encodeURIComponent(address)}`);
   } catch (error) {
     console.error('Error fetching node details:', error);
     throw error;
@@ -35,9 +52,7 @@ export const fetchNodeDetails = async (address) => {
 
 export const fetchSoftwareStats = async () => {
   try {
-    const response = await fetch(`${BASE_URL}/api/software_stats`);
-    if (!response.ok) throw new Error('Network response was not ok');
-    return await response.json();
+    return await request('/api/software_stats');
   } catch (error) {
     console.error('Error fetching software stats:', error);
     throw error;
@@ -46,9 +61,7 @@ export const fetchSoftwareStats = async () => {
 
 export const fetchIncomingStats = async () => {
   try {
-    const response = await fetch(`${BASE_URL}/api/incoming_stats`);
-    if (!response.ok) throw new Error('Network response was not ok');
-    return await response.json();
+    return await request('/api/incoming_stats');
   } catch (error) {
     console.error('Error fetching incoming stats:', error);
     throw error;
@@ -57,9 +70,7 @@ export const fetchIncomingStats = async () => {
 
 export const fetchHistoricalStats = async (range = '24h') => {
   try {
-    const response = await fetch(`${BASE_URL}/api/stats/history?range=${range}`);
-    if (!response.ok) throw new Error('Network response was not ok');
-    return await response.json();
+    return await request(`/api/stats/history?range=${range}`);
   } catch (error) {
     console.error('Error fetching historical stats:', error);
     throw error;
@@ -68,9 +79,7 @@ export const fetchHistoricalStats = async (range = '24h') => {
 
 export const fetchSoftwareHistory = async (range = '24h') => {
   try {
-    const response = await fetch(`${BASE_URL}/api/software_history?range=${range}`);
-    if (!response.ok) throw new Error('Network response was not ok');
-    return await response.json();
+    return await request(`/api/software_history?range=${range}`);
   } catch (error) {
     console.error('Error fetching software history:', error);
     throw error;
@@ -79,9 +88,7 @@ export const fetchSoftwareHistory = async (range = '24h') => {
 
 export const searchNodes = async (query) => {
   try {
-    const response = await fetch(`${BASE_URL}/api/nodes/search?q=${encodeURIComponent(query)}`);
-    if (!response.ok) throw new Error('Network response was not ok');
-    return await response.json();
+    return await request(`/api/nodes/search?q=${encodeURIComponent(query)}`);
   } catch (error) {
     console.error('Error searching nodes:', error);
     throw error;
