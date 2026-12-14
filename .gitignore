@@ -1,6 +1,6 @@
 # Rust
 /backend/target/
-/backend/Cargo.lock
+# Cargo.lock se versiona (binario: builds reproducibles)
 /backend/**/*.rs.bk
 /backend/.sqlx/
 
