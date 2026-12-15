@@ -11,6 +11,7 @@ import NodeDetailScreen from './src/screens/NodeDetailScreen';
 import CheckNodeScreen from './src/screens/CheckNodeScreen';
 import GeographyScreen from './src/screens/GeographyScreen';
 import MyNodesScreen from './src/screens/MyNodesScreen';
+import { FavoritesProvider } from './src/services/FavoritesContext';
 import { colors, typography } from './src/theme';
 
 const Stack = createStackNavigator();
@@ -87,70 +88,74 @@ function MyNodesStack() {
       screenOptions={stackScreenOptions}
     >
       <Stack.Screen name="MyNodes" component={MyNodesScreen} options={{ title: 'My Nodes' }} />
+      <Stack.Screen name="NodeDetail" component={NodeDetailScreen} options={{ title: 'Node Details' }} />
+      <Stack.Screen name="CheckNode" component={CheckNodeScreen} options={{ title: 'Check Node' }} />
     </Stack.Navigator>
   );
 }
 
 export default function App() {
   return (
-    <NavigationContainer theme={navTheme}>
-      <StatusBar style="light" />
-      <Tab.Navigator
-        screenOptions={{
-          tabBarStyle: {
-            backgroundColor: colors.surface,
-            borderTopWidth: 1,
-            borderTopColor: colors.border,
-          },
-          tabBarActiveTintColor: colors.accent,
-          tabBarInactiveTintColor: colors.textMuted,
-          tabBarLabelStyle: {
-            ...typography.caption,
-          },
-          tabBarShowLabel: true,
-        }}
-      >
-        <Tab.Screen
-          name="Network"
-          component={NetworkStack}
-          options={{
-            title: 'Network',
-            tabBarIcon: ({ focused, color, size }) => (
-              <Ionicons name={focused ? 'pulse' : 'pulse-outline'} size={size} color={color} />
-            ),
+    <FavoritesProvider>
+      <NavigationContainer theme={navTheme}>
+        <StatusBar style="light" />
+        <Tab.Navigator
+          screenOptions={{
+            tabBarStyle: {
+              backgroundColor: colors.surface,
+              borderTopWidth: 1,
+              borderTopColor: colors.border,
+            },
+            tabBarActiveTintColor: colors.accent,
+            tabBarInactiveTintColor: colors.textMuted,
+            tabBarLabelStyle: {
+              ...typography.caption,
+            },
+            tabBarShowLabel: true,
           }}
-        />
-        <Tab.Screen
-          name="Explore"
-          component={ExploreStack}
-          options={{
-            title: 'Explore',
-            tabBarIcon: ({ focused, color, size }) => (
-              <Ionicons name={focused ? 'search' : 'search-outline'} size={size} color={color} />
-            ),
-          }}
-        />
-        <Tab.Screen
-          name="Geography"
-          component={GeographyStack}
-          options={{
-            title: 'Geography',
-            tabBarIcon: ({ focused, color, size }) => (
-              <Ionicons name={focused ? 'earth' : 'earth-outline'} size={size} color={color} />
-            ),
-          }}
-        />
-        <Tab.Screen
-          name="My Nodes"
-          component={MyNodesStack}
-          options={{
-            title: 'My Nodes',
-            tabBarIcon: ({ focused, color, size }) => (
-              <Ionicons name={focused ? 'star' : 'star-outline'} size={size} color={color} />
-            ),
-          }}
-        />
-      </Tab.Navigator>
-    </NavigationContainer>
+        >
+          <Tab.Screen
+            name="Network"
+            component={NetworkStack}
+            options={{
+              title: 'Network',
+              tabBarIcon: ({ focused, color, size }) => (
+                <Ionicons name={focused ? 'pulse' : 'pulse-outline'} size={size} color={color} />
+              ),
+            }}
+          />
+          <Tab.Screen
+            name="Explore"
+            component={ExploreStack}
+            options={{
+              title: 'Explore',
+              tabBarIcon: ({ focused, color, size }) => (
+                <Ionicons name={focused ? 'search' : 'search-outline'} size={size} color={color} />
+              ),
+            }}
+          />
+          <Tab.Screen
+            name="Geography"
+            component={GeographyStack}
+            options={{
+              title: 'Geography',
+              tabBarIcon: ({ focused, color, size }) => (
+                <Ionicons name={focused ? 'earth' : 'earth-outline'} size={size} color={color} />
+              ),
+            }}
+          />
+          <Tab.Screen
+            name="My Nodes"
+            component={MyNodesStack}
+            options={{
+              title: 'My Nodes',
+              tabBarIcon: ({ focused, color, size }) => (
+                <Ionicons name={focused ? 'star' : 'star-outline'} size={size} color={color} />
+              ),
+            }}
+          />
+        </Tab.Navigator>
+      </NavigationContainer>
+    </FavoritesProvider>
   );
 }

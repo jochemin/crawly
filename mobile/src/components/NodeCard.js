@@ -1,6 +1,8 @@
 import React from 'react';
 import { View, Text, StyleSheet, Share, TouchableOpacity } from 'react-native';
+import { Ionicons } from '@expo/vector-icons';
 import { colors, spacing, radius, typography, card } from '../theme';
+import { useFavorites } from '../services/FavoritesContext';
 
 const NETWORK_META = {
     ipv4: { label: 'IPv4', color: colors.ipv4 },
@@ -96,7 +98,23 @@ const buildShareText = (node) => {
 };
 
 const NodeCard = ({ node }) => {
+    const { isFavorite, addFavorite, removeFavorite } = useFavorites();
+
     if (!node) return null;
+
+    const isFav = isFavorite(node.address);
+
+    const handleToggleFavorite = async () => {
+        try {
+            if (isFav) {
+                await removeFavorite(node.address);
+            } else {
+                await addFavorite(node.address);
+            }
+        } catch (error) {
+            console.warn('Could not update favorite:', error);
+        }
+    };
 
     const meta = NETWORK_META[node.network] || { label: node.network || 'Unknown', color: colors.textSecondary };
     const soft = parseSoft(node.soft);
@@ -116,6 +134,19 @@ const NodeCard = ({ node }) => {
     return (
         <View style={styles.card}>
             <View style={styles.headerRow}>
+                <TouchableOpacity
+                    style={styles.favoriteButton}
+                    onPress={handleToggleFavorite}
+                    accessibilityRole="button"
+                    accessibilityLabel={isFav ? 'Remove from My Nodes' : 'Add to My Nodes'}
+                    hitSlop={8}
+                >
+                    <Ionicons
+                        name={isFav ? 'star' : 'star-outline'}
+                        size={24}
+                        color={isFav ? colors.accent : colors.textSecondary}
+                    />
+                </TouchableOpacity>
                 <Text style={styles.address} selectable>{node.address}</Text>
                 <View style={styles.badges}>
                     <View style={[styles.badge, { backgroundColor: `${meta.color}26`, borderColor: meta.color }]}>
@@ -230,8 +261,15 @@ const styles = StyleSheet.create({
     headerRow: {
         flexDirection: 'row',
         justifyContent: 'space-between',
-        alignItems: 'flex-start',
+        alignItems: 'center',
         marginBottom: spacing.lg,
+    },
+    favoriteButton: {
+        width: 44,
+        height: 44,
+        alignItems: 'center',
+        justifyContent: 'center',
+        marginRight: spacing.sm,
     },
     address: {
         ...typography.h3,
