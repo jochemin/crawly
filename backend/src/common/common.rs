@@ -960,6 +960,23 @@ pub fn metric_value(data: &serde_json::Value, metric: &str) -> Option<f64> {
     value.and_then(serde_json::Value::as_f64)
 }
 
+/// ¿Afecta un hueco de datos de la red `gap_network` ('onion', 'i2p' o
+/// 'clearnet') a la serie `metric`? Las series de otra red concreta no se
+/// ven afectadas; países y ASN solo existen para clearnet; el resto
+/// (alcanzables, clientes, servicios, cuotas...) sí.
+pub fn metric_affected_by_gap(metric: &str, gap_network: &str) -> bool {
+    if let Some(network) = metric.strip_prefix("network:") {
+        return match gap_network {
+            "clearnet" => network == "ipv4" || network == "ipv6",
+            other => network == other,
+        };
+    }
+    if metric.starts_with("country:") || metric.starts_with("asn:") {
+        return gap_network == "clearnet";
+    }
+    true
+}
+
 /// Selecciona a lo sumo `max` índices de una serie de `len` elementos de
 /// forma uniforme, conservando siempre el primero y el último. Función pura,
 /// usada para submuestrear series temporales.
@@ -980,7 +997,7 @@ pub fn downsample_indices(len: usize, max: usize) -> Vec<usize> {
 
 #[cfg(test)]
 mod history_tests {
-    use super::{downsample_indices, is_valid_history_metric, metric_value};
+    use super::{downsample_indices, is_valid_history_metric, metric_affected_by_gap, metric_value};
     use serde_json::json;
 
     fn snapshot() -> serde_json::Value {
@@ -1003,6 +1020,17 @@ mod history_tests {
             "tip_height": 900000,
             "synced": 95
         })
+    }
+
+    #[test]
+    fn gap_affects_only_related_metrics() {
+        assert!(metric_affected_by_gap("reachable", "onion"));
+        assert!(metric_affected_by_gap("network:onion", "onion"));
+        assert!(!metric_affected_by_gap("network:ipv4", "onion"));
+        assert!(metric_affected_by_gap("network:ipv6", "clearnet"));
+        assert!(!metric_affected_by_gap("country:ES", "onion"));
+        assert!(metric_affected_by_gap("country:ES", "clearnet"));
+        assert!(metric_affected_by_gap("client:Bitcoin Knots", "i2p"));
     }
 
     #[test]

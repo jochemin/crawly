@@ -1223,6 +1223,72 @@ impl Database {
         Ok(())
     }
 
+    /// Fallo durante un corte de red de Crawly (p. ej. Tor caído en el
+    /// servidor): no se cuenta como fallo del nodo ni se poda; solo se
+    /// aplaza el siguiente intento 30-90 min para no reintentar sin parar.
+    pub async fn postpone_attempt(&self, address_with_port: &str) -> Result<()> {
+        let address_part = if let Some((host, _port)) = address_with_port.rsplit_once(':') {
+            host
+        } else {
+            address_with_port
+        };
+        let address = address_part.trim_matches(|c| c == '[' || c == ']');
+        let minutes: i64 = {
+            let mut rng = rand::rng();
+            rng.random_range(30..=90)
+        };
+        sqlx::query("UPDATE bnetwork SET next_attempt_time = now() + make_interval(mins => $1::int) WHERE address = $2")
+            .bind(minutes as i32)
+            .bind(address)
+            .execute(&self.0)
+            .await
+            .context(format!("Fallo al aplazar el intento de {}", address))?;
+        Ok(())
+    }
+
+    /// Abre un hueco de datos para `network` si no hay uno abierto.
+    pub async fn open_data_gap(&self, network: &str, reason: &str) -> Result<()> {
+        sqlx::query(
+            r#"
+            INSERT INTO data_gaps (network, started_at, reason)
+            SELECT $1, now(), $2
+            WHERE NOT EXISTS (SELECT 1 FROM data_gaps WHERE network = $1 AND ended_at IS NULL)
+            "#,
+        )
+        .bind(network)
+        .bind(reason)
+        .execute(&self.0)
+        .await
+        .context("Fallo al abrir el hueco de datos")?;
+        Ok(())
+    }
+
+    /// Cierra el hueco abierto de `network`, si lo hay.
+    pub async fn close_data_gap(&self, network: &str) -> Result<()> {
+        sqlx::query("UPDATE data_gaps SET ended_at = now() WHERE network = $1 AND ended_at IS NULL")
+            .bind(network)
+            .execute(&self.0)
+            .await
+            .context("Fallo al cerrar el hueco de datos")?;
+        Ok(())
+    }
+
+    /// Huecos de datos que se solapan con [since, ahora]: (red, inicio, fin, motivo).
+    pub async fn get_data_gaps(
+        &self,
+        since: chrono::DateTime<Utc>,
+    ) -> Result<Vec<(String, chrono::DateTime<Utc>, Option<chrono::DateTime<Utc>>, Option<String>)>> {
+        let rows = sqlx::query_as::<_, (String, chrono::DateTime<Utc>, Option<chrono::DateTime<Utc>>, Option<String>)>(
+            "SELECT network, started_at, ended_at, reason FROM data_gaps
+             WHERE ended_at IS NULL OR ended_at >= $1 ORDER BY started_at",
+        )
+        .bind(since)
+        .fetch_all(&self.0)
+        .await
+        .context("Fallo al leer los huecos de datos")?;
+        Ok(rows)
+    }
+
     pub async fn handle_failed_connection(&self, address_with_port: &str) -> Result<()> {
         let address_part = if let Some((host, _port)) = address_with_port.rsplit_once(':') {
             host
@@ -1233,7 +1299,7 @@ impl Database {
 
         // `incoming` y `scanned` se leen antes del UPDATE para emitir el
         // evento 'down': la alcanzabilidad previa al fallo y la hora del
-        // hora del primer fallo (scanned se sobrescribe con cada intento).
+        // primer fallo (scanned se sobrescribe con cada intento).
         let node_info: Option<(String, i32, Option<bool>, Option<chrono::DateTime<Utc>>)> =
             sqlx::query_as(
                 "SELECT type, consecutive_failures, incoming, scanned FROM bnetwork WHERE address = $1",

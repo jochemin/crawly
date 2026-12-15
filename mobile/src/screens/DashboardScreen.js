@@ -18,6 +18,15 @@ import { useTheme } from '../theme';
 import { formatNumber, formatPct, formatDelta } from '../utils/format';
 
 const CHART_HEIGHT = 200;
+
+// Gaps caused by Crawly (server-side outages), returned by /api/v2/history.
+const GAP_NETWORK_TEXT = {
+  onion: 'Crawly lost its Tor connection',
+  i2p: 'Crawly lost its I2P connection',
+  clearnet: 'Crawly lost its IPv4/IPv6 connection',
+};
+const formatGapDay = (iso) =>
+  new Date(iso).toLocaleDateString(undefined, { day: 'numeric', month: 'short' });
 const HERO_ANIM_MS = 600;
 
 // History metrics accepted by /api/v2/history (metric + share flag)
@@ -78,6 +87,7 @@ const DashboardScreen = ({ navigation }) => {
   const [metric, setMetric] = useState(METRICS[0].key);
   const [range, setRange] = useState('7d');
   const [history, setHistory] = useState(null);
+  const [historyGaps, setHistoryGaps] = useState([]);
   const [historyNonce, setHistoryNonce] = useState(0);
   const [historyLoading, setHistoryLoading] = useState(true);
   const [historyError, setHistoryError] = useState(null);
@@ -181,6 +191,7 @@ const DashboardScreen = ({ navigation }) => {
       .then((res) => {
         if (cancelled) return;
         setHistory(Array.isArray(res && res.points) ? res.points : []);
+        setHistoryGaps(Array.isArray(res && res.gaps) ? res.gaps : []);
         setHistoryLoading(false);
       })
       .catch((err) => {
@@ -492,12 +503,19 @@ const DashboardScreen = ({ navigation }) => {
               </TouchableOpacity>
             </View>
           ) : (
-            <LineChart
-              data={history || []}
-              height={CHART_HEIGHT}
-              share={activeMetric.share}
-              formatValue={formatHistoryValue}
-            />
+            <>
+              <LineChart
+                data={history || []}
+                height={CHART_HEIGHT}
+                share={activeMetric.share}
+                formatValue={formatHistoryValue}
+              />
+              {historyGaps.map((gap, i) => (
+                <Text key={`gap-${i}`} style={styles.gapNote}>
+                  {`No data ${formatGapDay(gap.start)}–${gap.end ? formatGapDay(gap.end) : 'now'}: ${GAP_NETWORK_TEXT[gap.network] || 'Crawly lost part of its connections'} (our outage, not the network's).`}
+                </Text>
+              ))}
+            </>
           )}
         </View>
 
@@ -734,6 +752,11 @@ const makeStyles = (theme) =>
       height: CHART_HEIGHT,
       alignItems: 'center',
       justifyContent: 'center',
+    },
+    gapNote: {
+      ...theme.typography.label,
+      color: theme.colors.ink2,
+      marginTop: theme.spacing.sm,
     },
     historyErrorText: {
       ...theme.typography.body,

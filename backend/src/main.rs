@@ -995,6 +995,62 @@ async fn run_listener_task(db: db::Database, mut shutdown_rx: broadcast::Receive
     }
 }
 
+/// Detector de cortes de red de Crawly: si una red acumula muchos fallos
+/// seguidos sin ningún éxito (p. ej. el Tor del servidor caído), el problema
+/// es nuestro y no de los nodos. Mientras dura, los fallos de esa red no se
+/// cuentan (ni podan nodos) y se abre un hueco en data_gaps.
+struct OutageBreaker {
+    consecutive_failures: std::collections::HashMap<&'static str, u32>,
+    active: std::collections::HashSet<&'static str>,
+}
+
+impl OutageBreaker {
+    fn new() -> Self {
+        Self {
+            consecutive_failures: std::collections::HashMap::new(),
+            active: std::collections::HashSet::new(),
+        }
+    }
+
+    /// Red de una dirección "host:puerto".
+    fn network_of(addr: &str) -> &'static str {
+        if addr.contains(".onion") {
+            "onion"
+        } else if addr.contains(".i2p") {
+            "i2p"
+        } else {
+            "clearnet"
+        }
+    }
+
+    /// Fallos seguidos sin éxito a partir de los cuales se considera corte.
+    /// Clearnet tiene muchas direcciones muertas: umbral más alto.
+    fn threshold(network: &str) -> u32 {
+        if network == "clearnet" {
+            400
+        } else {
+            150
+        }
+    }
+
+    /// Anota un éxito; devuelve true si cierra un corte.
+    fn success(&mut self, network: &'static str) -> bool {
+        self.consecutive_failures.insert(network, 0);
+        self.active.remove(network)
+    }
+
+    /// Anota un fallo; devuelve (en_corte, empieza_ahora).
+    fn failure(&mut self, network: &'static str) -> (bool, bool) {
+        let n = self.consecutive_failures.entry(network).or_insert(0);
+        *n += 1;
+        if *n >= Self::threshold(network) && !self.active.contains(network) {
+            self.active.insert(network);
+            return (true, true);
+        }
+        (self.active.contains(network), false)
+    }
+}
+
 async fn run_crawler_task(
     db: db::Database,
     semaphore: Arc<Semaphore>,
@@ -1002,6 +1058,7 @@ async fn run_crawler_task(
 ) {
     tracing::info!("[Crawler] Tarea de sondeo activo iniciada.");
     let mut interval = tokio::time::interval(Duration::from_secs(10));
+    let mut breaker = OutageBreaker::new();
 
     loop {
         tokio::select! {
@@ -1063,18 +1120,45 @@ async fn run_crawler_task(
                         let results = join_all(tasks).await;
                         tracing::info!("[Crawler] Lote de {} nodos completado.", num_nodes);
 
+                        // Primero los éxitos (cierran un corte), luego los fallos.
+                        let mut failures = Vec::new();
                         for result in results {
                             match result {
-                                Ok(Ok(_addr_str)) => {
-                                }
-                                Ok(Err((addr_str, _error))) => {
-                                    if let Err(db_err) = db.handle_failed_connection(&addr_str).await {
-                                        tracing::error!("[Crawler DB] Fallo de BBDD (failure) {}: {}", addr_str, db_err);
+                                Ok(Ok(addr_str)) => {
+                                    let network = OutageBreaker::network_of(&addr_str);
+                                    if breaker.success(network) {
+                                        tracing::warn!("[Crawler] Fin del corte de red '{}': vuelve a haber conexiones.", network);
+                                        if let Err(e) = db.close_data_gap(network).await {
+                                            tracing::error!("[Crawler DB] No se pudo cerrar el hueco de '{}': {}", network, e);
+                                        }
                                     }
                                 }
+                                Ok(Err((addr_str, _error))) => failures.push(addr_str),
                                 Err(join_err) => {
                                     tracing::error!("[Crawler Task] Fallo al ejecutar la tarea de conexión: {}", join_err);
                                 }
+                            }
+                        }
+                        for addr_str in failures {
+                            let network = OutageBreaker::network_of(&addr_str);
+                            let (outage, starts) = breaker.failure(network);
+                            if starts {
+                                tracing::warn!(
+                                    "[Crawler] Corte de red '{}': {} fallos seguidos sin ningún éxito. No se cuentan fallos ni se podan nodos hasta que vuelva.",
+                                    network,
+                                    OutageBreaker::threshold(network)
+                                );
+                                if let Err(e) = db.open_data_gap(network, "Crawly could not reach this network (server-side outage)").await {
+                                    tracing::error!("[Crawler DB] No se pudo abrir el hueco de '{}': {}", network, e);
+                                }
+                            }
+                            let res = if outage {
+                                db.postpone_attempt(&addr_str).await
+                            } else {
+                                db.handle_failed_connection(&addr_str).await
+                            };
+                            if let Err(db_err) = res {
+                                tracing::error!("[Crawler DB] Fallo de BBDD (failure) {}: {}", addr_str, db_err);
                             }
                         }
                     }
@@ -1529,13 +1613,29 @@ async fn get_history_v2_api(
         }
     };
 
+    // Huecos de datos causados por Crawly que afectan a esta serie.
+    let gaps: Vec<_> = match db.get_data_gaps(since).await {
+        Ok(gaps) => gaps
+            .into_iter()
+            .filter(|(network, _, _, _)| common::metric_affected_by_gap(&metric, network))
+            .collect(),
+        Err(e) => {
+            tracing::warn!("Fallo al leer los huecos de datos: {:?}", e);
+            Vec::new()
+        }
+    };
+    let in_gap = |time: &chrono::DateTime<chrono::Utc>| {
+        gaps.iter()
+            .any(|(_, start, end, _)| time >= start && end.map_or(true, |end| *time <= end))
+    };
+
     let share = params.share.unwrap_or(false);
     let indices = common::downsample_indices(snapshots.len(), 200);
     let points: Vec<serde_json::Value> = indices
         .iter()
         .map(|&index| {
             let (time, data) = &snapshots[index];
-            let mut value = common::metric_value(data, &metric);
+            let mut value = if in_gap(time) { None } else { common::metric_value(data, &metric) };
             if share {
                 value = value.map(|value| {
                     let reachable = data
@@ -1555,7 +1655,20 @@ async fn get_history_v2_api(
 
     (
         axum::http::StatusCode::OK,
-        Json(json!({ "metric": metric, "range": range, "points": points })),
+        Json(json!({
+            "metric": metric,
+            "range": range,
+            "points": points,
+            "gaps": gaps
+                .iter()
+                .map(|(network, start, end, reason)| json!({
+                    "network": network,
+                    "start": start.to_rfc3339(),
+                    "end": end.map(|end| end.to_rfc3339()),
+                    "reason": reason
+                }))
+                .collect::<Vec<_>>()
+        })),
     )
 }
 
