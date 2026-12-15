@@ -28,6 +28,8 @@ pub mod db;
 pub mod p2p;
 #[path = "p2p/probe.rs"]
 pub mod probe;
+#[path = "p2p/inbound.rs"]
+pub mod inbound;
 use crate::db::NodeToScan;
 
 #[derive(Serialize)]
@@ -561,6 +563,12 @@ async fn run_db_cleanup_task(db: db::Database, mut shutdown_rx: broadcast::Recei
                 if let Err(e) = db.clean_network_snapshots().await {
                     tracing::error!(
                         "[Mantenimiento] Fallo al limpiar network_snapshots: {}",
+                        e
+                    );
+                }
+                if let Err(e) = db.clean_inbound_peers().await {
+                    tracing::error!(
+                        "[Mantenimiento] Fallo al limpiar inbound_peers: {}",
                         e
                     );
                 }

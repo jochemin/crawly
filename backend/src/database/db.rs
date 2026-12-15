@@ -497,6 +497,24 @@ impl Database {
         Ok(())
     }
 
+    /// Retención de inbound_peers: se conservan los registros de los últimos
+    /// 40 días y se eliminan los más antiguos.
+    pub async fn clean_inbound_peers(&self) -> Result<()> {
+        let result = sqlx::query(
+            "DELETE FROM inbound_peers WHERE day < (now() AT TIME ZONE 'UTC')::date - 40",
+        )
+        .execute(&self.0)
+        .await
+        .context("Error al limpiar la BBDD (clean_inbound_peers)")?;
+
+        tracing::info!(
+            "[Mantenimiento] Limpieza de inbound_peers completada. Se eliminaron {} registros antiguos.",
+            result.rows_affected()
+        );
+
+        Ok(())
+    }
+
     pub async fn ip_info_list(&self) -> Result<Vec<String>> {
         let ips = sqlx::query_scalar!(
             "SELECT address FROM bnetwork WHERE type LIKE '%ipv%' AND country IS NULL LIMIT 2000"
@@ -2277,6 +2295,25 @@ fn uptime_pct(ok: i64, total: i64) -> Option<f64> {
 mod tests {
     use super::{cluster_key, parse_service_flags, share_pct, uptime_pct, Database};
 
+    /// Clave del bloqueo advisory que serializa la creación de tablas de
+    /// prueba entre las distintas pruebas del módulo.
+    const TABLE_LOCK_KEY: i64 = 20261215;
+
+    /// `CREATE TABLE IF NOT EXISTS` no es atómico: dos pruebas en paralelo que
+    /// lo ejecuten a la vez pueden chocar en el catálogo de Postgres
+    /// (pg_type_typname_nsp_index). El bloqueo advisory de transacción
+    /// serializa la creación y se libera solo, aun si la prueba paniquea.
+    async fn create_table_if_not_exists(db: &Database, ddl: &str, context: &str) {
+        let mut tx = db.0.begin().await.expect(context);
+        sqlx::query("SELECT pg_advisory_xact_lock($1)")
+            .bind(TABLE_LOCK_KEY)
+            .execute(&mut *tx)
+            .await
+            .expect(context);
+        sqlx::query(ddl).execute(&mut *tx).await.expect(context);
+        tx.commit().await.expect(context);
+    }
+
     #[test]
     fn cluster_key_groups_ipv4_by_24() {
         assert_eq!(cluster_key("1.2.3.4"), Some("1.2.3.0/24".to_string()));
@@ -2373,12 +2410,12 @@ mod tests {
     #[tokio::test]
     async fn node_uptime_smoke_temp() {
         let db = Database::new().await.expect("DB disponible");
-        sqlx::query(
+        create_table_if_not_exists(
+            &db,
             "CREATE TABLE IF NOT EXISTS node_daily (address TEXT NOT NULL, day DATE NOT NULL, ok INTEGER NOT NULL DEFAULT 0, fail INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (address, day))",
+            "tabla node_daily",
         )
-        .execute(&db.0)
-        .await
-        .expect("tabla node_daily");
+        .await;
 
         let addr = "smoke-test-node-34";
         let today = chrono::Utc::now().date_naive();
@@ -2507,12 +2544,12 @@ mod tests {
     #[tokio::test]
     async fn network_snapshots_smoke_temp() {
         let db = Database::new().await.expect("DB disponible");
-        sqlx::query(
+        create_table_if_not_exists(
+            &db,
             "CREATE TABLE IF NOT EXISTS network_snapshots (snapshot_time TIMESTAMPTZ PRIMARY KEY, data JSONB NOT NULL)",
+            "tabla network_snapshots",
         )
-        .execute(&db.0)
-        .await
-        .expect("tabla network_snapshots");
+        .await;
 
         let addr_a = "smoke-test-node-37a";
         let addr_b = "smoke-test-node-37b";
@@ -2840,18 +2877,18 @@ mod tests {
     #[tokio::test]
     async fn summary_smoke_temp() {
         let db = Database::new().await.expect("DB disponible");
-        sqlx::query(
+        create_table_if_not_exists(
+            &db,
             "CREATE TABLE IF NOT EXISTS node_daily (address TEXT NOT NULL, day DATE NOT NULL, ok INTEGER NOT NULL DEFAULT 0, fail INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (address, day))",
+            "tabla node_daily",
         )
-        .execute(&db.0)
-        .await
-        .expect("tabla node_daily");
-        sqlx::query(
+        .await;
+        create_table_if_not_exists(
+            &db,
             "CREATE TABLE IF NOT EXISTS network_snapshots (snapshot_time TIMESTAMPTZ PRIMARY KEY, data JSONB NOT NULL)",
+            "tabla network_snapshots",
         )
-        .execute(&db.0)
-        .await
-        .expect("tabla network_snapshots");
+        .await;
 
         let addr_joined = "smoke-test-node-39a";
         let addr_left = "smoke-test-node-39b";

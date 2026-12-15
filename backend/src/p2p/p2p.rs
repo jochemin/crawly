@@ -9,7 +9,7 @@ use rand::Rng;
 use std::convert::TryInto;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::time::Duration;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use self::bitcoin::consensus::{deserialize, serialize};
 use self::bitcoin::p2p::{address, message, message_network, ServiceFlags};
@@ -584,11 +584,59 @@ pub async fn converse_i2p(db: &crate::db::Database, onion_address: &str, port: u
     resolve_conversation_result(&handshake_completed, outcome)
 }
 
+/// Lee un mensaje completo (encabezado + payload) de una conexión entrante.
+/// Devuelve `None` al final del fichero y `Err` si el mensaje es inválido o
+/// demasiado grande (protección DoS: los payloads de más de
+/// `MAX_INBOUND_MESSAGE_BYTES` no se leen).
+async fn read_peer_message(
+    stream: &mut TcpStream,
+) -> std::io::Result<Option<message::RawNetworkMessage>> {
+    const MAX_INBOUND_MESSAGE_BYTES: usize = 1_000_000;
+
+    let mut header = [0u8; 24];
+    if stream.read_exact(&mut header).await.is_err() {
+        return Ok(None);
+    }
+
+    let size_bytes: [u8; 4] = match header[16..20].try_into() {
+        Ok(bytes) => bytes,
+        Err(_) => {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                "encabezado de mensaje inválido",
+            ));
+        }
+    };
+    let payload_size = u32::from_le_bytes(size_bytes) as usize;
+    if payload_size > MAX_INBOUND_MESSAGE_BYTES {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "payload demasiado grande",
+        ));
+    }
+
+    let mut payload = vec![0u8; payload_size];
+    if stream.read_exact(&mut payload).await.is_err() {
+        return Ok(None);
+    }
+
+    let mut full_message = Vec::with_capacity(24 + payload_size);
+    full_message.extend_from_slice(&header);
+    full_message.extend_from_slice(&payload);
+
+    match deserialize::<message::RawNetworkMessage>(&full_message) {
+        Ok(msg) => Ok(Some(msg)),
+        Err(e) => Err(std::io::Error::new(std::io::ErrorKind::InvalidData, e)),
+    }
+}
+
 pub async fn handle_connection(
     db: &crate::db::Database,
     mut stream: TcpStream,
     peer_addr: SocketAddr,
 ) -> Result<()> {
+    let started = Instant::now();
+
     tracing::debug!(target: "p2p", "Esperando mensaje 'version' de {}", peer_addr);
 
     let mut header_buf = [0u8; 24];
@@ -624,8 +672,8 @@ pub async fn handle_connection(
     };
 
     if let message::NetworkMessage::Version(version_msg) = reply.payload() {
-        let soft = &version_msg.user_agent;
-        let services = &version_msg.services.to_string();
+        let soft = version_msg.user_agent.clone();
+        let services = version_msg.services.to_string();
         let protocol_version = version_msg.version as i32;
         let start_height = version_msg.start_height;
         let relay = version_msg.relay;
@@ -634,13 +682,81 @@ pub async fn handle_connection(
 
         db.update_inbound_node_info(
             peer_addr.to_string().as_str(),
-            soft,
-            services,
+            &soft,
+            &services,
             protocol_version,
             start_height,
             relay,
         )
         .await?;
+
+        // Completar el handshake como en la conversación saliente: enviar
+        // nuestro 'version' y el 'verack'.
+        let version_wire =
+            message::RawNetworkMessage::new(Network::Bitcoin.magic(), build_version_message(peer_addr)?);
+        let verack_wire = message::RawNetworkMessage::new(
+            Network::Bitcoin.magic(),
+            message::NetworkMessage::Verack,
+        );
+        if stream.write_all(serialize(&version_wire).as_slice()).await.is_err()
+            || stream.write_all(serialize(&verack_wire).as_slice()).await.is_err()
+        {
+            tracing::warn!(target: "p2p", "Fallo al enviar el handshake a {}. Cerrando.", peer_addr);
+            return Ok(());
+        }
+
+        // Leer mensajes hasta 20 s: responder a los ping con pong, ignorar el
+        // resto y anotar el comportamiento getaddr/inv/tx y la duración de la
+        // conexión para estimar si el par es un crawler.
+        let mut sent_getaddr = false;
+        let mut sent_inv = false;
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(20);
+
+        loop {
+            let now = tokio::time::Instant::now();
+            if now >= deadline {
+                break;
+            }
+
+            match tokio::time::timeout(deadline - now, read_peer_message(&mut stream)).await {
+                Ok(Ok(Some(msg))) => match msg.payload() {
+                    message::NetworkMessage::Ping(nonce) => {
+                        let pong = message::RawNetworkMessage::new(
+                            Network::Bitcoin.magic(),
+                            message::NetworkMessage::Pong(*nonce),
+                        );
+                        if stream.write_all(serialize(&pong).as_slice()).await.is_err() {
+                            break;
+                        }
+                    }
+                    message::NetworkMessage::GetAddr => sent_getaddr = true,
+                    message::NetworkMessage::Inv(_) | message::NetworkMessage::Tx(_) => {
+                        sent_inv = true
+                    }
+                    _ => {}
+                },
+                Ok(Ok(None)) => break, // El par cerró la conexión.
+                Ok(Err(_)) => break,   // Mensaje inválido o demasiado grande.
+                Err(_) => break,       // Se agotó la ventana de 20 s.
+            }
+        }
+
+        let duration_s = started.elapsed().as_secs() as i32;
+
+        // Registrar el par entrante (privacidad: solo se guarda el hash diario
+        // de la IP, nunca la IP en claro).
+        crate::inbound::record_inbound_peer(
+            db,
+            peer_addr.ip(),
+            &soft,
+            &services,
+            start_height,
+            relay,
+            sent_getaddr,
+            sent_inv,
+            duration_s,
+        )
+        .await;
     } else {
         tracing::debug!(target: "p2p", "El primer mensaje de {} no fue 'version', sino '{}'. Ignorando.", peer_addr, reply.command());
     }
