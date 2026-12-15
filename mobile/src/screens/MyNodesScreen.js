@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState, useMemo } from 'react';
 import {
     View,
     Text,
@@ -9,12 +9,12 @@ import {
     Alert,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { Ionicons } from '@expo/vector-icons';
+import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
 import { useNavigation } from '@react-navigation/native';
 import { fetchNodeDetails, fetchNodeV2 } from '../services/api';
 import { useFavorites } from '../services/FavoritesContext';
 import { timeAgo } from '../utils/format';
-import { colors, spacing, radius, typography, card } from '../theme';
+import { useTheme } from '../theme';
 
 const SOFTWARE_NAMES = {
     satoshi: 'Bitcoin Core',
@@ -31,10 +31,18 @@ const softwareLabel = (soft) => {
     return version ? `${name} ${version}` : name;
 };
 
+const NETWORK_TILES = {
+    ipv4: { icon: 'ip-network', netKey: 'ipv4' },
+    ipv6: { icon: 'ip-network-outline', netKey: 'ipv6' },
+    onionv3: { icon: 'incognito', netKey: 'onion' },
+    i2p: { icon: 'vector-polyline', netKey: 'i2p' },
+    cjdns: { icon: 'hexagon-multiple-outline', netKey: 'cjdns' },
+};
+
 const STATUS = {
-    online: { label: 'Online', color: colors.success },
-    stale: { label: 'Stale', color: colors.warning },
-    offline: { label: 'Offline / not found', color: colors.danger },
+    online: { label: 'Online', colorKey: 'up' },
+    stale: { label: 'Stale', colorKey: 'warn' },
+    offline: { label: 'Offline / not found', colorKey: 'down' },
 };
 
 const computeStatus = (node) => {
@@ -56,7 +64,8 @@ const UPTIME_BAR_COUNT = 7;
 const UPTIME_BAR_HEIGHT = 22;
 
 // Mini bar strip: one bar per day for the last 7 days, filled by success ratio.
-const MiniUptimeBars = ({ daily }) => {
+const MiniUptimeBars = ({ daily, theme }) => {
+    const styles = useMemo(() => makeStyles(theme), [theme]);
     const lastDays = Array.isArray(daily) ? daily.slice(-UPTIME_BAR_COUNT) : [];
     return (
         <View style={styles.barsRow} accessibilityLabel="Uptime for the last 7 days">
@@ -67,12 +76,12 @@ const MiniUptimeBars = ({ daily }) => {
                 const total = ok + fail;
                 const ratio = total > 0 ? ok / total : null;
                 const fillColor = ratio === null
-                    ? colors.border
+                    ? theme.colors.line
                     : ratio >= 0.99
-                        ? colors.success
+                        ? theme.colors.up
                         : ratio >= 0.5
-                            ? colors.warning
-                            : colors.danger;
+                            ? theme.colors.warn
+                            : theme.colors.down;
                 const fillHeight = ratio === null
                     ? 0
                     : Math.max(3, Math.round(ratio * UPTIME_BAR_HEIGHT));
@@ -109,6 +118,8 @@ const clientLabel = (node) => {
 
 const MyNodesScreen = () => {
     const navigation = useNavigation();
+    const theme = useTheme();
+    const styles = useMemo(() => makeStyles(theme), [theme]);
     const { favorites, loaded, removeFavorite } = useFavorites();
     const [entries, setEntries] = useState({});
     const [loading, setLoading] = useState(true);
@@ -182,10 +193,23 @@ const MyNodesScreen = () => {
         const status = entry.notFound || entry.failed || !node
             ? STATUS.offline
             : computeStatus(node);
+        const statusColor = theme.colors[status.colorKey] || theme.colors.ink2;
         const lastSeen = node ? `last seen ${timeAgo(node.detected)}` : 'Not reachable';
+
+        const tile = NETWORK_TILES[node && node.network] || null;
+        const netColor = tile && theme.colors.net[tile.netKey]
+            ? theme.colors.net[tile.netKey]
+            : theme.colors.ink2;
 
         return (
             <View style={styles.item}>
+                <View style={[styles.tile, { backgroundColor: `${netColor}1F` }]}>
+                    {tile ? (
+                        <MaterialCommunityIcons name={tile.icon} size={20} color={netColor} />
+                    ) : (
+                        <MaterialCommunityIcons name="ip-network-outline" size={20} color={netColor} />
+                    )}
+                </View>
                 <TouchableOpacity
                     style={styles.itemMain}
                     onPress={() => navigation.navigate('NodeDetail', { address: item.address })}
@@ -198,8 +222,8 @@ const MyNodesScreen = () => {
                             {item.label || item.address}
                         </Text>
                         <View style={styles.statusRow}>
-                            <View style={[styles.dot, { backgroundColor: status.color }]} />
-                            <Text style={[styles.statusText, { color: status.color }]}>
+                            <View style={[styles.dot, { backgroundColor: statusColor }]} />
+                            <Text style={[styles.statusText, { color: statusColor }]}>
                                 {status.label}
                             </Text>
                         </View>
@@ -210,35 +234,37 @@ const MyNodesScreen = () => {
                     </Text>
                     <Text style={styles.lastSeen}>{lastSeen}</Text>
                     {node ? (
-                        <View style={styles.uptimeRow}>
+                        <View style={styles.uptimeBlock}>
                             <Text style={styles.uptimeText}>
                                 {uptimeLabel(node.uptime)}
                             </Text>
-                            <MiniUptimeBars daily={node.uptime && node.uptime.daily} />
+                            <MiniUptimeBars daily={node.uptime && node.uptime.daily} theme={theme} />
                         </View>
                     ) : null}
                 </TouchableOpacity>
-                <TouchableOpacity
-                    style={styles.checkButton}
-                    onPress={() => navigation.navigate('CheckNode', {
-                        address: item.address,
-                        port: node && node.port != null ? node.port : undefined,
-                    })}
-                    accessibilityRole="button"
-                    accessibilityLabel={`Check ${item.label || item.address} now`}
-                    hitSlop={8}
-                >
-                    <Ionicons name="pulse-outline" size={22} color={colors.info} />
-                </TouchableOpacity>
-                <TouchableOpacity
-                    style={styles.trashButton}
-                    onPress={() => confirmRemove(item)}
-                    accessibilityRole="button"
-                    accessibilityLabel={`Remove ${item.address} from My Nodes`}
-                    hitSlop={8}
-                >
-                    <Ionicons name="trash-outline" size={22} color={colors.danger} />
-                </TouchableOpacity>
+                <View style={styles.actions}>
+                    <TouchableOpacity
+                        style={styles.checkChip}
+                        onPress={() => navigation.navigate('CheckNode', {
+                            address: item.address,
+                            port: node && node.port != null ? node.port : undefined,
+                        })}
+                        accessibilityRole="button"
+                        accessibilityLabel={`Check ${item.label || item.address} now`}
+                        hitSlop={{ top: 4, bottom: 4, left: 6, right: 6 }}
+                    >
+                        <Text style={styles.checkChipText}>Check now</Text>
+                    </TouchableOpacity>
+                    <TouchableOpacity
+                        style={styles.trashButton}
+                        onPress={() => confirmRemove(item)}
+                        accessibilityRole="button"
+                        accessibilityLabel={`Remove ${item.address} from My Nodes`}
+                        hitSlop={8}
+                    >
+                        <Ionicons name="trash-outline" size={22} color={theme.colors.down} />
+                    </TouchableOpacity>
+                </View>
             </View>
         );
     };
@@ -246,7 +272,7 @@ const MyNodesScreen = () => {
     if (!loaded) {
         return (
             <View style={styles.center}>
-                <ActivityIndicator size="large" color={colors.accent} />
+                <ActivityIndicator size="large" color={theme.colors.signal} />
             </View>
         );
     }
@@ -255,7 +281,7 @@ const MyNodesScreen = () => {
         return (
             <SafeAreaView style={styles.container} edges={['bottom', 'left', 'right']}>
                 <View style={styles.emptyContainer}>
-                    <Ionicons name="star-outline" size={48} color={colors.textMuted} />
+                    <Ionicons name="star-outline" size={48} color={theme.colors.ink2} />
                     <Text style={styles.emptyTitle}>No nodes yet</Text>
                     <Text style={styles.emptyText}>
                         My Nodes keeps the nodes you star in one place, so you can
@@ -266,9 +292,9 @@ const MyNodesScreen = () => {
                         style={styles.emptyButton}
                         onPress={() => navigation.navigate('CheckNode')}
                         accessibilityRole="button"
-                        accessibilityLabel="Go to Check Node"
+                        accessibilityLabel="Check a node"
                     >
-                        <Text style={styles.emptyButtonText}>Check a Node</Text>
+                        <Text style={styles.emptyButtonText}>Check a node</Text>
                     </TouchableOpacity>
                 </View>
             </SafeAreaView>
@@ -278,7 +304,7 @@ const MyNodesScreen = () => {
     if (loading && !refreshing) {
         return (
             <View style={styles.center}>
-                <ActivityIndicator size="large" color={colors.accent} />
+                <ActivityIndicator size="large" color={theme.colors.signal} />
             </View>
         );
     }
@@ -286,6 +312,7 @@ const MyNodesScreen = () => {
     return (
         <SafeAreaView style={styles.container} edges={['bottom', 'left', 'right']}>
             <FlatList
+                style={styles.group}
                 data={favorites}
                 keyExtractor={(item) => item.address}
                 renderItem={renderItem}
@@ -298,145 +325,176 @@ const MyNodesScreen = () => {
     );
 };
 
-const styles = StyleSheet.create({
-    container: {
-        flex: 1,
-        backgroundColor: colors.bg,
-    },
-    center: {
-        flex: 1,
-        justifyContent: 'center',
-        alignItems: 'center',
-        backgroundColor: colors.bg,
-    },
-    listContent: {
-        padding: spacing.lg,
-        paddingBottom: spacing.xxl,
-    },
-    item: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        ...card,
-    },
-    itemMain: {
-        flex: 1,
-        paddingRight: spacing.sm,
-    },
-    itemHeader: {
-        flexDirection: 'row',
-        justifyContent: 'space-between',
-        alignItems: 'center',
-        marginBottom: spacing.xs,
-    },
-    label: {
-        ...typography.h3,
-        color: colors.text,
-        flex: 1,
-        marginRight: spacing.sm,
-    },
-    statusRow: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        gap: spacing.xs,
-    },
-    dot: {
-        width: 10,
-        height: 10,
-        borderRadius: radius.pill,
-    },
-    statusText: {
-        ...typography.caption,
-        fontWeight: '700',
-    },
-    address: {
-        ...typography.body,
-        color: colors.textSecondary,
-        marginBottom: spacing.xs,
-    },
-    software: {
-        ...typography.body,
-        color: colors.text,
-        marginBottom: spacing.xs,
-    },
-    lastSeen: {
-        ...typography.caption,
-        color: colors.textMuted,
-    },
-    uptimeRow: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        justifyContent: 'space-between',
-        marginTop: spacing.sm,
-    },
-    uptimeText: {
-        ...typography.caption,
-        color: colors.textSecondary,
-        marginRight: spacing.sm,
-    },
-    barsRow: {
-        flexDirection: 'row',
-        alignItems: 'flex-end',
-        gap: spacing.xs,
-    },
-    barSlot: {
-        width: 6,
-        height: UPTIME_BAR_HEIGHT,
-        justifyContent: 'flex-end',
-        backgroundColor: colors.surfaceAlt,
-        borderRadius: 2,
-        overflow: 'hidden',
-    },
-    barFill: {
-        width: '100%',
-        borderRadius: 2,
-    },
-    checkButton: {
-        width: 44,
-        height: 44,
-        alignItems: 'center',
-        justifyContent: 'center',
-        marginLeft: spacing.xs,
-    },
-    trashButton: {
-        width: 44,
-        height: 44,
-        alignItems: 'center',
-        justifyContent: 'center',
-        marginLeft: spacing.sm,
-    },
-    separator: {
-        height: spacing.md,
-    },
-    emptyContainer: {
-        flex: 1,
-        justifyContent: 'center',
-        alignItems: 'center',
-        padding: spacing.xl,
-    },
-    emptyTitle: {
-        ...typography.h2,
-        color: colors.text,
-        marginTop: spacing.lg,
-        marginBottom: spacing.xs,
-    },
-    emptyText: {
-        ...typography.body,
-        color: colors.textSecondary,
-        textAlign: 'center',
-        marginBottom: spacing.xl,
-    },
-    emptyButton: {
-        minHeight: 44,
-        justifyContent: 'center',
-        alignItems: 'center',
-        backgroundColor: colors.accent,
-        borderRadius: radius.md,
-        paddingHorizontal: spacing.xl,
-    },
-    emptyButtonText: {
-        ...typography.h3,
-        color: colors.accentText,
-    },
-});
+const makeStyles = (theme) =>
+    StyleSheet.create({
+        container: {
+            flex: 1,
+            backgroundColor: theme.colors.paper,
+        },
+        center: {
+            flex: 1,
+            justifyContent: 'center',
+            alignItems: 'center',
+            backgroundColor: theme.colors.paper,
+        },
+        group: {
+            flex: 1,
+            marginHorizontal: theme.spacing.lg,
+            marginBottom: theme.spacing.lg,
+            backgroundColor: theme.colors.surface,
+            borderWidth: 1,
+            borderColor: theme.colors.line,
+            borderRadius: theme.radius.list,
+            overflow: 'hidden',
+        },
+        listContent: {
+            paddingTop: theme.spacing.lg,
+            paddingBottom: theme.spacing.lg,
+        },
+        item: {
+            flexDirection: 'row',
+            alignItems: 'center',
+            paddingHorizontal: theme.spacing.md,
+            paddingVertical: theme.spacing.md,
+            gap: theme.spacing.md,
+            minHeight: 56,
+        },
+        tile: {
+            width: 36,
+            height: 36,
+            borderRadius: theme.radius.tile,
+            alignItems: 'center',
+            justifyContent: 'center',
+        },
+        itemMain: {
+            flex: 1,
+        },
+        itemHeader: {
+            flexDirection: 'row',
+            justifyContent: 'space-between',
+            alignItems: 'center',
+            marginBottom: theme.spacing.xs,
+            gap: theme.spacing.sm,
+        },
+        label: {
+            fontFamily: theme.fonts.semibold,
+            fontSize: 15,
+            lineHeight: 20,
+            color: theme.colors.ink,
+            flex: 1,
+        },
+        statusRow: {
+            flexDirection: 'row',
+            alignItems: 'center',
+            gap: theme.spacing.xs,
+        },
+        dot: {
+            width: 8,
+            height: 8,
+            borderRadius: 4,
+        },
+        statusText: {
+            ...theme.typography.label,
+        },
+        address: {
+            ...theme.typography.label,
+            color: theme.colors.ink2,
+            marginBottom: 2,
+        },
+        software: {
+            ...theme.typography.label,
+            color: theme.colors.ink,
+            marginBottom: 2,
+        },
+        lastSeen: {
+            ...theme.typography.label,
+            color: theme.colors.ink2,
+        },
+        uptimeBlock: {
+            marginTop: theme.spacing.sm,
+            gap: theme.spacing.xs,
+        },
+        uptimeText: {
+            ...theme.typography.label,
+            color: theme.colors.ink2,
+            fontVariant: ['tabular-nums'],
+        },
+        barsRow: {
+            flexDirection: 'row',
+            alignItems: 'flex-end',
+            gap: theme.spacing.xs,
+        },
+        barSlot: {
+            width: 6,
+            height: UPTIME_BAR_HEIGHT,
+            justifyContent: 'flex-end',
+            backgroundColor: theme.colors.line,
+            borderRadius: 2,
+            overflow: 'hidden',
+        },
+        barFill: {
+            width: '100%',
+            borderRadius: 2,
+        },
+        actions: {
+            alignItems: 'center',
+            gap: theme.spacing.xs,
+        },
+        checkChip: {
+            minHeight: 36,
+            justifyContent: 'center',
+            backgroundColor: theme.colors.surface,
+            borderWidth: 1,
+            borderColor: theme.colors.line,
+            borderRadius: theme.radius.pill,
+            paddingHorizontal: theme.spacing.md,
+        },
+        checkChipText: {
+            ...theme.typography.label,
+            color: theme.colors.ink,
+        },
+        trashButton: {
+            width: 44,
+            height: 44,
+            alignItems: 'center',
+            justifyContent: 'center',
+        },
+        separator: {
+            height: 1,
+            backgroundColor: theme.colors.line,
+        },
+        emptyContainer: {
+            flex: 1,
+            justifyContent: 'center',
+            alignItems: 'center',
+            padding: theme.spacing.xl,
+        },
+        emptyTitle: {
+            ...theme.typography.section,
+            color: theme.colors.ink,
+            marginTop: theme.spacing.lg,
+            marginBottom: theme.spacing.xs,
+        },
+        emptyText: {
+            ...theme.typography.body,
+            color: theme.colors.ink2,
+            textAlign: 'center',
+            marginBottom: theme.spacing.xl,
+        },
+        emptyButton: {
+            minHeight: 44,
+            justifyContent: 'center',
+            alignItems: 'center',
+            backgroundColor: theme.colors.signal,
+            borderRadius: theme.radius.pill,
+            paddingHorizontal: theme.spacing.xl,
+        },
+        emptyButtonText: {
+            fontFamily: theme.fonts.semibold,
+            fontSize: 15,
+            lineHeight: 20,
+            color: theme.colors.onSignal,
+        },
+    });
 
 export default MyNodesScreen;

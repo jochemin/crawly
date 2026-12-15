@@ -1,12 +1,14 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { View, Text, StyleSheet, ActivityIndicator, TouchableOpacity } from 'react-native';
 import LineChart from './LineChart';
 import TimeFilter from './TimeFilter';
-import { colors, spacing, radius, typography } from '../theme';
+import { useTheme } from '../theme';
 
 const CHART_HEIGHT = 180;
 
-const ChartCard = ({ title, loadData, dataKey, color = colors.accent }) => {
+const ChartCard = ({ title, loadData, dataKey, color }) => {
+  const theme = useTheme();
+  const styles = useMemo(() => makeStyles(theme), [theme]);
   const [timeRange, setTimeRange] = useState('24h');
   const [data, setData] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -47,7 +49,7 @@ const ChartCard = ({ title, loadData, dataKey, color = colors.accent }) => {
       <TimeFilter value={timeRange} onChange={handleTimeChange} />
       {loading ? (
         <View style={styles.stateContainer}>
-          <ActivityIndicator size="small" color={colors.accent} />
+          <ActivityIndicator size="small" color={theme.colors.signal} />
         </View>
       ) : error ? (
         <View style={styles.stateContainer}>
@@ -77,51 +79,50 @@ const ChartCard = ({ title, loadData, dataKey, color = colors.accent }) => {
   );
 };
 
-const styles = StyleSheet.create({
-  chartCard: {
-    backgroundColor: colors.surface,
-    borderRadius: radius.lg,
-    borderWidth: 1,
-    borderColor: colors.border,
-    padding: spacing.lg,
-    marginHorizontal: spacing.lg,
-    marginVertical: spacing.sm,
-    elevation: 4,
-  },
-  chartTitle: {
-    ...typography.h3,
-    color: colors.text,
-    marginBottom: spacing.sm,
-  },
-  stateContainer: {
-    height: CHART_HEIGHT,
-    alignItems: 'center',
-    justifyContent: 'center',
-    padding: spacing.md,
-  },
-  noData: {
-    ...typography.body,
-    color: colors.textMuted,
-    textAlign: 'center',
-  },
-  errorText: {
-    ...typography.body,
-    color: colors.textSecondary,
-    textAlign: 'center',
-    marginBottom: spacing.md,
-  },
-  retryButton: {
-    backgroundColor: colors.accent,
-    borderRadius: radius.lg,
-    paddingVertical: spacing.sm,
-    paddingHorizontal: spacing.xl,
-    minHeight: 44,
-    justifyContent: 'center',
-  },
-  retryButtonText: {
-    ...typography.h3,
-    color: colors.accentText,
-  },
-});
+const makeStyles = (theme) =>
+  StyleSheet.create({
+    chartCard: {
+      backgroundColor: theme.colors.surface,
+      borderRadius: theme.radius.panel,
+      borderWidth: 1,
+      borderColor: theme.colors.line,
+      padding: theme.spacing.lg,
+      marginVertical: theme.spacing.sm,
+    },
+    chartTitle: {
+      ...theme.typography.section,
+      color: theme.colors.ink,
+      marginBottom: theme.spacing.xs,
+    },
+    stateContainer: {
+      height: CHART_HEIGHT,
+      alignItems: 'center',
+      justifyContent: 'center',
+      padding: theme.spacing.md,
+    },
+    noData: {
+      ...theme.typography.body,
+      color: theme.colors.ink2,
+      textAlign: 'center',
+    },
+    errorText: {
+      ...theme.typography.body,
+      color: theme.colors.ink2,
+      textAlign: 'center',
+      marginBottom: theme.spacing.md,
+    },
+    retryButton: {
+      backgroundColor: theme.colors.signal,
+      borderRadius: theme.radius.pill,
+      paddingVertical: theme.spacing.sm,
+      paddingHorizontal: theme.spacing.xl,
+      minHeight: 44,
+      justifyContent: 'center',
+    },
+    retryButtonText: {
+      ...theme.typography.label,
+      color: theme.colors.onSignal,
+    },
+  });
 
 export default ChartCard;

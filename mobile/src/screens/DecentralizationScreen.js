@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   View,
   Text,
@@ -10,7 +10,7 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { fetchDecentralization, fetchClusters } from '../services/api';
-import { colors, spacing, radius, typography } from '../theme';
+import { useTheme } from '../theme';
 
 const TOP_COUNTRIES = 15;
 const TOP_PROVIDERS = 15;
@@ -79,6 +79,8 @@ const formatShare = (value) =>
 const formatNumber = (value) => Number(value || 0).toLocaleString();
 
 const DecentralizationScreen = () => {
+  const theme = useTheme();
+  const styles = useMemo(() => makeStyles(theme), [theme]);
   const [decenterData, setDecenterData] = useState(null);
   const [clusterData, setClusterData] = useState(null);
   const [decenterError, setDecenterError] = useState(null);
@@ -129,7 +131,7 @@ const DecentralizationScreen = () => {
     return (
       <SafeAreaView style={styles.container}>
         <View style={styles.center}>
-          <ActivityIndicator size="large" color={colors.accent} />
+          <ActivityIndicator size="large" color={theme.colors.signal} />
         </View>
       </SafeAreaView>
     );
@@ -182,6 +184,10 @@ const DecentralizationScreen = () => {
   );
   const maxProviderShare = providers.reduce(
     (max, item) => Math.max(max, Number(item.share) || 0),
+    0
+  );
+  const maxClusterNodes = clusters.reduce(
+    (max, item) => Math.max(max, Number(item.nodes) || 0),
     0
   );
   const visibleCountries = showAllCountries
@@ -249,8 +255,10 @@ const DecentralizationScreen = () => {
   );
 
   const renderCountryRow = (item) => (
-    <View key={item.country} style={styles.row}>
-      <Text style={styles.flag}>{flagFromCode(item.country)}</Text>
+    <View style={styles.row}>
+      <View style={styles.flagTile}>
+        <Text style={styles.flagText}>{flagFromCode(item.country)}</Text>
+      </View>
       <View style={styles.rowContent}>
         <View style={styles.rowHeader}>
           <Text style={styles.rowTitle} numberOfLines={1}>
@@ -260,13 +268,13 @@ const DecentralizationScreen = () => {
             {formatNumber(item.nodes)} · {formatShare(item.share)}%
           </Text>
         </View>
-        {renderBar(item.share, maxCountryShare, colors.chart[0])}
+        {renderBar(item.share, maxCountryShare, theme.colors.chart[0])}
       </View>
     </View>
   );
 
   const renderProviderRow = (item) => (
-    <View key={`${item.asn}-${item.isp}`} style={styles.row}>
+    <View style={styles.row}>
       <View style={styles.rowContent}>
         <View style={styles.rowHeader}>
           <Text style={styles.rowTitle} numberOfLines={1} ellipsizeMode="tail">
@@ -274,7 +282,7 @@ const DecentralizationScreen = () => {
           </Text>
           {item.hosting && (
             <View style={styles.badge}>
-              <Text style={styles.badgeText}>cloud</Text>
+              <Text style={styles.badgeText}>Cloud</Text>
             </View>
           )}
           <Text style={styles.rowValue}>
@@ -284,13 +292,13 @@ const DecentralizationScreen = () => {
         <Text style={styles.asn} numberOfLines={1}>
           {item.asn ? `AS${item.asn}` : 'No ASN'}
         </Text>
-        {renderBar(item.share, maxProviderShare, colors.chart[1])}
+        {renderBar(item.share, maxProviderShare, theme.colors.chart[1])}
       </View>
     </View>
   );
 
-  const renderClusterRow = (item, index) => (
-    <View key={`${item.prefix}-${index}`} style={styles.row}>
+  const renderClusterRow = (item) => (
+    <View style={styles.row}>
       <View style={styles.rowContent}>
         <View style={styles.rowHeader}>
           <Text style={[styles.rowTitle, styles.monoText]} numberOfLines={1}>
@@ -304,12 +312,13 @@ const DecentralizationScreen = () => {
           {item.soft || 'Unknown software'}
           {item.isp ? ` · ${item.isp}` : ''}
         </Text>
+        {renderBar(item.nodes, maxClusterNodes, theme.colors.chart[2])}
       </View>
     </View>
   );
 
   const renderSectionError = (message, onRetry) => (
-    <View style={styles.card}>
+    <View style={styles.sectionError}>
       <Text style={styles.errorTextInline}>{message}</Text>
       <TouchableOpacity
         style={styles.retryButton}
@@ -329,7 +338,7 @@ const DecentralizationScreen = () => {
           <RefreshControl
             refreshing={refreshing}
             onRefresh={onRefresh}
-            tintColor={colors.accent}
+            tintColor={theme.colors.signal}
           />
         }
         contentContainerStyle={styles.scrollContent}
@@ -345,13 +354,16 @@ const DecentralizationScreen = () => {
           </Text>
         )}
 
-        <View style={styles.keyRow}>
-          {keyStats.map((stat) => (
-            <View key={stat.label} style={styles.keyItem}>
-              <Text style={styles.keyValue}>{stat.value}</Text>
-              <Text style={styles.keyLabel}>{stat.label}</Text>
-              <Text style={styles.keyHint}>{stat.hint}</Text>
-            </View>
+        <View style={styles.statsRow}>
+          {keyStats.map((stat, index) => (
+            <React.Fragment key={stat.label}>
+              {index > 0 && <View style={styles.vSeparator} />}
+              <View style={styles.statColumn}>
+                <Text style={styles.statValue}>{stat.value}</Text>
+                <Text style={styles.statLabel}>{stat.label}</Text>
+                <Text style={styles.statHint}>{stat.hint}</Text>
+              </View>
+            </React.Fragment>
           ))}
         </View>
 
@@ -362,69 +374,73 @@ const DecentralizationScreen = () => {
           )
         ) : (
           <>
-            <View style={styles.card}>
-              <Text style={styles.bodyText}>
-                Only clearnet nodes are geolocated:{' '}
-                {formatNumber(geolocated)} located.{' '}
-                {formatNumber(anonymousCount)} nodes run on Tor/I2P and cannot
-                be located — a good sign for privacy.
+            <Text style={styles.sectionTitle}>Geolocation</Text>
+            <Text style={styles.bodyText}>
+              Only clearnet nodes are geolocated:{' '}
+              {formatNumber(geolocated)} located.{' '}
+              {formatNumber(anonymousCount)} nodes run on Tor/I2P and cannot
+              be located — a good sign for privacy.
+            </Text>
+
+            <Text style={styles.sectionTitle}>Cloud vs residential</Text>
+            <View style={styles.stackedBar}>
+              <View
+                style={[
+                  styles.stackedSegment,
+                  {
+                    flexBasis: `${Math.min(hostingShare, 100)}%`,
+                    backgroundColor: theme.colors.chart[0],
+                  },
+                ]}
+              />
+              <View
+                style={[
+                  styles.stackedSegment,
+                  {
+                    flexBasis: `${Math.min(residentialShare, 100)}%`,
+                    backgroundColor: theme.colors.chart[1],
+                  },
+                ]}
+              />
+            </View>
+            <View style={styles.legendRow}>
+              <View
+                style={[styles.legendDot, { backgroundColor: theme.colors.chart[0] }]}
+              />
+              <Text style={styles.legendText}>
+                Cloud / datacenter · {formatShare(hostingShare)}%
               </Text>
             </View>
-
-            <View style={styles.card}>
-              <Text style={styles.cardTitle}>Cloud vs residential</Text>
-              <View style={styles.stackedBar}>
-                <View
-                  style={[
-                    styles.stackedSegment,
-                    {
-                      flexBasis: `${Math.min(hostingShare, 100)}%`,
-                      backgroundColor: colors.chart[0],
-                    },
-                  ]}
-                />
-                <View
-                  style={[
-                    styles.stackedSegment,
-                    {
-                      flexBasis: `${Math.min(residentialShare, 100)}%`,
-                      backgroundColor: colors.chart[1],
-                    },
-                  ]}
-                />
-              </View>
-              <View style={styles.legendRow}>
-                <View
-                  style={[styles.legendDot, { backgroundColor: colors.chart[0] }]}
-                />
-                <Text style={styles.legendText}>
-                  Cloud / datacenter · {formatShare(hostingShare)}%
-                </Text>
-              </View>
-              <View style={styles.legendRow}>
-                <View
-                  style={[styles.legendDot, { backgroundColor: colors.chart[1] }]}
-                />
-                <Text style={styles.legendText}>
-                  Residential · {formatShare(residentialShare)}%
-                </Text>
-              </View>
-              <Text style={styles.bodyText}>
-                Share of geolocated nodes by ASN type: known cloud/datacenter
-                providers versus residential connections. Lower cloud share
-                means nodes run on more independent infrastructure.
+            <View style={styles.legendRow}>
+              <View
+                style={[styles.legendDot, { backgroundColor: theme.colors.chart[1] }]}
+              />
+              <Text style={styles.legendText}>
+                Residential · {formatShare(residentialShare)}%
               </Text>
             </View>
+            <Text style={styles.bodyText}>
+              Share of geolocated nodes by ASN type: known cloud/datacenter
+              providers versus residential connections. Lower cloud share
+              means nodes run on more independent infrastructure.
+            </Text>
 
-            <View style={styles.card}>
-              <Text style={styles.cardTitle}>Countries</Text>
+            <Text style={styles.sectionTitle}>Countries</Text>
+            <View style={styles.group}>
               {countries.length === 0 ? (
-                <Text style={styles.emptyText}>
-                  No geolocation data available yet.
-                </Text>
+                <View style={styles.emptyWrap}>
+                  <Text style={styles.emptyText}>
+                    No geolocation data available yet.
+                  </Text>
+                </View>
               ) : (
                 <>
-                  {visibleCountries.map(renderCountryRow)}
+                  {visibleCountries.map((item, index) => (
+                    <View key={item.country}>
+                      {index > 0 && <View style={styles.separator} />}
+                      {renderCountryRow(item)}
+                    </View>
+                  ))}
                   {countries.length > TOP_COUNTRIES &&
                     renderToggle(
                       showAllCountries,
@@ -437,15 +453,22 @@ const DecentralizationScreen = () => {
               )}
             </View>
 
-            <View style={styles.card}>
-              <Text style={styles.cardTitle}>Providers</Text>
+            <Text style={styles.sectionTitle}>Providers</Text>
+            <View style={styles.group}>
               {providers.length === 0 ? (
-                <Text style={styles.emptyText}>
-                  No provider data available yet.
-                </Text>
+                <View style={styles.emptyWrap}>
+                  <Text style={styles.emptyText}>
+                    No provider data available yet.
+                  </Text>
+                </View>
               ) : (
                 <>
-                  {visibleProviders.map(renderProviderRow)}
+                  {visibleProviders.map((item, index) => (
+                    <View key={`${item.asn}-${item.isp}`}>
+                      {index > 0 && <View style={styles.separator} />}
+                      {renderProviderRow(item)}
+                    </View>
+                  ))}
                   {providers.length > TOP_PROVIDERS &&
                     renderToggle(
                       showAllProviders,
@@ -466,287 +489,310 @@ const DecentralizationScreen = () => {
             loadClusters
           )
         ) : (
-          <View style={styles.card}>
-            <Text style={styles.cardTitle}>Suspected clusters</Text>
-            <Text style={styles.bigNumber}>
-              ~{formatNumber(estimatedOperators)}
-            </Text>
-            <Text style={styles.bodyText}>
-              independent operators, vs {formatNumber(reachableClusters)}{' '}
-              reachable nodes
-            </Text>
-            <View style={styles.clusterStatsRow}>
-              <View style={styles.clusterStat}>
-                <Text style={styles.clusterStatValue}>
+          <>
+            <Text style={styles.sectionTitle}>Suspected clusters</Text>
+            <View style={styles.statsRow}>
+              <View style={styles.statColumn}>
+                <Text style={styles.bigNumber}>
+                  ~{formatNumber(estimatedOperators)}
+                </Text>
+                <Text style={styles.statLabel}>Independent operators</Text>
+                <Text style={styles.statHint}>
+                  vs {formatNumber(reachableClusters)} reachable nodes
+                </Text>
+              </View>
+              <View style={styles.vSeparator} />
+              <View style={styles.statColumn}>
+                <Text style={styles.statValue}>
                   {formatNumber(clusterCount)}
                 </Text>
-                <Text style={styles.keyHint}>clusters detected</Text>
+                <Text style={styles.statLabel}>Clusters detected</Text>
               </View>
-              <View style={styles.clusterStat}>
-                <Text style={styles.clusterStatValue}>
+              <View style={styles.vSeparator} />
+              <View style={styles.statColumn}>
+                <Text style={styles.statValue}>
                   {formatNumber(nodesInClusters)}
                 </Text>
-                <Text style={styles.keyHint}>nodes in clusters</Text>
+                <Text style={styles.statLabel}>Nodes in clusters</Text>
               </View>
             </View>
             <Text style={styles.noteText}>
               Groups of ≥5 nodes in the same /24 (/48) with identical software
               and services. Heuristic, may include legitimate setups.
             </Text>
-            {clusters.length === 0 ? (
-              <Text style={styles.emptyText}>
-                No suspected clusters detected.
-              </Text>
-            ) : (
-              clusters.slice(0, TOP_CLUSTERS).map(renderClusterRow)
-            )}
-          </View>
+            <View style={styles.group}>
+              {clusters.length === 0 ? (
+                <View style={styles.emptyWrap}>
+                  <Text style={styles.emptyText}>
+                    No suspected clusters detected.
+                  </Text>
+                </View>
+              ) : (
+                clusters.slice(0, TOP_CLUSTERS).map((item, index) => (
+                  <View key={`${item.prefix}-${index}`}>
+                    {index > 0 && <View style={styles.separator} />}
+                    {renderClusterRow(item)}
+                  </View>
+                ))
+              )}
+            </View>
+          </>
         )}
       </ScrollView>
     </SafeAreaView>
   );
 };
 
-const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    backgroundColor: colors.bg,
-  },
-  center: {
-    flex: 1,
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-  errorContainer: {
-    flex: 1,
-    justifyContent: 'center',
-    alignItems: 'center',
-    padding: spacing.xl,
-  },
-  errorText: {
-    ...typography.body,
-    color: colors.textSecondary,
-    textAlign: 'center',
-    marginBottom: spacing.xl,
-  },
-  errorTextInline: {
-    ...typography.body,
-    color: colors.textSecondary,
-    textAlign: 'center',
-    marginBottom: spacing.md,
-  },
-  retryButton: {
-    backgroundColor: colors.accent,
-    borderRadius: radius.lg,
-    paddingVertical: spacing.md,
-    paddingHorizontal: spacing.xxl,
-    minHeight: 44,
-    justifyContent: 'center',
-    alignSelf: 'center',
-  },
-  retryButtonText: {
-    ...typography.h3,
-    color: colors.accentText,
-  },
-  scrollContent: {
-    padding: spacing.lg,
-    paddingBottom: spacing.xxl,
-  },
-  warningText: {
-    ...typography.caption,
-    color: colors.accent,
-    textAlign: 'center',
-    marginBottom: spacing.sm,
-  },
-  card: {
-    backgroundColor: colors.surface,
-    borderRadius: radius.lg,
-    borderWidth: 1,
-    borderColor: colors.border,
-    padding: spacing.lg,
-    marginBottom: spacing.lg,
-  },
-  cardTitle: {
-    ...typography.h3,
-    color: colors.text,
-    marginBottom: spacing.md,
-  },
-  bodyText: {
-    ...typography.body,
-    color: colors.textSecondary,
-    lineHeight: 22,
-  },
-  keyRow: {
-    flexDirection: 'row',
-    gap: spacing.md,
-    marginBottom: spacing.lg,
-  },
-  keyItem: {
-    flex: 1,
-    backgroundColor: colors.surface,
-    borderRadius: radius.lg,
-    borderWidth: 1,
-    borderColor: colors.border,
-    padding: spacing.md,
-    alignItems: 'center',
-  },
-  keyValue: {
-    ...typography.number,
-    fontSize: 26,
-    color: colors.accent,
-    marginBottom: spacing.xs,
-  },
-  keyLabel: {
-    ...typography.caption,
-    ...typography.h3,
-    fontSize: 13,
-    color: colors.text,
-    textAlign: 'center',
-    marginBottom: spacing.xs,
-  },
-  keyHint: {
-    ...typography.caption,
-    color: colors.textMuted,
-    textAlign: 'center',
-    lineHeight: 16,
-  },
-  stackedBar: {
-    flexDirection: 'row',
-    height: 14,
-    borderRadius: radius.pill,
-    backgroundColor: colors.surfaceAlt,
-    overflow: 'hidden',
-    marginBottom: spacing.md,
-  },
-  stackedSegment: {
-    height: '100%',
-  },
-  legendRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.sm,
-    marginBottom: spacing.xs,
-  },
-  legendDot: {
-    width: 10,
-    height: 10,
-    borderRadius: radius.pill,
-  },
-  legendText: {
-    ...typography.caption,
-    color: colors.textSecondary,
-  },
-  noteText: {
-    ...typography.caption,
-    color: colors.textSecondary,
-    lineHeight: 18,
-    marginTop: spacing.md,
-    marginBottom: spacing.sm,
-  },
-  clusterStatsRow: {
-    flexDirection: 'row',
-    gap: spacing.md,
-    marginTop: spacing.md,
-  },
-  clusterStat: {
-    flex: 1,
-    backgroundColor: colors.surfaceAlt,
-    borderRadius: radius.md,
-    padding: spacing.md,
-    alignItems: 'center',
-  },
-  clusterStatValue: {
-    ...typography.number,
-    fontSize: 20,
-    color: colors.text,
-    marginBottom: spacing.xs,
-  },
-  bigNumber: {
-    ...typography.number,
-    fontSize: 40,
-    color: colors.accent,
-    marginBottom: spacing.xs,
-  },
-  emptyText: {
-    ...typography.body,
-    color: colors.textMuted,
-    textAlign: 'center',
-    paddingVertical: spacing.lg,
-  },
-  row: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingVertical: spacing.md,
-    gap: spacing.md,
-  },
-  flag: {
-    fontSize: 24,
-    width: 34,
-    textAlign: 'center',
-  },
-  rowContent: {
-    flex: 1,
-  },
-  rowHeader: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    gap: spacing.md,
-    marginBottom: spacing.xs,
-  },
-  rowTitle: {
-    ...typography.body,
-    color: colors.text,
-    flex: 1,
-  },
-  monoText: {
-    fontFamily: 'monospace',
-  },
-  rowValue: {
-    ...typography.caption,
-    color: colors.textSecondary,
-    fontVariant: ['tabular-nums'],
-  },
-  asn: {
-    ...typography.caption,
-    color: colors.textMuted,
-    marginBottom: spacing.xs,
-  },
-  badge: {
-    backgroundColor: colors.surfaceAlt,
-    borderWidth: 1,
-    borderColor: colors.border,
-    borderRadius: radius.pill,
-    paddingHorizontal: spacing.sm,
-    paddingVertical: 2,
-    minHeight: 20,
-    justifyContent: 'center',
-  },
-  badgeText: {
-    ...typography.caption,
-    color: colors.info,
-    textTransform: 'lowercase',
-  },
-  barTrack: {
-    height: 6,
-    borderRadius: radius.pill,
-    backgroundColor: colors.surfaceAlt,
-    overflow: 'hidden',
-  },
-  barFill: {
-    height: '100%',
-    borderRadius: radius.pill,
-  },
-  toggleButton: {
-    minHeight: 44,
-    justifyContent: 'center',
-    alignItems: 'center',
-    marginTop: spacing.sm,
-  },
-  toggleText: {
-    ...typography.h3,
-    color: colors.info,
-  },
-});
+const makeStyles = (theme) =>
+  StyleSheet.create({
+    container: {
+      flex: 1,
+      backgroundColor: theme.colors.paper,
+    },
+    center: {
+      flex: 1,
+      justifyContent: 'center',
+      alignItems: 'center',
+      backgroundColor: theme.colors.paper,
+    },
+    errorContainer: {
+      flex: 1,
+      justifyContent: 'center',
+      alignItems: 'center',
+      padding: theme.spacing.xl,
+    },
+    errorText: {
+      ...theme.typography.body,
+      color: theme.colors.ink2,
+      textAlign: 'center',
+      marginBottom: theme.spacing.md,
+    },
+    errorTextInline: {
+      ...theme.typography.body,
+      color: theme.colors.ink2,
+      textAlign: 'center',
+      marginBottom: theme.spacing.md,
+    },
+    retryButton: {
+      minHeight: 44,
+      justifyContent: 'center',
+      alignItems: 'center',
+      backgroundColor: theme.colors.signal,
+      borderRadius: theme.radius.pill,
+      paddingHorizontal: theme.spacing.xl,
+      alignSelf: 'center',
+    },
+    retryButtonText: {
+      fontFamily: theme.fonts.semibold,
+      fontSize: 15,
+      lineHeight: 20,
+      color: theme.colors.onSignal,
+    },
+    scrollContent: {
+      paddingHorizontal: theme.spacing.lg,
+      paddingTop: theme.spacing.md,
+      paddingBottom: theme.spacing.xl,
+    },
+    warningText: {
+      ...theme.typography.label,
+      color: theme.colors.warn,
+      textAlign: 'center',
+      marginBottom: theme.spacing.sm,
+    },
+    statsRow: {
+      flexDirection: 'row',
+      alignItems: 'stretch',
+      marginBottom: theme.spacing.lg,
+    },
+    statColumn: {
+      flex: 1,
+      alignItems: 'center',
+      justifyContent: 'center',
+      paddingHorizontal: theme.spacing.sm,
+    },
+    vSeparator: {
+      width: 1,
+      backgroundColor: theme.colors.line,
+    },
+    statValue: {
+      ...theme.typography.stat,
+      color: theme.colors.ink,
+      textAlign: 'center',
+      marginBottom: theme.spacing.xs,
+    },
+    bigNumber: {
+      ...theme.typography.stat,
+      color: theme.colors.ink,
+      textAlign: 'center',
+      marginBottom: theme.spacing.xs,
+    },
+    statLabel: {
+      ...theme.typography.label,
+      color: theme.colors.ink,
+      textAlign: 'center',
+      marginBottom: theme.spacing.xs,
+    },
+    statHint: {
+      ...theme.typography.label,
+      color: theme.colors.ink2,
+      textAlign: 'center',
+      lineHeight: 16,
+    },
+    sectionTitle: {
+      ...theme.typography.section,
+      color: theme.colors.ink,
+      marginTop: theme.spacing.xl,
+      marginBottom: theme.spacing.sm,
+    },
+    bodyText: {
+      ...theme.typography.body,
+      color: theme.colors.ink2,
+      lineHeight: 22,
+    },
+    noteText: {
+      ...theme.typography.label,
+      color: theme.colors.ink2,
+      lineHeight: 18,
+      marginTop: theme.spacing.md,
+      marginBottom: theme.spacing.sm,
+    },
+    stackedBar: {
+      flexDirection: 'row',
+      height: 10,
+      borderRadius: 5,
+      backgroundColor: theme.colors.line,
+      overflow: 'hidden',
+      marginBottom: theme.spacing.md,
+    },
+    stackedSegment: {
+      height: '100%',
+    },
+    legendRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: theme.spacing.sm,
+      marginBottom: theme.spacing.xs,
+    },
+    legendDot: {
+      width: 8,
+      height: 8,
+      borderRadius: 4,
+    },
+    legendText: {
+      ...theme.typography.label,
+      color: theme.colors.ink2,
+    },
+    group: {
+      backgroundColor: theme.colors.surface,
+      borderWidth: 1,
+      borderColor: theme.colors.line,
+      borderRadius: theme.radius.list,
+      overflow: 'hidden',
+    },
+    emptyWrap: {
+      paddingVertical: theme.spacing.lg,
+      paddingHorizontal: theme.spacing.md,
+      alignItems: 'center',
+    },
+    emptyText: {
+      ...theme.typography.body,
+      color: theme.colors.ink2,
+      textAlign: 'center',
+    },
+    separator: {
+      height: 1,
+      backgroundColor: theme.colors.line,
+    },
+    row: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      paddingHorizontal: theme.spacing.md,
+      paddingVertical: theme.spacing.md,
+      gap: theme.spacing.md,
+      minHeight: 56,
+    },
+    flagTile: {
+      width: 36,
+      height: 36,
+      borderRadius: theme.radius.tile,
+      backgroundColor: theme.colors.paper,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    flagText: {
+      fontSize: 20,
+      lineHeight: 24,
+      textAlign: 'center',
+    },
+    rowContent: {
+      flex: 1,
+    },
+    rowHeader: {
+      flexDirection: 'row',
+      justifyContent: 'space-between',
+      alignItems: 'center',
+      gap: theme.spacing.md,
+      marginBottom: theme.spacing.xs,
+    },
+    rowTitle: {
+      ...theme.typography.body,
+      color: theme.colors.ink,
+      flexShrink: 1,
+    },
+    monoText: {
+      fontFamily: theme.fonts.figure,
+    },
+    rowValue: {
+      ...theme.typography.label,
+      color: theme.colors.ink2,
+      fontVariant: ['tabular-nums'],
+    },
+    asn: {
+      ...theme.typography.label,
+      color: theme.colors.ink2,
+      marginBottom: theme.spacing.xs,
+    },
+    badge: {
+      borderWidth: 1,
+      borderColor: theme.colors.line,
+      borderRadius: theme.radius.pill,
+      paddingHorizontal: theme.spacing.sm,
+      paddingVertical: 2,
+      minHeight: 20,
+      justifyContent: 'center',
+    },
+    badgeText: {
+      ...theme.typography.label,
+      color: theme.colors.ink2,
+    },
+    barTrack: {
+      height: 4,
+      borderRadius: 2,
+      backgroundColor: theme.colors.line,
+      overflow: 'hidden',
+    },
+    barFill: {
+      height: '100%',
+      borderRadius: 2,
+    },
+    toggleButton: {
+      minHeight: 44,
+      justifyContent: 'center',
+      alignItems: 'center',
+    },
+    toggleText: {
+      ...theme.typography.label,
+      color: theme.colors.signalText,
+    },
+    sectionError: {
+      borderWidth: 1,
+      borderColor: theme.colors.line,
+      borderRadius: theme.radius.panel,
+      backgroundColor: theme.colors.surface,
+      padding: theme.spacing.lg,
+      alignItems: 'center',
+      marginTop: theme.spacing.lg,
+    },
+  });
 
 export default DecentralizationScreen;

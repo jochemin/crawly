@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState, useMemo } from 'react';
 import {
   View,
   Text,
@@ -11,7 +11,7 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import LineChart from '../components/LineChart';
 import { fetchSoftwareV2, fetchHistoryV2 } from '../services/api';
-import { colors, spacing, radius, typography } from '../theme';
+import { useTheme } from '../theme';
 
 const TOP_VERSIONS = 10;
 const CHART_HEIGHT = 180;
@@ -20,9 +20,9 @@ const CHART_HEIGHT = 180;
 const HIT_SLOP = { top: 4, bottom: 4, left: 2, right: 2 };
 
 const HISTORY_RANGES = [
-  { key: '30d', label: '30D' },
-  { key: '90d', label: '90D' },
-  { key: '1y', label: '1Y' },
+  { key: '30d', label: '30d' },
+  { key: '90d', label: '90d' },
+  { key: '1y', label: '1y' },
 ];
 
 const HISTORY_SERIES = [
@@ -31,14 +31,14 @@ const HISTORY_SERIES = [
     label: 'Knots share',
     name: 'Bitcoin Knots',
     metric: 'client:Bitcoin Knots',
-    color: colors.chart[1],
+    colorIndex: 1,
   },
   {
     key: 'core',
     label: 'Core share',
     name: 'Bitcoin Core',
     metric: 'client:Bitcoin Core',
-    color: colors.chart[0],
+    colorIndex: 0,
   },
 ];
 
@@ -46,11 +46,11 @@ const formatShare = (value) =>
   Number(value || 0).toLocaleString(undefined, { maximumFractionDigits: 1 });
 
 // Agrupa los conteos por cliente en Bitcoin Core, Bitcoin Knots y el resto.
-const buildClientRows = (clients) => {
+const buildClientRows = (clients, palette) => {
   const rows = [
-    { client: 'Bitcoin Core', nodes: 0, color: colors.chart[0] },
-    { client: 'Bitcoin Knots', nodes: 0, color: colors.chart[1] },
-    { client: 'Others', nodes: 0, color: colors.textMuted },
+    { client: 'Bitcoin Core', nodes: 0, color: palette.chart[0] },
+    { client: 'Bitcoin Knots', nodes: 0, color: palette.chart[1] },
+    { client: 'Others', nodes: 0, color: palette.ink2 },
   ];
   for (const item of clients) {
     const nodes = Number(item.nodes) || 0;
@@ -65,6 +65,8 @@ const buildClientRows = (clients) => {
 };
 
 const SoftwareScreen = () => {
+  const theme = useTheme();
+  const styles = useMemo(() => makeStyles(theme), [theme]);
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -129,7 +131,7 @@ const SoftwareScreen = () => {
     return (
       <SafeAreaView style={styles.container}>
         <View style={styles.center}>
-          <ActivityIndicator size="large" color={colors.accent} />
+          <ActivityIndicator size="large" color={theme.colors.signal} />
         </View>
       </SafeAreaView>
     );
@@ -144,7 +146,7 @@ const SoftwareScreen = () => {
             style={styles.retryButton}
             onPress={loadSoftware}
             accessibilityRole="button"
-            accessibilityLabel="Retry"
+            accessibilityLabel="Retry loading software data"
           >
             <Text style={styles.retryButtonText}>Retry</Text>
           </TouchableOpacity>
@@ -161,7 +163,7 @@ const SoftwareScreen = () => {
     data && data.core_latest_major != null ? Number(data.core_latest_major) : null;
   const coreEolShare = Number(data && data.core_eol_share) || 0;
 
-  const clientRows = buildClientRows(clients);
+  const clientRows = buildClientRows(clients, theme.colors);
   const clientTotal = clientRows.reduce((sum, row) => sum + row.nodes, 0);
   const maxClientShare = clientRows.reduce(
     (max, row) => Math.max(max, clientTotal > 0 ? (row.nodes / clientTotal) * 100 : 0),
@@ -180,12 +182,13 @@ const SoftwareScreen = () => {
     : versions.slice(0, TOP_VERSIONS);
 
   const series = HISTORY_SERIES.find((s) => s.key === seriesKey) || HISTORY_SERIES[0];
+  const seriesColor = theme.colors.chart[series.colorIndex];
 
-  const renderBar = (share, maxShare, color, trackStyle, fillStyle) => (
-    <View style={trackStyle}>
+  const renderBar = (share, maxShare, color) => (
+    <View style={styles.barTrack}>
       <View
         style={[
-          fillStyle,
+          styles.barFill,
           {
             width: `${maxShare > 0
               ? Math.min(((Number(share) || 0) / maxShare) * 100, 100)
@@ -201,20 +204,18 @@ const SoftwareScreen = () => {
     const share = clientTotal > 0 ? (row.nodes / clientTotal) * 100 : 0;
     return (
       <View key={row.client} style={styles.row}>
-        <View style={styles.rowContent}>
-          <View style={styles.rowHeader}>
-            <View style={styles.legend}>
-              <View style={[styles.legendDot, { backgroundColor: row.color }]} />
-              <Text style={styles.rowTitle} numberOfLines={1}>
-                {row.client}
-              </Text>
-            </View>
-            <Text style={styles.rowValue}>
-              {row.nodes.toLocaleString()} · {formatShare(share)}%
+        <View style={styles.rowHeader}>
+          <View style={styles.legend}>
+            <View style={[styles.legendDot, { backgroundColor: row.color }]} />
+            <Text style={styles.rowTitle} numberOfLines={1}>
+              {row.client}
             </Text>
           </View>
-          {renderBar(share, maxClientShare, row.color, styles.barTrack, styles.barFill)}
+          <Text style={styles.rowValue}>
+            {row.nodes.toLocaleString()} · {formatShare(share)}%
+          </Text>
         </View>
+        {renderBar(share, maxClientShare, row.color)}
       </View>
     );
   };
@@ -224,30 +225,26 @@ const SoftwareScreen = () => {
     const isLatest = coreLatestMajor != null && major === coreLatestMajor;
     return (
       <View key={`major-${item.major}`} style={styles.row}>
-        <View style={styles.rowContent}>
-          <View style={styles.rowHeader}>
-            <View style={styles.legend}>
-              <Text style={styles.rowTitle} numberOfLines={1}>
-                v{item.major}
-              </Text>
-              {isLatest && (
-                <View style={styles.latestBadge}>
-                  <Text style={styles.latestBadgeText}>Latest</Text>
-                </View>
-              )}
-            </View>
-            <Text style={styles.rowValue}>
-              {(item.nodes || 0).toLocaleString()} · {formatShare(item.share)}%
+        <View style={styles.rowHeader}>
+          <View style={styles.legend}>
+            <Text style={styles.rowTitle} numberOfLines={1}>
+              v{item.major}
             </Text>
+            {isLatest && (
+              <View style={styles.latestBadge}>
+                <Text style={styles.latestBadgeText}>Latest</Text>
+              </View>
+            )}
           </View>
-          {renderBar(
-            item.share,
-            maxMajorShare,
-            isLatest ? colors.accent : colors.info,
-            styles.barTrack,
-            styles.barFill
-          )}
+          <Text style={styles.rowValue}>
+            {(item.nodes || 0).toLocaleString()} · {formatShare(item.share)}%
+          </Text>
         </View>
+        {renderBar(
+          item.share,
+          maxMajorShare,
+          isLatest ? theme.colors.signal : theme.colors.net.ipv4
+        )}
       </View>
     );
   };
@@ -256,26 +253,27 @@ const SoftwareScreen = () => {
     const title = item.version ? `${item.client} ${item.version}` : item.client || 'Unknown';
     return (
       <View key={`${item.client}-${item.version}`} style={styles.row}>
-        <View style={styles.rowContent}>
-          <View style={styles.rowHeader}>
-            <Text style={styles.rowTitle} numberOfLines={1} ellipsizeMode="tail">
-              {title}
-            </Text>
-            <Text style={styles.rowValue}>
-              {(item.nodes || 0).toLocaleString()} · {formatShare(item.share)}%
-            </Text>
-          </View>
-          {renderBar(
-            item.share,
-            maxVersionShare,
-            colors.info,
-            styles.thinBarTrack,
-            styles.thinBarFill
-          )}
+        <View style={styles.rowHeader}>
+          <Text style={styles.rowTitle} numberOfLines={1} ellipsizeMode="tail">
+            {title}
+          </Text>
+          <Text style={styles.rowValue}>
+            {(item.nodes || 0).toLocaleString()} · {formatShare(item.share)}%
+          </Text>
         </View>
+        {renderBar(item.share, maxVersionShare, theme.colors.net.ipv4)}
       </View>
     );
   };
+
+  const renderSection = (title, body) => (
+    <>
+      <Text style={styles.sectionTitle}>{title}</Text>
+      <View style={styles.group}>
+        {body}
+      </View>
+    </>
+  );
 
   return (
     <SafeAreaView style={styles.container}>
@@ -284,7 +282,7 @@ const SoftwareScreen = () => {
           <RefreshControl
             refreshing={refreshing}
             onRefresh={onRefresh}
-            tintColor={colors.accent}
+            tintColor={theme.colors.signal}
           />
         }
         contentContainerStyle={styles.scrollContent}
@@ -295,41 +293,64 @@ const SoftwareScreen = () => {
           </Text>
         )}
 
-        <View style={styles.card}>
-          <Text style={styles.cardTitle}>Clients</Text>
-          {reachable === 0 ? (
-            <Text style={styles.emptyText}>No software data available yet.</Text>
+        {renderSection(
+          'Clients',
+          reachable === 0 ? (
+            <View style={styles.emptyWrap}>
+              <Text style={styles.emptyText}>No software data available yet.</Text>
+            </View>
           ) : (
-            clientRows.map(renderClientRow)
-          )}
-        </View>
+            clientRows.map((row, index) => (
+              <View key={row.client}>
+                {index > 0 && <View style={styles.separator} />}
+                {renderClientRow(row)}
+              </View>
+            ))
+          )
+        )}
 
-        <View style={styles.card}>
-          <Text style={styles.cardTitle}>Bitcoin Core versions</Text>
-          {coreMajors.length === 0 ? (
-            <Text style={styles.emptyText}>No Bitcoin Core version data yet.</Text>
+        {renderSection(
+          'Bitcoin Core versions',
+          coreMajors.length === 0 ? (
+            <View style={styles.emptyWrap}>
+              <Text style={styles.emptyText}>No Bitcoin Core version data yet.</Text>
+            </View>
           ) : (
             <>
-              {coreMajors.map(renderMajorRow)}
+              {coreMajors.map((item, index) => (
+                <View key={`major-${item.major}`}>
+                  {index > 0 && <View style={styles.separator} />}
+                  {renderMajorRow(item)}
+                </View>
+              ))}
               {coreEolShare > 0 && (
-                <View style={styles.warningCallout}>
-                  <Text style={styles.warningCalloutText}>
-                    ⚠️ {formatShare(coreEolShare)}% of reachable nodes run a Bitcoin
-                    Core version that no longer gets security fixes
-                  </Text>
+                <View style={styles.warningWrap}>
+                  <View style={styles.warningCallout}>
+                    <Text style={styles.warningCalloutText}>
+                      {formatShare(coreEolShare)}% of reachable nodes run a Bitcoin
+                      Core version that no longer gets security fixes
+                    </Text>
+                  </View>
                 </View>
               )}
             </>
-          )}
-        </View>
+          )
+        )}
 
-        <View style={styles.card}>
-          <Text style={styles.cardTitle}>Top versions</Text>
-          {versions.length === 0 ? (
-            <Text style={styles.emptyText}>No version data available yet.</Text>
+        {renderSection(
+          'Top versions',
+          versions.length === 0 ? (
+            <View style={styles.emptyWrap}>
+              <Text style={styles.emptyText}>No version data available yet.</Text>
+            </View>
           ) : (
             <>
-              {visibleVersions.map(renderVersionRow)}
+              {visibleVersions.map((item, index) => (
+                <View key={`${item.client}-${item.version}`}>
+                  {index > 0 && <View style={styles.separator} />}
+                  {renderVersionRow(item)}
+                </View>
+              ))}
               {versions.length > TOP_VERSIONS && (
                 <TouchableOpacity
                   style={styles.toggleButton}
@@ -349,58 +370,61 @@ const SoftwareScreen = () => {
                 </TouchableOpacity>
               )}
             </>
-          )}
-        </View>
+          )
+        )}
 
-        <View style={styles.card}>
-          <Text style={styles.cardTitle}>Share history</Text>
-          <View style={styles.chipRow}>
-            {HISTORY_SERIES.map((option) => (
-              <TouchableOpacity
-                key={option.key}
-                style={[styles.chip, seriesKey === option.key && styles.chipActive]}
-                onPress={() => setSeriesKey(option.key)}
-                hitSlop={HIT_SLOP}
-                accessibilityRole="button"
-                accessibilityLabel={option.label}
-                accessibilityState={{ selected: seriesKey === option.key }}
-              >
-                <Text
-                  style={[
-                    styles.chipText,
-                    seriesKey === option.key && styles.chipTextActive,
-                  ]}
+        <Text style={styles.sectionTitle}>Share history</Text>
+
+        <View style={styles.group}>
+          <View style={styles.chipWrap}>
+            <View style={styles.chipRow}>
+              {HISTORY_SERIES.map((option) => (
+                <TouchableOpacity
+                  key={option.key}
+                  style={[styles.chip, seriesKey === option.key && styles.chipActive]}
+                  onPress={() => setSeriesKey(option.key)}
+                  hitSlop={HIT_SLOP}
+                  accessibilityRole="button"
+                  accessibilityLabel={option.label}
+                  accessibilityState={{ selected: seriesKey === option.key }}
                 >
-                  {option.label}
-                </Text>
-              </TouchableOpacity>
-            ))}
-          </View>
-          <View style={styles.chipRow}>
-            {HISTORY_RANGES.map((option) => (
-              <TouchableOpacity
-                key={option.key}
-                style={[styles.chip, range === option.key && styles.chipActive]}
-                onPress={() => setRange(option.key)}
-                hitSlop={HIT_SLOP}
-                accessibilityRole="button"
-                accessibilityLabel={option.label}
-                accessibilityState={{ selected: range === option.key }}
-              >
-                <Text
-                  style={[
-                    styles.chipText,
-                    range === option.key && styles.chipTextActive,
-                  ]}
+                  <Text
+                    style={[
+                      styles.chipText,
+                      seriesKey === option.key && styles.chipTextActive,
+                    ]}
+                  >
+                    {option.label}
+                  </Text>
+                </TouchableOpacity>
+              ))}
+            </View>
+            <View style={styles.chipRow}>
+              {HISTORY_RANGES.map((option) => (
+                <TouchableOpacity
+                  key={option.key}
+                  style={[styles.chip, range === option.key && styles.chipActive]}
+                  onPress={() => setRange(option.key)}
+                  hitSlop={HIT_SLOP}
+                  accessibilityRole="button"
+                  accessibilityLabel={option.label}
+                  accessibilityState={{ selected: range === option.key }}
                 >
-                  {option.label}
-                </Text>
-              </TouchableOpacity>
-            ))}
+                  <Text
+                    style={[
+                      styles.chipText,
+                      range === option.key && styles.chipTextActive,
+                    ]}
+                  >
+                    {option.label}
+                  </Text>
+                </TouchableOpacity>
+              ))}
+            </View>
           </View>
           {historyLoading ? (
             <View style={styles.chartState}>
-              <ActivityIndicator size="small" color={colors.accent} />
+              <ActivityIndicator size="small" color={theme.colors.signal} />
             </View>
           ) : historyError ? (
             <View style={styles.chartState}>
@@ -423,7 +447,7 @@ const SoftwareScreen = () => {
               series={[
                 {
                   name: series.name,
-                  color: series.color,
+                  color: seriesColor,
                   values: historyPoints.map((point) => Number(point.v)),
                 },
               ]}
@@ -439,192 +463,200 @@ const SoftwareScreen = () => {
   );
 };
 
-const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    backgroundColor: colors.bg,
-  },
-  center: {
-    flex: 1,
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-  errorContainer: {
-    flex: 1,
-    justifyContent: 'center',
-    alignItems: 'center',
-    padding: spacing.xl,
-  },
-  errorText: {
-    ...typography.body,
-    color: colors.textSecondary,
-    textAlign: 'center',
-    marginBottom: spacing.md,
-  },
-  retryButton: {
-    backgroundColor: colors.accent,
-    borderRadius: radius.lg,
-    paddingVertical: spacing.md,
-    paddingHorizontal: spacing.xxl,
-    minHeight: 44,
-    justifyContent: 'center',
-  },
-  retryButtonText: {
-    ...typography.h3,
-    color: colors.accentText,
-  },
-  scrollContent: {
-    padding: spacing.lg,
-    paddingBottom: spacing.xxl,
-  },
-  warningText: {
-    ...typography.caption,
-    color: colors.accent,
-    textAlign: 'center',
-    marginBottom: spacing.sm,
-  },
-  card: {
-    backgroundColor: colors.surface,
-    borderRadius: radius.lg,
-    borderWidth: 1,
-    borderColor: colors.border,
-    padding: spacing.lg,
-    marginBottom: spacing.lg,
-  },
-  cardTitle: {
-    ...typography.h3,
-    color: colors.text,
-    marginBottom: spacing.md,
-  },
-  emptyText: {
-    ...typography.body,
-    color: colors.textMuted,
-    textAlign: 'center',
-    paddingVertical: spacing.lg,
-  },
-  row: {
-    paddingVertical: spacing.md,
-  },
-  rowContent: {
-    flex: 1,
-  },
-  rowHeader: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    gap: spacing.md,
-    marginBottom: spacing.xs,
-  },
-  legend: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.sm,
-    flex: 1,
-  },
-  legendDot: {
-    width: 10,
-    height: 10,
-    borderRadius: radius.pill,
-  },
-  rowTitle: {
-    ...typography.body,
-    color: colors.text,
-    flexShrink: 1,
-  },
-  rowValue: {
-    ...typography.caption,
-    color: colors.textSecondary,
-    fontVariant: ['tabular-nums'],
-  },
-  latestBadge: {
-    backgroundColor: colors.accent,
-    borderRadius: radius.pill,
-    paddingHorizontal: spacing.sm,
-    paddingVertical: 2,
-  },
-  latestBadgeText: {
-    ...typography.caption,
-    color: colors.accentText,
-    fontWeight: '700',
-  },
-  barTrack: {
-    height: 8,
-    borderRadius: radius.pill,
-    backgroundColor: colors.surfaceAlt,
-    overflow: 'hidden',
-  },
-  barFill: {
-    height: '100%',
-    borderRadius: radius.pill,
-  },
-  thinBarTrack: {
-    height: 4,
-    borderRadius: radius.pill,
-    backgroundColor: colors.surfaceAlt,
-    overflow: 'hidden',
-  },
-  thinBarFill: {
-    height: '100%',
-    borderRadius: radius.pill,
-  },
-  warningCallout: {
-    marginTop: spacing.md,
-    borderRadius: radius.sm,
-    borderWidth: 1,
-    borderColor: colors.warning,
-    backgroundColor: 'rgba(210, 153, 34, 0.12)',
-    padding: spacing.md,
-  },
-  warningCalloutText: {
-    ...typography.caption,
-    color: colors.warning,
-    lineHeight: 18,
-  },
-  toggleButton: {
-    minHeight: 44,
-    justifyContent: 'center',
-    alignItems: 'center',
-    marginTop: spacing.sm,
-  },
-  toggleText: {
-    ...typography.h3,
-    color: colors.info,
-  },
-  chipRow: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: spacing.sm,
-    marginBottom: spacing.md,
-  },
-  chip: {
-    minHeight: 36,
-    paddingHorizontal: spacing.lg,
-    paddingVertical: spacing.sm,
-    borderRadius: radius.pill,
-    backgroundColor: colors.surfaceAlt,
-    borderWidth: 1,
-    borderColor: colors.border,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  chipActive: {
-    backgroundColor: colors.accent,
-    borderColor: colors.accent,
-  },
-  chipText: {
-    ...typography.caption,
-    color: colors.textMuted,
-    fontWeight: '600',
-  },
-  chipTextActive: {
-    color: colors.accentText,
-  },
-  chartState: {
-    height: CHART_HEIGHT,
-    alignItems: 'center',
-    justifyContent: 'center',
-    padding: spacing.md,
-  },
-});
+const makeStyles = (theme) =>
+  StyleSheet.create({
+    container: {
+      flex: 1,
+      backgroundColor: theme.colors.paper,
+    },
+    center: {
+      flex: 1,
+      justifyContent: 'center',
+      alignItems: 'center',
+      backgroundColor: theme.colors.paper,
+    },
+    errorContainer: {
+      flex: 1,
+      justifyContent: 'center',
+      alignItems: 'center',
+      padding: theme.spacing.xl,
+    },
+    errorText: {
+      ...theme.typography.body,
+      color: theme.colors.ink2,
+      textAlign: 'center',
+      marginBottom: theme.spacing.md,
+    },
+    retryButton: {
+      minHeight: 44,
+      justifyContent: 'center',
+      alignItems: 'center',
+      backgroundColor: theme.colors.signal,
+      borderRadius: theme.radius.pill,
+      paddingHorizontal: theme.spacing.xl,
+    },
+    retryButtonText: {
+      fontFamily: theme.fonts.semibold,
+      fontSize: 15,
+      lineHeight: 20,
+      color: theme.colors.onSignal,
+    },
+    scrollContent: {
+      paddingHorizontal: theme.spacing.lg,
+      paddingTop: theme.spacing.md,
+      paddingBottom: theme.spacing.xl,
+    },
+    warningText: {
+      ...theme.typography.label,
+      color: theme.colors.warn,
+      textAlign: 'center',
+      marginBottom: theme.spacing.sm,
+    },
+    sectionTitle: {
+      ...theme.typography.section,
+      color: theme.colors.ink,
+      marginTop: theme.spacing.xl,
+      marginBottom: theme.spacing.sm,
+    },
+    group: {
+      backgroundColor: theme.colors.surface,
+      borderWidth: 1,
+      borderColor: theme.colors.line,
+      borderRadius: theme.radius.list,
+      overflow: 'hidden',
+    },
+    emptyWrap: {
+      paddingVertical: theme.spacing.lg,
+      paddingHorizontal: theme.spacing.md,
+      alignItems: 'center',
+    },
+    emptyText: {
+      ...theme.typography.body,
+      color: theme.colors.ink2,
+      textAlign: 'center',
+    },
+    separator: {
+      height: 1,
+      backgroundColor: theme.colors.line,
+    },
+    row: {
+      paddingHorizontal: theme.spacing.md,
+      paddingVertical: theme.spacing.md,
+      gap: theme.spacing.sm,
+      minHeight: 56,
+      justifyContent: 'center',
+    },
+    rowHeader: {
+      flexDirection: 'row',
+      justifyContent: 'space-between',
+      alignItems: 'center',
+      gap: theme.spacing.md,
+    },
+    legend: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: theme.spacing.sm,
+      flex: 1,
+    },
+    legendDot: {
+      width: 8,
+      height: 8,
+      borderRadius: 4,
+    },
+    rowTitle: {
+      ...theme.typography.body,
+      color: theme.colors.ink,
+      flexShrink: 1,
+    },
+    rowValue: {
+      ...theme.typography.label,
+      color: theme.colors.ink2,
+      fontVariant: ['tabular-nums'],
+    },
+    latestBadge: {
+      backgroundColor: theme.colors.signal,
+      borderRadius: theme.radius.pill,
+      paddingHorizontal: theme.spacing.sm,
+      paddingVertical: 2,
+    },
+    latestBadgeText: {
+      fontFamily: theme.fonts.semibold,
+      fontSize: 11,
+      lineHeight: 14,
+      color: theme.colors.onSignal,
+    },
+    barTrack: {
+      height: 4,
+      borderRadius: 2,
+      backgroundColor: theme.colors.line,
+      overflow: 'hidden',
+    },
+    barFill: {
+      height: '100%',
+      borderRadius: 2,
+    },
+    warningWrap: {
+      paddingHorizontal: theme.spacing.md,
+      paddingBottom: theme.spacing.md,
+    },
+    warningCallout: {
+      borderWidth: 1,
+      borderColor: theme.colors.warn,
+      borderRadius: theme.radius.tile,
+      backgroundColor: `${theme.colors.warn}1F`,
+      padding: theme.spacing.md,
+    },
+    warningCalloutText: {
+      ...theme.typography.label,
+      color: theme.colors.warn,
+      lineHeight: 18,
+    },
+    toggleButton: {
+      minHeight: 44,
+      justifyContent: 'center',
+      alignItems: 'center',
+    },
+    toggleText: {
+      ...theme.typography.label,
+      color: theme.colors.signalText,
+    },
+    chipWrap: {
+      padding: theme.spacing.md,
+      gap: theme.spacing.sm,
+    },
+    chipRow: {
+      flexDirection: 'row',
+      flexWrap: 'wrap',
+      gap: theme.spacing.sm,
+    },
+    chip: {
+      minHeight: 36,
+      paddingHorizontal: theme.spacing.lg,
+      paddingVertical: theme.spacing.sm,
+      borderRadius: theme.radius.pill,
+      backgroundColor: theme.colors.surface,
+      borderWidth: 1,
+      borderColor: theme.colors.line,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    chipActive: {
+      backgroundColor: theme.colors.ink,
+      borderColor: theme.colors.ink,
+    },
+    chipText: {
+      ...theme.typography.label,
+      color: theme.colors.ink2,
+    },
+    chipTextActive: {
+      color: theme.colors.paper,
+    },
+    chartState: {
+      height: CHART_HEIGHT,
+      alignItems: 'center',
+      justifyContent: 'center',
+      padding: theme.spacing.md,
+    },
+  });
 
 export default SoftwareScreen;

@@ -1,19 +1,21 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { View, Text, StyleSheet, ScrollView, ActivityIndicator, TouchableOpacity } from 'react-native';
 import LineChart from './LineChart';
 import TimeFilter from './TimeFilter';
-import { colors, spacing, radius, typography } from '../theme';
+import { useTheme } from '../theme';
 
 const CHART_HEIGHT = 180;
 
-// Colores para las diferentes líneas de software
-const SOFTWARE_COLORS = colors.chart;
-
 const SoftwareHistoryChart = ({ loadData }) => {
+  const theme = useTheme();
+  const styles = useMemo(() => makeStyles(theme), [theme]);
   const [timeRange, setTimeRange] = useState('24h');
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
+
+  // Series colours come from the theme palette
+  const softwareColors = theme.colors.chart;
 
   const loadChartData = async (range) => {
     setLoading(true);
@@ -47,7 +49,7 @@ const SoftwareHistoryChart = ({ loadData }) => {
   const series = hasData
     ? data.software.map((sw, index) => ({
         name: sw.name,
-        color: SOFTWARE_COLORS[index % SOFTWARE_COLORS.length],
+        color: softwareColors[index % softwareColors.length],
         values: (sw.counts || []).map((c) => Number(c) || 0),
       }))
     : [];
@@ -55,12 +57,12 @@ const SoftwareHistoryChart = ({ loadData }) => {
 
   return (
     <View style={styles.chartCard}>
-      <Text style={styles.chartTitle}>Node Software History</Text>
+      <Text style={styles.chartTitle}>Node software history</Text>
       <TimeFilter value={timeRange} onChange={handleTimeChange} />
 
       {loading ? (
         <View style={styles.stateContainer}>
-          <ActivityIndicator size="small" color={colors.accent} />
+          <ActivityIndicator size="small" color={theme.colors.signal} />
         </View>
       ) : error ? (
         <View style={styles.stateContainer}>
@@ -92,7 +94,7 @@ const SoftwareHistoryChart = ({ loadData }) => {
             <View style={styles.legend}>
               {data.software.map((sw, index) => (
                 <View key={sw.name} style={styles.legendItem}>
-                  <View style={[styles.legendColor, { backgroundColor: SOFTWARE_COLORS[index % SOFTWARE_COLORS.length] }]} />
+                  <View style={[styles.legendColor, { backgroundColor: softwareColors[index % softwareColors.length] }]} />
                   <Text style={styles.legendText} numberOfLines={1}>{sw.name}</Text>
                 </View>
               ))}
@@ -104,81 +106,80 @@ const SoftwareHistoryChart = ({ loadData }) => {
   );
 };
 
-const styles = StyleSheet.create({
-  chartCard: {
-    backgroundColor: colors.surface,
-    borderRadius: radius.lg,
-    borderWidth: 1,
-    borderColor: colors.border,
-    padding: spacing.lg,
-    marginHorizontal: spacing.lg,
-    marginVertical: spacing.sm,
-    elevation: 4,
-  },
-  chartTitle: {
-    ...typography.h3,
-    color: colors.text,
-    marginBottom: spacing.sm,
-  },
-  stateContainer: {
-    height: CHART_HEIGHT,
-    alignItems: 'center',
-    justifyContent: 'center',
-    padding: spacing.md,
-  },
-  noData: {
-    ...typography.body,
-    color: colors.textMuted,
-    textAlign: 'center',
-  },
-  errorText: {
-    ...typography.body,
-    color: colors.textSecondary,
-    textAlign: 'center',
-    marginBottom: spacing.md,
-  },
-  retryButton: {
-    backgroundColor: colors.accent,
-    borderRadius: radius.lg,
-    paddingVertical: spacing.sm,
-    paddingHorizontal: spacing.xl,
-    minHeight: 44,
-    justifyContent: 'center',
-  },
-  retryButtonText: {
-    ...typography.h3,
-    color: colors.accentText,
-  },
-  legendContainer: {
-    marginTop: spacing.sm,
-    maxHeight: 80,
-  },
-  legend: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: spacing.sm,
-  },
-  legendItem: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: colors.surfaceAlt,
-    borderRadius: radius.sm,
-    paddingHorizontal: spacing.sm,
-    paddingVertical: spacing.xs,
-    marginRight: spacing.sm,
-    marginBottom: spacing.xs,
-  },
-  legendColor: {
-    width: 12,
-    height: 12,
-    borderRadius: 6,
-    marginRight: 6,
-  },
-  legendText: {
-    color: colors.text,
-    fontSize: 11,
-    maxWidth: 120,
-  },
-});
+const makeStyles = (theme) =>
+  StyleSheet.create({
+    chartCard: {
+      backgroundColor: theme.colors.surface,
+      borderRadius: theme.radius.panel,
+      borderWidth: 1,
+      borderColor: theme.colors.line,
+      padding: theme.spacing.lg,
+      marginVertical: theme.spacing.sm,
+    },
+    chartTitle: {
+      ...theme.typography.section,
+      color: theme.colors.ink,
+      marginBottom: theme.spacing.xs,
+    },
+    stateContainer: {
+      height: CHART_HEIGHT,
+      alignItems: 'center',
+      justifyContent: 'center',
+      padding: theme.spacing.md,
+    },
+    noData: {
+      ...theme.typography.body,
+      color: theme.colors.ink2,
+      textAlign: 'center',
+    },
+    errorText: {
+      ...theme.typography.body,
+      color: theme.colors.ink2,
+      textAlign: 'center',
+      marginBottom: theme.spacing.md,
+    },
+    retryButton: {
+      backgroundColor: theme.colors.signal,
+      borderRadius: theme.radius.pill,
+      paddingVertical: theme.spacing.sm,
+      paddingHorizontal: theme.spacing.xl,
+      minHeight: 44,
+      justifyContent: 'center',
+    },
+    retryButtonText: {
+      ...theme.typography.label,
+      color: theme.colors.onSignal,
+    },
+    legendContainer: {
+      marginTop: theme.spacing.sm,
+      maxHeight: 80,
+    },
+    legend: {
+      flexDirection: 'row',
+      gap: theme.spacing.sm,
+      paddingRight: theme.spacing.sm,
+    },
+    legendItem: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      backgroundColor: theme.colors.paper,
+      borderWidth: 1,
+      borderColor: theme.colors.line,
+      borderRadius: theme.radius.pill,
+      paddingHorizontal: theme.spacing.sm,
+      paddingVertical: theme.spacing.xs,
+    },
+    legendColor: {
+      width: 8,
+      height: 8,
+      borderRadius: 4,
+      marginRight: theme.spacing.xs,
+    },
+    legendText: {
+      ...theme.typography.label,
+      color: theme.colors.ink2,
+      maxWidth: 120,
+    },
+  });
 
 export default SoftwareHistoryChart;

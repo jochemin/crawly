@@ -1,8 +1,8 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useState, useMemo } from 'react';
 import { View, Text, StyleSheet, ScrollView, RefreshControl, ActivityIndicator, Image, TouchableOpacity } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import BigStatCard from '../components/BigStatCard';
-import { colors, spacing, radius, typography } from '../theme';
+import { useTheme } from '../theme';
 import ProtocolDistribution from '../components/ProtocolDistribution';
 import NetworkHealthCard from '../components/NetworkHealthCard';
 import SoftwareClients from '../components/SoftwareClients';
@@ -24,6 +24,8 @@ const buildChanges = (statsData, history) => {
 };
 
 const DashboardScreen = ({ navigation }) => {
+  const theme = useTheme();
+  const styles = useMemo(() => makeStyles(theme), [theme]);
   const [stats, setStats] = useState(null);
   const [health, setHealth] = useState(null);
   const [changes, setChanges] = useState(null);
@@ -79,7 +81,7 @@ const DashboardScreen = ({ navigation }) => {
   if (loading) {
     return (
       <View style={styles.center}>
-        <ActivityIndicator size="large" color={colors.accent} />
+        <ActivityIndicator size="large" color={theme.colors.signal} />
       </View>
     );
   }
@@ -94,16 +96,16 @@ const DashboardScreen = ({ navigation }) => {
           />
           <View>
             <Text style={styles.logo}>Crawly</Text>
-            <Text style={styles.subtitle}>Bitcoin Network Monitor</Text>
+            <Text style={styles.subtitle}>Bitcoin network monitor</Text>
           </View>
         </View>
         <View style={styles.errorContainer}>
-          <Text style={styles.errorText}>Could not load network data.</Text>
+          <Text style={styles.errorText}>Couldn't load network data.</Text>
           <TouchableOpacity
             style={styles.retryButton}
             onPress={() => { setLoading(true); loadStaticData(); }}
             accessibilityRole="button"
-            accessibilityLabel="Retry"
+            accessibilityLabel="Retry loading network data"
           >
             <Text style={styles.retryButtonText}>Retry</Text>
           </TouchableOpacity>
@@ -122,7 +124,8 @@ const DashboardScreen = ({ navigation }) => {
   return (
     <SafeAreaView style={styles.container}>
       <ScrollView
-        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={colors.accent} />}
+        contentContainerStyle={styles.content}
+        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={theme.colors.signal} />}
       >
         <View style={styles.header}>
           <Image
@@ -131,7 +134,7 @@ const DashboardScreen = ({ navigation }) => {
           />
           <View>
             <Text style={styles.logo}>Crawly</Text>
-            <Text style={styles.subtitle}>Bitcoin Network Monitor</Text>
+            <Text style={styles.subtitle}>Bitcoin network monitor</Text>
           </View>
         </View>
 
@@ -147,25 +150,23 @@ const DashboardScreen = ({ navigation }) => {
 
         <View style={styles.statsRow}>
           <BigStatCard
-            title="Listening Nodes"
+            title="Listening nodes"
             value={stats?.incoming_nodes}
             change={changes?.listening}
             changeLabel="vs 24h ago"
-            color={colors.accent}
           />
           <BigStatCard
-            title="Total Nodes"
+            title="Total nodes"
             value={stats?.total_nodes}
             change={changes?.total}
             changeLabel="vs 24h ago"
-            color={colors.success}
           />
         </View>
 
-        <View style={styles.rowCards}>
-          <View style={[styles.smallCard, { flex: 1 }]}>
-            <Text style={styles.smallCardTitle}>Archive Nodes</Text>
-            <Text style={styles.smallCardValue} maxFontSizeMultiplier={1.4}>{stats?.archive_nodes?.toLocaleString() || 0}</Text>
+        <View style={styles.archiveRow}>
+          <View style={styles.archiveColumn}>
+            <Text style={styles.archiveTitle}>Archive nodes</Text>
+            <Text style={styles.archiveValue} maxFontSizeMultiplier={1.4}>{stats?.archive_nodes?.toLocaleString() || 0}</Text>
           </View>
         </View>
 
@@ -174,9 +175,9 @@ const DashboardScreen = ({ navigation }) => {
           style={styles.checkNodeButton}
           onPress={() => navigation.navigate('CheckNode')}
           accessibilityRole="button"
-          accessibilityLabel="Check Node by Address"
+          accessibilityLabel="Check node by address"
         >
-          <Text style={styles.checkNodeButtonText}>🔍 Check Node by Address</Text>
+          <Text style={styles.checkNodeButtonText}>Check node by address</Text>
         </TouchableOpacity>
 
         <ProtocolDistribution data={protocolData} />
@@ -186,17 +187,17 @@ const DashboardScreen = ({ navigation }) => {
         <SoftwareClients data={softwareData} />
 
         <ChartCard
-          title="Listening Nodes History"
+          title="Listening nodes history"
           loadData={loadHistoryData}
           dataKey="incoming_nodes"
-          color={colors.accent}
+          color={theme.colors.chart[0]}
         />
 
         <ChartCard
-          title="Total Nodes History"
+          title="Total nodes history"
           loadData={loadHistoryData}
           dataKey="total_nodes"
-          color={colors.success}
+          color={theme.colors.chart[1]}
         />
 
         <SoftwareHistoryChart
@@ -207,113 +208,119 @@ const DashboardScreen = ({ navigation }) => {
   );
 };
 
-const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    backgroundColor: colors.bg,
-  },
-  center: {
-    flex: 1,
-    justifyContent: 'center',
-    alignItems: 'center',
-    backgroundColor: colors.bg,
-  },
-  errorContainer: {
-    flex: 1,
-    justifyContent: 'center',
-    alignItems: 'center',
-    padding: spacing.xl,
-  },
-  errorText: {
-    ...typography.body,
-    color: colors.textSecondary,
-    textAlign: 'center',
-    marginBottom: spacing.xl,
-  },
-  retryButton: {
-    backgroundColor: colors.accent,
-    borderRadius: radius.lg,
-    paddingVertical: spacing.md,
-    paddingHorizontal: spacing.xxl,
-  },
-  retryButtonText: {
-    ...typography.h3,
-    color: colors.accentText,
-  },
-  header: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    padding: spacing.xl,
-    gap: spacing.md,
-  },
-  logoImage: {
-    width: 50,
-    height: 50,
-    borderRadius: radius.sm,
-  },
-  logo: {
-    ...typography.h1,
-    color: colors.accent,
-    letterSpacing: 2,
-  },
-  subtitle: {
-    fontSize: 14,
-    color: colors.textMuted,
-    marginTop: 2,
-  },
-  updatedText: {
-    ...typography.caption,
-    color: colors.textMuted,
-    textAlign: 'center',
-    marginBottom: spacing.xs,
-  },
-  warningText: {
-    ...typography.caption,
-    color: colors.accent,
-    textAlign: 'center',
-    marginBottom: spacing.sm,
-  },
-  statsRow: {
-    flexDirection: 'row',
-    paddingHorizontal: spacing.sm,
-  },
-  rowCards: {
-    flexDirection: 'row',
-    paddingHorizontal: spacing.sm,
-    marginTop: spacing.sm,
-  },
-  smallCard: {
-    backgroundColor: colors.surfaceAlt,
-    borderRadius: radius.lg,
-    padding: spacing.lg,
-    margin: spacing.sm,
-    alignItems: 'center',
-  },
-  smallCardTitle: {
-    ...typography.caption,
-    color: colors.textMuted,
-    fontWeight: '600',
-    textTransform: 'uppercase',
-    marginBottom: spacing.xs,
-  },
-  smallCardValue: {
-    color: colors.text,
-    fontSize: 24,
-    fontWeight: 'bold',
-  },
-  checkNodeButton: {
-    backgroundColor: colors.accent,
-    borderRadius: radius.lg,
-    padding: spacing.lg,
-    marginHorizontal: spacing.lg,
-    marginVertical: spacing.sm,
-    alignItems: 'center',
-  },
-  checkNodeButtonText: {
-    ...typography.h3,
-    color: colors.accentText,
-  },
-});
+const makeStyles = (theme) =>
+  StyleSheet.create({
+    container: {
+      flex: 1,
+      backgroundColor: theme.colors.paper,
+    },
+    content: {
+      paddingHorizontal: theme.spacing.lg,
+      paddingBottom: theme.spacing.xl,
+    },
+    center: {
+      flex: 1,
+      justifyContent: 'center',
+      alignItems: 'center',
+      backgroundColor: theme.colors.paper,
+    },
+    errorContainer: {
+      flex: 1,
+      justifyContent: 'center',
+      alignItems: 'center',
+      padding: theme.spacing.xl,
+    },
+    errorText: {
+      ...theme.typography.body,
+      color: theme.colors.ink2,
+      textAlign: 'center',
+      marginBottom: theme.spacing.lg,
+    },
+    retryButton: {
+      backgroundColor: theme.colors.signal,
+      borderRadius: theme.radius.pill,
+      paddingVertical: theme.spacing.sm,
+      paddingHorizontal: theme.spacing.xl,
+      minHeight: 44,
+      justifyContent: 'center',
+    },
+    retryButtonText: {
+      ...theme.typography.label,
+      color: theme.colors.onSignal,
+    },
+    header: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'center',
+      paddingTop: theme.spacing.xl,
+      paddingBottom: theme.spacing.md,
+      gap: theme.spacing.md,
+    },
+    logoImage: {
+      width: 50,
+      height: 50,
+      borderRadius: theme.radius.tile,
+    },
+    logo: {
+      fontFamily: theme.fonts.hero,
+      fontSize: 28,
+      lineHeight: 32,
+      color: theme.colors.ink,
+    },
+    subtitle: {
+      ...theme.typography.label,
+      color: theme.colors.ink2,
+      marginTop: 2,
+    },
+    updatedText: {
+      ...theme.typography.label,
+      color: theme.colors.ink2,
+      textAlign: 'center',
+      marginBottom: theme.spacing.xs,
+    },
+    warningText: {
+      ...theme.typography.label,
+      color: theme.colors.warn,
+      textAlign: 'center',
+      marginBottom: theme.spacing.sm,
+    },
+    statsRow: {
+      flexDirection: 'row',
+      gap: theme.spacing.lg,
+      marginTop: theme.spacing.md,
+    },
+    archiveRow: {
+      flexDirection: 'row',
+      marginTop: theme.spacing.lg,
+    },
+    archiveColumn: {
+      flex: 1,
+      alignItems: 'center',
+    },
+    archiveTitle: {
+      ...theme.typography.label,
+      color: theme.colors.ink2,
+      marginBottom: theme.spacing.xs,
+    },
+    archiveValue: {
+      ...theme.typography.stat,
+      color: theme.colors.ink,
+    },
+    checkNodeButton: {
+      backgroundColor: theme.colors.signal,
+      borderRadius: theme.radius.pill,
+      paddingVertical: theme.spacing.md,
+      marginVertical: theme.spacing.lg,
+      alignItems: 'center',
+      minHeight: 48,
+      justifyContent: 'center',
+    },
+    checkNodeButtonText: {
+      fontFamily: theme.fonts.semibold,
+      fontSize: 15,
+      lineHeight: 20,
+      color: theme.colors.onSignal,
+    },
+  });
 
 export default DashboardScreen;

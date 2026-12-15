@@ -1,28 +1,42 @@
-import React from 'react';
+import React, { useMemo } from 'react';
 import { View, Text, StyleSheet } from 'react-native';
-import { colors, spacing, radius, typography, card } from '../theme';
+import { useTheme } from '../theme';
 
 const toPct = (part, total) => (total > 0 ? (part / total) * 100 : 0);
 const fmtPct = (part, total) => `${toPct(part, total).toFixed(1)}%`;
 
-const MetricTile = ({ label, value, sub }) => (
-  <View style={styles.tile} accessibilityLabel={`${label} ${value}`}>
-    <Text style={styles.tileValue}>{value}</Text>
-    {sub ? <Text style={styles.tileSub}>{sub}</Text> : null}
-    <Text style={styles.tileLabel}>{label}</Text>
-  </View>
-);
+const MetricTile = ({ label, value, sub, isFirst }) => {
+  const theme = useTheme();
+  const styles = useMemo(() => makeStyles(theme), [theme]);
 
-const LegendItem = ({ color, label, value, pct }) => (
-  <View style={styles.legendItem}>
-    <View style={[styles.legendDot, { backgroundColor: color }]} />
-    <Text style={styles.legendText}>
-      {label} {value.toLocaleString()} ({pct})
-    </Text>
-  </View>
-);
+  return (
+    <View
+      style={[styles.tile, !isFirst && styles.tileDivider]}
+      accessibilityLabel={`${label} ${value}`}
+    >
+      <Text style={styles.tileValue}>{value}</Text>
+      {sub ? <Text style={styles.tileSub}>{sub}</Text> : null}
+      <Text style={styles.tileLabel}>{label}</Text>
+    </View>
+  );
+};
+
+const LegendItem = ({ color, label, value, pct, theme }) => {
+  const styles = useMemo(() => makeStyles(theme), [theme]);
+  return (
+    <View style={styles.legendItem}>
+      <View style={[styles.legendDot, { backgroundColor: color }]} />
+      <Text style={styles.legendText}>
+        {label} {value.toLocaleString()} ({pct})
+      </Text>
+    </View>
+  );
+};
 
 const NetworkHealthCard = ({ data }) => {
+  const theme = useTheme();
+  const styles = useMemo(() => makeStyles(theme), [theme]);
+
   if (!data) return null;
 
   const services = data.services || {};
@@ -36,7 +50,7 @@ const NetworkHealthCard = ({ data }) => {
 
   return (
     <View style={styles.card}>
-      <Text style={styles.title}>Network Health</Text>
+      <Text style={styles.title} maxFontSizeMultiplier={1.4}>Network health</Text>
 
       <Text style={styles.tipText}>
         Chain tip ≈ #{data.tip_height != null ? data.tip_height.toLocaleString() : 'n/a'}
@@ -44,15 +58,15 @@ const NetworkHealthCard = ({ data }) => {
 
       <View style={styles.bar}>
         {full > 0 && (
-          <View style={[styles.barFill, { width: `${fullWidth}%`, backgroundColor: colors.success }]} />
+          <View style={[styles.barFill, { width: `${fullWidth}%`, backgroundColor: theme.colors.up }]} />
         )}
         {pruned > 0 && (
-          <View style={[styles.barFill, { width: `${prunedWidth}%`, backgroundColor: colors.warning }]} />
+          <View style={[styles.barFill, { width: `${prunedWidth}%`, backgroundColor: theme.colors.warn }]} />
         )}
       </View>
       <View style={styles.legend}>
-        <LegendItem color={colors.success} label="Full archive" value={full} pct={fmtPct(full, stackedTotal)} />
-        <LegendItem color={colors.warning} label="Pruned" value={pruned} pct={fmtPct(pruned, stackedTotal)} />
+        <LegendItem color={theme.colors.up} label="Full archive" value={full} pct={fmtPct(full, stackedTotal)} theme={theme} />
+        <LegendItem color={theme.colors.warn} label="Pruned" value={pruned} pct={fmtPct(pruned, stackedTotal)} theme={theme} />
       </View>
 
       <View style={styles.tilesRow}>
@@ -60,6 +74,7 @@ const NetworkHealthCard = ({ data }) => {
           label="Encrypted P2P (BIP324)"
           value={`${(data.v2_transport_share || 0).toFixed(1)}%`}
           sub={`${(services.p2p_v2 || 0).toLocaleString()} / ${total.toLocaleString()}`}
+          isFirst
         />
         <MetricTile
           label="Compact filters (BIP157)"
@@ -78,94 +93,100 @@ const NetworkHealthCard = ({ data }) => {
   );
 };
 
-const styles = StyleSheet.create({
-  card: {
-    ...card,
-    padding: spacing.xl,
-    margin: spacing.lg,
-    elevation: 4,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.3,
-    shadowRadius: 4,
-  },
-  title: {
-    ...typography.h2,
-    color: colors.text,
-    marginBottom: spacing.md,
-  },
-  tipText: {
-    ...typography.h3,
-    color: colors.textSecondary,
-    marginBottom: spacing.md,
-  },
-  bar: {
-    flexDirection: 'row',
-    height: 10,
-    borderRadius: radius.sm,
-    overflow: 'hidden',
-    backgroundColor: colors.border,
-    marginBottom: spacing.sm,
-  },
-  barFill: {
-    height: '100%',
-  },
-  legend: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    marginBottom: spacing.lg,
-    gap: spacing.sm,
-  },
-  legendItem: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.xs,
-    flexShrink: 1,
-  },
-  legendDot: {
-    width: 10,
-    height: 10,
-    borderRadius: 5,
-  },
-  legendText: {
-    ...typography.caption,
-    color: colors.textSecondary,
-    flexShrink: 1,
-  },
-  tilesRow: {
-    flexDirection: 'row',
-    gap: spacing.sm,
-    marginBottom: spacing.md,
-  },
-  tile: {
-    flex: 1,
-    backgroundColor: colors.surfaceAlt,
-    borderRadius: radius.md,
-    padding: spacing.md,
-    alignItems: 'center',
-  },
-  tileValue: {
-    color: colors.accent,
-    fontSize: 18,
-    fontWeight: 'bold',
-    fontVariant: ['tabular-nums'],
-  },
-  tileSub: {
-    ...typography.caption,
-    color: colors.textMuted,
-    marginTop: 2,
-  },
-  tileLabel: {
-    ...typography.caption,
-    color: colors.textSecondary,
-    textAlign: 'center',
-    marginTop: spacing.xs,
-  },
-  note: {
-    ...typography.caption,
-    color: colors.textMuted,
-    textAlign: 'center',
-  },
-});
+const makeStyles = (theme) =>
+  StyleSheet.create({
+    card: {
+      backgroundColor: theme.colors.surface,
+      borderRadius: theme.radius.panel,
+      borderWidth: 1,
+      borderColor: theme.colors.line,
+      padding: theme.spacing.lg,
+      marginVertical: theme.spacing.sm,
+    },
+    title: {
+      ...theme.typography.section,
+      color: theme.colors.ink,
+      marginBottom: theme.spacing.sm,
+    },
+    tipText: {
+      fontFamily: theme.fonts.figure,
+      fontSize: 15,
+      lineHeight: 20,
+      fontVariant: ['tabular-nums'],
+      color: theme.colors.ink2,
+      marginBottom: theme.spacing.md,
+    },
+    bar: {
+      flexDirection: 'row',
+      height: 4,
+      borderRadius: 2,
+      overflow: 'hidden',
+      backgroundColor: theme.colors.line,
+      marginBottom: theme.spacing.sm,
+    },
+    barFill: {
+      height: '100%',
+    },
+    legend: {
+      flexDirection: 'row',
+      justifyContent: 'space-between',
+      marginBottom: theme.spacing.lg,
+      gap: theme.spacing.sm,
+    },
+    legendItem: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: theme.spacing.xs,
+      flexShrink: 1,
+    },
+    legendDot: {
+      width: 8,
+      height: 8,
+      borderRadius: 4,
+    },
+    legendText: {
+      ...theme.typography.label,
+      color: theme.colors.ink2,
+      flexShrink: 1,
+      fontVariant: ['tabular-nums'],
+    },
+    tilesRow: {
+      flexDirection: 'row',
+      marginBottom: theme.spacing.md,
+    },
+    tile: {
+      flex: 1,
+      alignItems: 'center',
+      paddingHorizontal: theme.spacing.xs,
+    },
+    tileDivider: {
+      borderLeftWidth: 1,
+      borderLeftColor: theme.colors.line,
+    },
+    tileValue: {
+      fontFamily: theme.fonts.figure,
+      fontSize: 17,
+      lineHeight: 22,
+      fontVariant: ['tabular-nums'],
+      color: theme.colors.ink,
+    },
+    tileSub: {
+      ...theme.typography.label,
+      color: theme.colors.ink2,
+      marginTop: 2,
+      fontVariant: ['tabular-nums'],
+    },
+    tileLabel: {
+      ...theme.typography.label,
+      color: theme.colors.ink2,
+      textAlign: 'center',
+      marginTop: theme.spacing.xs,
+    },
+    note: {
+      ...theme.typography.label,
+      color: theme.colors.ink2,
+      textAlign: 'center',
+    },
+  });
 
 export default NetworkHealthCard;

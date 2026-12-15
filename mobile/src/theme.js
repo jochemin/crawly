@@ -141,40 +141,6 @@ function useTheme() {
   return useContext(ThemeContext);
 }
 
-// Legacy exports: screens not yet migrated to useTheme() keep these old
-// key names, mapped to the dark palette.
-const dark = palettes.dark;
-
-const colors = {
-  bg: dark.paper,
-  surface: dark.surface,
-  surfaceAlt: dark.line,
-  border: dark.line,
-  text: dark.ink,
-  textSecondary: dark.ink2,
-  textMuted: dark.ink2,
-  accent: dark.signal,
-  accentText: dark.onSignal,
-  success: dark.up,
-  danger: dark.down,
-  warning: dark.warn,
-  info: dark.net.ipv4,
-  ipv4: dark.net.ipv4,
-  ipv6: dark.net.ipv6,
-  tor: dark.net.onion,
-  i2p: dark.net.i2p,
-  cjdns: dark.net.cjdns,
-  chart: dark.chart,
-};
-
-const card = {
-  backgroundColor: colors.surface,
-  borderRadius: radius.panel,
-  padding: spacing.lg,
-  borderWidth: 1,
-  borderColor: colors.border,
-};
-
 export {
   palettes,
   fonts,
@@ -185,6 +151,4 @@ export {
   ThemeContext,
   ThemeProvider,
   useTheme,
-  colors,
-  card,
 };
