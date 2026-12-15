@@ -25,6 +25,65 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock};
 
 static TOR_PROXY_ADDR: OnceLock<String> = OnceLock::new();
+
+/// Direcciones públicas propias que se anuncian a la red (variable
+/// CRAWLY_ANNOUNCE, "ip:puerto" separadas por comas). Sin ella no se anuncia.
+static ANNOUNCE_ADDRS: OnceLock<Vec<SocketAddr>> = OnceLock::new();
+/// Ventana de una hora y anuncios enviados en ella.
+static ANNOUNCE_WINDOW: std::sync::Mutex<(Option<Instant>, u32)> = std::sync::Mutex::new((None, 0));
+/// Contador de handshakes, para anunciar solo en 1 de cada ANNOUNCE_EVERY.
+static HANDSHAKES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+const ANNOUNCE_EVERY: u64 = 10;
+const ANNOUNCE_MAX_PER_HOUR: u32 = 120;
+
+fn announce_addrs() -> &'static [SocketAddr] {
+    ANNOUNCE_ADDRS.get_or_init(|| {
+        std::env::var("CRAWLY_ANNOUNCE")
+            .unwrap_or_default()
+            .split(',')
+            .filter_map(|s| s.trim().parse::<SocketAddr>().ok())
+            .filter(|a| is_publicly_routable(a.ip()))
+            .collect()
+    })
+}
+
+/// ¿Toca anunciarse en este handshake? Moderado: 1 de cada ANNOUNCE_EVERY
+/// handshakes y como mucho ANNOUNCE_MAX_PER_HOUR por hora (un nodo de
+/// Bitcoin Core se anuncia a cada par saliente una vez al día).
+fn should_announce() -> bool {
+    if announce_addrs().is_empty() {
+        return false;
+    }
+    if HANDSHAKES.fetch_add(1, Ordering::Relaxed) % ANNOUNCE_EVERY != 0 {
+        return false;
+    }
+    let mut w = ANNOUNCE_WINDOW.lock().unwrap();
+    let now = Instant::now();
+    match w.0 {
+        Some(start) if now.duration_since(start) < Duration::from_secs(3600) => {}
+        _ => *w = (Some(now), 0),
+    }
+    if w.1 >= ANNOUNCE_MAX_PER_HOUR {
+        return false;
+    }
+    w.1 += 1;
+    true
+}
+
+/// Mensaje 'addr' con nuestras direcciones públicas y la hora actual, como
+/// el autoanuncio de un nodo que escucha.
+fn self_announcement() -> message::RawNetworkMessage {
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs() as u32)
+        .unwrap_or(0);
+    let services = ServiceFlags::NETWORK | ServiceFlags::WITNESS;
+    let entries = announce_addrs()
+        .iter()
+        .map(|a| (now, address::Address::new(a, services)))
+        .collect();
+    message::RawNetworkMessage::new(Network::Bitcoin.magic(), message::NetworkMessage::Addr(entries))
+}
 static I2P_PROXY_ADDR: OnceLock<String> = OnceLock::new();
 
 pub(crate) fn tor_proxy_addr() -> &'static str {
@@ -170,6 +229,12 @@ where
             }
             message::NetworkMessage::Verack => {
                 tracing::debug!(target: "p2p", "Handshake completado con {}", address_str);
+                if should_announce() {
+                    // Fallo al anunciar no corta la conversación.
+                    if stream.write_all(serialize(&self_announcement()).as_slice()).await.is_ok() {
+                        tracing::debug!(target: "p2p", "Autoanuncio enviado a {}", address_str);
+                    }
+                }
                 let getaddr_message = message::RawNetworkMessage::new(
                     Network::Bitcoin.magic(),
                     message::NetworkMessage::GetAddr,
