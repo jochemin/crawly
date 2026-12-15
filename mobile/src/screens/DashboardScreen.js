@@ -40,7 +40,7 @@ const DashboardScreen = ({ navigation }) => {
         fetchIncomingStats(),
         fetchSoftwareStats(),
         fetchHistoricalStats('24h').catch(() => null),
-        fetchNetworkHealth()
+        fetchNetworkHealth().catch(() => null)
       ]);
       setStats(statsData);
       setHealth(healthData);

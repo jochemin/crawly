@@ -101,6 +101,7 @@ export default function App() {
         <StatusBar style="light" />
         <Tab.Navigator
           screenOptions={{
+            headerShown: false,
             tabBarStyle: {
               backgroundColor: colors.surface,
               borderTopWidth: 1,

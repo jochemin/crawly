@@ -177,7 +177,7 @@ where
                             Err(_) => false,
                         };
                         if addr.1.port == 0 || !routable {
-                            tracing::warn!(target: "p2p", "Dirección no ruteable en Addr: {}:{} (anunciada por {}); se descarta.", type_addr.address, addr.1.port, address_str);
+                            tracing::debug!(target: "p2p", "Dirección no ruteable en Addr: {}:{} (anunciada por {}); se descarta.", type_addr.address, addr.1.port, address_str);
                             continue;
                         }
                     }
@@ -330,7 +330,7 @@ where
                             Err(_) => false,
                         };
                         if entry.port == 0 || !routable {
-                            tracing::warn!(target: "p2p", "Dirección no ruteable en AddrV2: {} (puerto {}); se descarta.", addr_str, entry.port);
+                            tracing::debug!(target: "p2p", "Dirección no ruteable en AddrV2: {} (puerto {}); se descarta.", addr_str, entry.port);
                             unroutable_count += 1;
                             continue;
                         }
