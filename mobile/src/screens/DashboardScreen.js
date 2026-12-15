@@ -73,7 +73,6 @@ const DashboardScreen = ({ navigation }) => {
   const [summaryError, setSummaryError] = useState(null);
   const [featuresError, setFeaturesError] = useState(null);
   const [nonListeningError, setNonListeningError] = useState(null);
-  const [showMethod, setShowMethod] = useState(false);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [lastUpdated, setLastUpdated] = useState(null);
@@ -389,36 +388,20 @@ const DashboardScreen = ({ navigation }) => {
           </View>
         )}
 
-        {nonListening && estimate && Number(nonListening.seen_clearnet) > 0 && (
+        {nonListening && Number(nonListening.seen_clearnet) > 0 && (
           <View style={styles.nonListening}>
             <Text style={styles.nonListeningTitle}>Nodes that don't accept connections</Text>
             <Text style={styles.nonListeningSeen}>
               At least {formatNumber(nonListening.seen_clearnet)} seen in the last 24 h
             </Text>
-            <Text style={styles.nonListeningEstimate}>
-              Estimated {formatNumber(estimate.low)}–{formatNumber(estimate.high)}
-            </Text>
+            {estimate && (
+              <Text style={styles.nonListeningEstimate}>
+                Estimated {formatNumber(estimate.low)}–{formatNumber(estimate.high)}
+              </Text>
+            )}
             <View style={styles.sparkline}>
               <LineChart data={sparkData} height={60} guides={false} />
             </View>
-            <TouchableOpacity
-              style={styles.methodButton}
-              onPress={() => setShowMethod((v) => !v)}
-              accessibilityRole="button"
-              accessibilityLabel="How is this measured?"
-              accessibilityState={{ expanded: showMethod }}
-            >
-              <Text style={styles.methodButtonText}>How is this measured?</Text>
-            </TouchableOpacity>
-            {showMethod && (
-              <View style={styles.methodBody}>
-                <Text style={styles.methodText}>{nonListening.method}</Text>
-                <Text style={styles.methodText}>
-                  Tor and I2P peers arrive anonymously, so they are counted as
-                  connections, not nodes.
-                </Text>
-              </View>
-            )}
           </View>
         )}
 
@@ -641,24 +624,6 @@ const makeStyles = (theme) =>
     },
     sparkline: {
       marginTop: theme.spacing.sm,
-    },
-    methodButton: {
-      alignSelf: 'flex-start',
-      minHeight: 44,
-      justifyContent: 'center',
-      marginTop: theme.spacing.xs,
-    },
-    methodButtonText: {
-      ...theme.typography.label,
-      color: theme.colors.signalText,
-    },
-    methodBody: {
-      marginTop: theme.spacing.sm,
-    },
-    methodText: {
-      ...theme.typography.body,
-      color: theme.colors.ink2,
-      marginBottom: theme.spacing.sm,
     },
     split: {
       marginTop: theme.spacing.lg,

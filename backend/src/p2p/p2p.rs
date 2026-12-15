@@ -743,8 +743,7 @@ pub async fn handle_connection(
 
         let duration_s = started.elapsed().as_secs() as i32;
 
-        // Registrar el par entrante (privacidad: solo se guarda el hash diario
-        // de la IP, nunca la IP en claro).
+        // Registrar el par entrante (IP, software, altura y comportamiento).
         crate::inbound::record_inbound_peer(
             db,
             peer_addr.ip(),

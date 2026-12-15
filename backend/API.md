@@ -322,43 +322,22 @@ Errors:
 
 ## `GET /api/v2/nonlistening`
 
-Estimate of the non-listening node population (nodes behind NAT that only make outbound connections), derived from the inbound peers observed by the server's passive listener.
+Estimate of the nodes that don't accept incoming connections, derived from the peers that connect to the server's listener.
 
-No parameters. The window is the last complete UTC day: `window_end` is its closing midnight UTC, and `history` covers that day plus the 6 previous days (oldest first) for a sparkline.
+No parameters. The window is the last complete UTC day (`window_end` is its closing midnight UTC); `history` covers that day plus the 6 previous days, oldest first.
 
-```json
-{
-  "window_end": "2026-12-15T00:00:00+00:00",
-  "seen_clearnet": 4210,
-  "seen_unknown": 310,
-  "crawlers": 55,
-  "tor_i2p_connections": 128,
-  "reachable_nodes": 12345,
-  "estimate": { "low": 4210, "mid": 2078898, "high": 5197245 },
-  "history": [
-    { "day": "2026-12-08", "seen_clearnet": 3980 },
-    { "day": "2026-12-09", "seen_clearnet": 4012 },
-    { "day": "2026-12-10", "seen_clearnet": 4155 },
-    { "day": "2026-12-11", "seen_clearnet": 4102 },
-    { "day": "2026-12-12", "seen_clearnet": 4301 },
-    { "day": "2026-12-13", "seen_clearnet": 4188 },
-    { "day": "2026-12-14", "seen_clearnet": 4210 }
-  ],
-  "method": "Counts the non-listening peers seen in the last complete 24 h (same IP, software and height band = one node behind a NAT) and scales them by the reachable nodes currently known, assuming each one contacts about 10 reachable peers per day (high) or 25 (mid). Rough estimate: capture-recapture with a second listening node would be more accurate."
-}
-```
+Fields:
 
-Field notes:
+- `seen_clearnet`: non-listening IPv4/IPv6 peers seen in the window (`reachable = false`, not crawlers). One `(peer_hash, soft, start_height / 144)` band = one node, so several nodes behind one NAT count separately.
+- `seen_unknown`: same, but the connect-back check is still pending.
+- `seen_reachable`: distinct listening IPv4/IPv6 peers that connected in the window (calibration sample).
+- `crawlers`: distinct peers flagged as crawlers. `tor_i2p_connections`: connections arriving over loopback (Tor/I2P), counted, not hashed.
+- `reachable_nodes` (all networks, as in `/api/v2/summary`) and `reachable_clearnet` (IPv4/IPv6).
+- `estimate`: `null` while `seen_reachable < 30`. Otherwise `mid = seen_clearnet × reachable_clearnet / seen_reachable` (listening and non-listening nodes connect out at the same rate, so the share of listening nodes that reached the server gives the per-node daily probability). `low`/`high` = min/max of the daily estimates over the 7 days × 0.8/1.25, never below `seen_clearnet`.
+- `history[]`: `{day, seen_clearnet, seen_reachable}`.
+- `method`: plain-English explanation shown in the app.
 
-- `seen_clearnet`: distinct peers in the window with `reachable = false`, `crawler = false` and IPv4/IPv6 net. A `(peer_hash, soft, start_height rounded down to a multiple of 144 blocks)` triple counts as one node: the same IP with different software or height is a different node behind one NAT.
-- `seen_unknown`: same criteria but reachability still pending (`reachable IS NULL`).
-- `crawlers`: distinct `peer_hash` values flagged as crawler in the window.
-- `tor_i2p_connections`: total connection count of `local` peers (loopback, i.e. Tor/I2P hidden-service relays).
-- `reachable_nodes`: current reachable listening nodes (the same number as `reachable` in `/api/v2/summary`).
-- `estimate`: `low` is the observed count; `high` = round(seen_clearnet × reachable_nodes / 10); `mid` = round(seen_clearnet × reachable_nodes / 25), clamped to `[low, high]`. The 10/25 divisor is the assumed average number of distinct reachable peers a non-listening node contacts per day (10 outbound slots + feelers); it is uncertain and will be replaced by capture-recapture with a second listening node.
-- `method`: short plain-English explanation of the method.
-
-When there is no data yet (fresh `inbound_peers`), the endpoint returns zeros and a seven-day history of zeros.
+Inbound IPs are never stored: only `sha3(daily salt || ip)`, with the salt kept in memory and replaced every UTC day.
 
 ---
 
@@ -368,7 +347,7 @@ Counts of the availability and version-change events recorded per address (`addr
 
 Event kinds:
 
-- `down`: a previously reachable address failed two consecutive times (one-off blips are ignored). Its `detail` is the time of its last known success, in ISO format.
+- `down`: a previously reachable address failed two consecutive times (one-off blips are ignored). Its `detail` is the time of the first failed attempt, in ISO format (retries are 4-24 h apart, so the outage started between the last success and that time).
 - `up`: an address with two or more consecutive failures answered again. Its `detail` is the number of seconds it was down (time since the matching `down` event), or `null`.
 - `soft`: the stored user agent of an address changed. Its `detail` is `"old -> new"`.
 

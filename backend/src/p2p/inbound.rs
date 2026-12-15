@@ -1,7 +1,7 @@
-//! Registro de pares entrantes para poder estimar cuántos nodos no están
-//! escuchando. Privacidad primero: nunca se guarda la IP en claro de un par
-//! entrante, solo un hash diario (sha3_256 con una sal que vive en memoria y
-//! se regenera al cambiar la fecha UTC).
+//! Registro de pares entrantes: sirve para estimar cuántos nodos no
+//! escuchan y para decir a quien consulte su dirección cuándo se conectó por
+//! última vez. La IP se guarda en claro para uso interno; la API solo publica
+//! agregados y la consulta de una dirección concreta.
 
 use std::collections::HashMap;
 use std::convert::TryInto;
@@ -13,35 +13,15 @@ use bitcoin::consensus::{deserialize, serialize};
 use bitcoin::p2p::message;
 use bitcoin::Network;
 use chrono::{NaiveDate, Utc};
-use rand::Rng;
-use sha3::{Digest, Sha3_256};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
 use tokio::sync::Semaphore;
 
-/// Sal aleatoria de 32 bytes que vive solo en memoria y se regenera cuando
-/// cambia la fecha UTC. Nunca se persiste ni se registra.
-pub struct DailySalt {
-    date: NaiveDate,
-    salt: [u8; 32],
-}
-
-impl DailySalt {
-    fn new() -> Self {
-        let mut salt = [0u8; 32];
-        rand::rng().fill(&mut salt);
-        Self {
-            date: Utc::now().date_naive(),
-            salt,
-        }
-    }
-}
-
 struct InboundState {
-    salt: DailySalt,
-    /// Resultado de la comprobación de alcanzabilidad por peer_hash: a lo
-    /// sumo se comprueba una vez por peer_hash por día.
-    reach_cache: HashMap<String, bool>,
+    date: NaiveDate,
+    /// Resultado de la comprobación de alcanzabilidad por IP: a lo sumo se
+    /// comprueba una vez por IP y día.
+    reach_cache: HashMap<IpAddr, bool>,
 }
 
 static STATE: OnceLock<Mutex<InboundState>> = OnceLock::new();
@@ -49,34 +29,31 @@ static STATE: OnceLock<Mutex<InboundState>> = OnceLock::new();
 fn state() -> &'static Mutex<InboundState> {
     STATE.get_or_init(|| {
         Mutex::new(InboundState {
-            salt: DailySalt::new(),
+            date: Utc::now().date_naive(),
             reach_cache: HashMap::new(),
         })
     })
 }
 
-/// Sal del día en curso; si la fecha UTC ha cambiado se regenera (y se limpia
-/// la caché de alcanzabilidad).
-pub fn today_salt() -> [u8; 32] {
+/// Caché del día en curso: se vacía al cambiar la fecha UTC.
+fn with_cache<R>(f: impl FnOnce(&mut HashMap<IpAddr, bool>) -> R) -> R {
     let mut st = state().lock().unwrap();
     let today = Utc::now().date_naive();
-    if st.salt.date != today {
-        st.salt = DailySalt::new();
+    if st.date != today {
+        st.date = today;
         st.reach_cache.clear();
     }
-    st.salt.salt
+    f(&mut st.reach_cache)
 }
 
-fn cached_reachability(peer_hash: &str) -> Option<bool> {
-    state().lock().unwrap().reach_cache.get(peer_hash).copied()
+fn cached_reachability(ip: IpAddr) -> Option<bool> {
+    with_cache(|c| c.get(&ip).copied())
 }
 
-fn store_reachability(peer_hash: &str, reachable: bool) {
-    state()
-        .lock()
-        .unwrap()
-        .reach_cache
-        .insert(peer_hash.to_string(), reachable);
+fn store_reachability(ip: IpAddr, reachable: bool) {
+    with_cache(|c| {
+        c.insert(ip, reachable);
+    })
 }
 
 /// Red a la que pertenece la IP del par. El loopback (127.0.0.1/::1, al que
@@ -89,23 +66,6 @@ pub fn net_for(ip: IpAddr) -> &'static str {
     } else {
         "ipv6"
     }
-}
-
-/// Identificador del par para el día en curso: hex(sha3_256(salt || IP))[..32].
-/// El loopback devuelve 'local' (solo se cuenta, no se hashea).
-pub fn peer_hash_for(ip: IpAddr, salt: &[u8; 32]) -> String {
-    if ip.is_loopback() {
-        return "local".to_string();
-    }
-    let bytes = match ip {
-        IpAddr::V4(v4) => v4.octets().to_vec(),
-        IpAddr::V6(v6) => v6.octets().to_vec(),
-    };
-    let mut hasher = Sha3_256::new();
-    hasher.update(salt);
-    hasher.update(&bytes);
-    let digest = hasher.finalize();
-    hex::encode(&digest[..]).chars().take(32).collect()
 }
 
 /// User agents que delatan un crawler de red (búsqueda sin distinguir
@@ -199,14 +159,9 @@ async fn probe_version_handshake(ip: IpAddr) -> bool {
 /// ¿Es alcanzable el par? El loopback se omite (None). Primero se mira si
 /// bnetwork ya lo tiene como entrante (cualquier puerto); si no, se prueba un
 /// handshake 'version' contra ip:8333 con timeout de 5 s, a lo sumo una vez
-/// por peer_hash por día. La IP en claro solo vive en memoria durante la
-/// comprobación.
-async fn check_reachability(
-    db: &crate::db::Database,
-    peer_hash: &str,
-    ip: IpAddr,
-) -> Option<bool> {
-    if ip.is_loopback() {
+/// por IP y día.
+async fn check_reachability(db: &crate::db::Database, ip: IpAddr) -> Option<bool> {
+    if ip.is_loopback() || !crate::common::is_publicly_routable(ip) {
         return None;
     }
 
@@ -232,7 +187,7 @@ async fn check_reachability(
         return Some(true);
     }
 
-    if let Some(cached) = cached_reachability(peer_hash) {
+    if let Some(cached) = cached_reachability(ip) {
         return Some(cached);
     }
 
@@ -248,12 +203,11 @@ async fn check_reachability(
     let reachable =
         tokio::time::timeout(REACH_TIMEOUT, probe_version_handshake(ip)).await.unwrap_or(false);
 
-    store_reachability(peer_hash, reachable);
+    store_reachability(ip, reachable);
     Some(reachable)
 }
 
-/// Registra (o acumula) un par entrante en inbound_peers. Nunca se guarda la
-/// IP en claro: solo el hash diario del par.
+/// Registra (o acumula) un par entrante en inbound_peers.
 pub async fn record_inbound_peer(
     db: &crate::db::Database,
     ip: IpAddr,
@@ -266,9 +220,8 @@ pub async fn record_inbound_peer(
     duration_s: i32,
 ) {
     let net = net_for(ip);
-    let peer_hash = peer_hash_for(ip, &today_salt());
     let crawler = is_crawler(soft, sent_getaddr, sent_inv, duration_s);
-    let reachable = check_reachability(db, &peer_hash, ip).await;
+    let reachable = check_reachability(db, ip).await;
 
     let now = Utc::now();
     let day = now.date_naive();
@@ -276,12 +229,12 @@ pub async fn record_inbound_peer(
     if let Err(e) = sqlx::query(
         r#"
         INSERT INTO inbound_peers (
-            day, peer_hash, net, soft, services, start_height, relay,
+            day, ip, net, soft, services, start_height, relay,
             connections, first_seen, last_seen, reachable, crawler,
             sent_getaddr, sent_inv, duration_s
         )
         VALUES ($1, $2, $3, $4, $5, $6, $7, 1, $8, $8, $9, $10, $11, $12, $13)
-        ON CONFLICT (day, peer_hash, soft, start_height) DO UPDATE SET
+        ON CONFLICT (day, ip, soft, start_height) DO UPDATE SET
             connections = inbound_peers.connections + 1,
             last_seen = EXCLUDED.last_seen,
             crawler = inbound_peers.crawler OR EXCLUDED.crawler,
@@ -292,7 +245,7 @@ pub async fn record_inbound_peer(
         "#,
     )
     .bind(day)
-    .bind(&peer_hash)
+    .bind(ip.to_string())
     .bind(net)
     .bind(soft)
     .bind(services)
@@ -320,31 +273,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn peer_hash_is_stable_within_a_day() {
-        let salt = [7u8; 32];
-        let ip: IpAddr = "203.0.113.5".parse().unwrap();
-        assert_eq!(peer_hash_for(ip, &salt), peer_hash_for(ip, &salt));
-        // La sal del día no cambia entre llamadas.
-        assert_eq!(today_salt(), today_salt());
-    }
-
-    #[test]
-    fn peer_hash_differs_with_another_salt() {
-        let ip: IpAddr = "203.0.113.5".parse().unwrap();
-        let a = peer_hash_for(ip, &[1u8; 32]);
-        let b = peer_hash_for(ip, &[2u8; 32]);
-        assert_eq!(a.len(), 32);
-        assert_ne!(a, b);
-    }
-
-    #[test]
     fn loopback_is_local() {
         assert_eq!(net_for("127.0.0.1".parse().unwrap()), "local");
         assert_eq!(net_for("::1".parse().unwrap()), "local");
-        assert_eq!(
-            peer_hash_for("127.0.0.1".parse().unwrap(), &[0u8; 32]),
-            "local"
-        );
         assert_eq!(net_for("203.0.113.5".parse().unwrap()), "ipv4");
         assert_eq!(net_for("2001:db8::1".parse().unwrap()), "ipv6");
     }

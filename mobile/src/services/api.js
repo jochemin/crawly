@@ -8,6 +8,11 @@ const request = async (path, { timeoutMs = 15000 } = {}) => {
     if (!response.ok) {
       const error = new Error(`Request failed with status ${response.status}`);
       error.status = response.status;
+      try {
+        error.body = await response.json();
+      } catch (_) {
+        error.body = null;
+      }
       throw error;
     }
     return await response.json();

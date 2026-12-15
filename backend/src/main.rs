@@ -1383,12 +1383,24 @@ async fn find_node_v2_api(
 ) -> impl axum::response::IntoResponse {
     let address = normalize_node_address(&address);
 
+    // Último contacto entrante (también para direcciones que no escuchan y
+    // por eso no están en bnetwork).
+    let last_inbound = match db.find_last_inbound(&address).await {
+        Ok(v) => v,
+        Err(e) => {
+            tracing::warn!("Fallo al buscar el contacto entrante de {}: {:?}", address, e);
+            None
+        }
+    };
+
     let node = match db.find_node_by_address(&address).await {
         Ok(Some(node)) => node,
         Ok(None) => {
+            // Se mantiene el 404 (clientes antiguos) y se añade el contacto
+            // entrante si lo hay.
             return (
                 axum::http::StatusCode::NOT_FOUND,
-                Json(json!({ "error": "not found" })),
+                Json(json!({ "error": "not found", "last_inbound": last_inbound })),
             );
         }
         Err(e) => {
@@ -1432,6 +1444,7 @@ async fn find_node_v2_api(
     payload["uptime"] = uptime;
 
     payload["cluster"] = node_cluster_from_cache(&cache.cluster_stats.load_full(), &node.address);
+    payload["last_inbound"] = json!(last_inbound);
 
     payload["hosting"] = json!(node
         .asn

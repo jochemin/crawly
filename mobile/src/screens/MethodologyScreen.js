@@ -59,7 +59,7 @@ const SECTIONS = [
   {
     title: 'Data and privacy',
     paragraphs: [
-      'Crawly never publishes the IPs of nodes that only connect to it.',
+      'Crawly never lists the IPs of nodes that only connect to it. You can look up a single address to see when it last connected.',
       'The public API and the CSV export only list reachable nodes.',
     ],
   },
