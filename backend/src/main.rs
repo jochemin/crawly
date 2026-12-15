@@ -355,6 +355,7 @@ async fn main() -> anyhow::Result<()> {
         .route("/api/v2/software", get(get_software_v2_api))
         .route("/api/v2/decentralization", get(get_decentralization_v2_api))
         .route("/api/v2/clusters", get(get_clusters_v2_api))
+        .route("/api/v2/node/{address}", get(find_node_v2_api))
         .route("/api/v2/history", get(get_history_v2_api))
         .route("/api/nodes/search", get(search_nodes_api))
         .layer(CorsLayer::permissive())
@@ -1155,6 +1156,101 @@ async fn get_clusters_v2_api(
     )
 }
 
+/// Detalle de un nodo para /api/v2/node/:address: los mismos campos que
+/// /api/node más el cliente y la versión del user agent, el uptime
+/// registrado, el primer y último avistamiento, el clúster al que pertenece
+/// (si aparece en la caché de clústeres) y si su ASN es de hosting.
+async fn find_node_v2_api(
+    axum::Extension(db): axum::Extension<Arc<db::Database>>,
+    axum::Extension(cache): axum::Extension<Arc<StatsCache>>,
+    Path(address): Path<String>,
+) -> impl axum::response::IntoResponse {
+    let address = normalize_node_address(&address);
+
+    let node = match db.find_node_by_address(&address).await {
+        Ok(Some(node)) => node,
+        Ok(None) => {
+            return (
+                axum::http::StatusCode::NOT_FOUND,
+                Json(json!({ "error": "not found" })),
+            );
+        }
+        Err(e) => {
+            tracing::error!(
+                "Fallo al buscar el nodo {} en /api/v2/node: {:?}",
+                address,
+                e
+            );
+            return (
+                axum::http::StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({ "error": "internal error" })),
+            );
+        }
+    };
+
+    let mut payload =
+        serde_json::to_value(&node).expect("El detalle del nodo siempre se serializa");
+
+    let parsed = common::parse_user_agent(node.soft.as_deref().unwrap_or(""));
+    payload["client"] = json!(parsed.client);
+    payload["version"] = json!(parsed.version);
+
+    payload["first_seen"] = json!(node.added);
+    payload["last_seen"] = json!(node.detected);
+
+    let uptime = match db.get_node_uptime(&address).await {
+        Ok(uptime) => {
+            serde_json::to_value(uptime).expect("El uptime del nodo siempre se serializa")
+        }
+        Err(e) => {
+            tracing::warn!("Fallo al obtener el uptime de {}: {:?}", address, e);
+            json!({
+                "uptime_24h": null,
+                "uptime_7d": null,
+                "uptime_30d": null,
+                "checks_30d": 0,
+                "daily": []
+            })
+        }
+    };
+    payload["uptime"] = uptime;
+
+    payload["cluster"] = node_cluster_from_cache(&cache.cluster_stats.load_full(), &node.address);
+
+    payload["hosting"] = json!(node
+        .asn
+        .as_deref()
+        .map(common::is_hosting_asn)
+        .unwrap_or(false));
+
+    (axum::http::StatusCode::OK, Json(payload))
+}
+
+/// Busca en el payload cacheado de /api/v2/clusters el clúster cuyo prefijo
+/// corresponde a `address`; devuelve `{"prefix": ..., "nodes": n}` si existe
+/// y `null` si el nodo no pertenece a ningún clúster cacheado.
+fn node_cluster_from_cache(cache: &serde_json::Value, address: &str) -> serde_json::Value {
+    let Some(prefix) = db::cluster_key(address) else {
+        return serde_json::Value::Null;
+    };
+    let found = cache
+        .get("clusters")
+        .and_then(serde_json::Value::as_array)
+        .and_then(|clusters| {
+            clusters.iter().find(|cluster| {
+                cluster.get("prefix").and_then(serde_json::Value::as_str)
+                    == Some(prefix.as_str())
+            })
+        });
+    match found {
+        Some(cluster) => json!({
+            "prefix": prefix,
+            "nodes": cluster.get("nodes"),
+        }),
+        None => serde_json::Value::Null,
+    }
+}
+
 #[derive(Deserialize)]
 struct HistoryV2Params {
     metric: Option<String>,
@@ -1272,7 +1368,7 @@ async fn get_software_history(
 
 #[cfg(test)]
 mod tests {
-    use super::{find_mmdb_file, normalize_node_address};
+    use super::{find_mmdb_file, node_cluster_from_cache, normalize_node_address};
     use std::path::PathBuf;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -1373,5 +1469,40 @@ mod tests {
         assert_eq!(normalize_node_address("1.2.3.4"), "1.2.3.4");
         assert_eq!(normalize_node_address("2001:db8::1"), "2001:db8::1");
         assert_eq!(normalize_node_address("::1"), "::1");
+    }
+
+    #[test]
+    fn cluster_lookup_finds_matching_prefix() {
+        let cache = serde_json::json!({
+            "clusters": [
+                { "prefix": "1.2.3.0/24", "nodes": 7 },
+                { "prefix": "2001:db8:1234::/48", "nodes": 5 }
+            ]
+        });
+        assert_eq!(
+            node_cluster_from_cache(&cache, "1.2.3.4"),
+            serde_json::json!({ "prefix": "1.2.3.0/24", "nodes": 7 })
+        );
+        assert_eq!(
+            node_cluster_from_cache(&cache, "2001:db8:1234::9"),
+            serde_json::json!({ "prefix": "2001:db8:1234::/48", "nodes": 5 })
+        );
+    }
+
+    #[test]
+    fn cluster_lookup_returns_null_without_match() {
+        let cache = serde_json::json!({
+            "clusters": [{ "prefix": "1.2.3.0/24", "nodes": 7 }]
+        });
+        // Otro /24, addresses no IPv4/IPv6 y caché vacía => null.
+        assert_eq!(node_cluster_from_cache(&cache, "1.2.4.4"), serde_json::Value::Null);
+        assert_eq!(
+            node_cluster_from_cache(&cache, "example.onion"),
+            serde_json::Value::Null
+        );
+        assert_eq!(
+            node_cluster_from_cache(&serde_json::json!({ "clusters": [] }), "1.2.3.4"),
+            serde_json::Value::Null
+        );
     }
 }
