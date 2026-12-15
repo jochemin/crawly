@@ -235,6 +235,7 @@ pub struct HealthRow {
     pub bloom: i64,
     pub p2p_v2: i64,
     pub tip_height: Option<i32>,
+    pub measured: i64,
     pub synced: i64,
     pub behind_1_144: i64,
     pub behind_145_1008: i64,
@@ -823,9 +824,17 @@ impl Database {
             HealthRow,
             r#"
             WITH tip AS (
-                SELECT percentile_disc(0.9) WITHIN GROUP (ORDER BY start_height) AS h
-                FROM bnetwork
-                WHERE incoming = TRUE AND start_height > 0
+                -- Punta de la cadena: percentil 0.9 de la altura que dieron los
+                -- nodos visitados en las últimas 2 h (si no hay, de todos).
+                SELECT COALESCE(
+                    (SELECT percentile_disc(0.9) WITHIN GROUP (ORDER BY start_height)
+                     FROM bnetwork
+                     WHERE incoming = TRUE AND start_height > 0
+                       AND scanned >= now() - INTERVAL '2 hours'),
+                    (SELECT percentile_disc(0.9) WITHIN GROUP (ORDER BY start_height)
+                     FROM bnetwork
+                     WHERE incoming = TRUE AND start_height > 0)
+                ) AS h
             )
             SELECT
                 COUNT(*) AS "listening_nodes!",
@@ -837,18 +846,31 @@ impl Database {
                 COUNT(*) FILTER (WHERE b.services ~ '(BLOOM\||BLOOM\))') AS "bloom!",
                 COUNT(*) FILTER (WHERE b.services ~ '(P2P_V2\||P2P_V2\))') AS "p2p_v2!",
                 MAX(t.h) AS tip_height,
-                COUNT(*) FILTER (WHERE t.h IS NOT NULL AND b.start_height > 0
-                                 AND b.start_height BETWEEN t.h - 6 AND t.h + 6) AS "synced!",
-                COUNT(*) FILTER (WHERE t.h IS NOT NULL AND b.start_height > 0
-                                 AND b.start_height BETWEEN t.h - 144 AND t.h - 7) AS "behind_1_144!",
-                COUNT(*) FILTER (WHERE t.h IS NOT NULL AND b.start_height > 0
-                                 AND b.start_height BETWEEN t.h - 1008 AND t.h - 145) AS "behind_145_1008!",
-                COUNT(*) FILTER (WHERE t.h IS NOT NULL AND b.start_height > 0
-                                 AND b.start_height < t.h - 1008) AS "far_behind!",
-                COUNT(*) FILTER (WHERE b.start_height IS NULL OR b.start_height <= 0
-                                 OR (t.h IS NOT NULL AND b.start_height > t.h + 6)) AS "ahead_or_invalid!"
+                -- Solo se mide la altura de los nodos cuya última visita fue un
+                -- éxito: tras un fallo, scanned es la hora del fallo y la
+                -- altura guardada es de antes.
+                COUNT(*) FILTER (WHERE b.start_height > 0 AND b.consecutive_failures = 0) AS "measured!",
+                COUNT(*) FILTER (WHERE b.start_height > 0 AND b.consecutive_failures = 0
+                                 AND a.lag BETWEEN -a.tol AND a.tol) AS "synced!",
+                COUNT(*) FILTER (WHERE b.start_height > 0 AND b.consecutive_failures = 0
+                                 AND a.lag > a.tol AND a.lag <= 144) AS "behind_1_144!",
+                COUNT(*) FILTER (WHERE b.start_height > 0 AND b.consecutive_failures = 0
+                                 AND a.lag BETWEEN 145 AND 1008) AS "behind_145_1008!",
+                COUNT(*) FILTER (WHERE b.start_height > 0 AND b.consecutive_failures = 0
+                                 AND a.lag > 1008) AS "far_behind!",
+                COUNT(*) FILTER (WHERE b.start_height > 0 AND b.consecutive_failures = 0
+                                 AND (a.lag IS NULL OR a.lag < -a.tol)) AS "ahead_or_invalid!"
             FROM bnetwork b
             CROSS JOIN tip t
+            CROSS JOIN LATERAL (
+                -- start_height es la altura en la última visita: se descuentan
+                -- los bloques salidos desde entonces (~1 cada 600 s), con una
+                -- tolerancia que crece con el tiempo transcurrido.
+                SELECT
+                    (t.h - b.start_height
+                        - FLOOR(GREATEST(EXTRACT(EPOCH FROM (now() - b.scanned)), 0) / 600))::INT AS lag,
+                    (6 + FLOOR(GREATEST(EXTRACT(EPOCH FROM (now() - b.scanned)), 0) / 4800))::INT AS tol
+            ) a
             WHERE b.incoming = TRUE
             "#
         )
@@ -884,7 +906,9 @@ impl Database {
             "v2_transport_share": share_pct(row.p2p_v2, row.listening_nodes),
             "tip_height": row.tip_height,
             "sync": {
+                "measured": row.measured,
                 "synced": row.synced,
+                "synced_pct": share_pct(row.synced, row.measured),
                 "behind_1_144": row.behind_1_144,
                 "behind_145_1008": row.behind_145_1008,
                 "far_behind": row.far_behind,
@@ -1401,9 +1425,17 @@ impl Database {
         let counts = sqlx::query(
             r#"
             WITH tip AS (
-                SELECT percentile_disc(0.9) WITHIN GROUP (ORDER BY start_height) AS h
-                FROM bnetwork
-                WHERE incoming = TRUE AND start_height > 0
+                -- Punta de la cadena: percentil 0.9 de la altura que dieron los
+                -- nodos visitados en las últimas 2 h (si no hay, de todos).
+                SELECT COALESCE(
+                    (SELECT percentile_disc(0.9) WITHIN GROUP (ORDER BY start_height)
+                     FROM bnetwork
+                     WHERE incoming = TRUE AND start_height > 0
+                       AND scanned >= now() - INTERVAL '2 hours'),
+                    (SELECT percentile_disc(0.9) WITHIN GROUP (ORDER BY start_height)
+                     FROM bnetwork
+                     WHERE incoming = TRUE AND start_height > 0)
+                ) AS h
             )
             SELECT
                 COUNT(*) FILTER (WHERE b.incoming = TRUE) AS reachable,
@@ -1424,10 +1456,20 @@ impl Database {
                 COUNT(*) FILTER (WHERE b.incoming = TRUE AND b.services ~ '(P2P_V2\||P2P_V2\))') AS p2p_v2_nodes,
                 COUNT(*) FILTER (WHERE b.incoming = TRUE AND b.services ~ 'NETWORK_LIMITED\||NETWORK_LIMITED\)') AS network_limited_nodes,
                 MAX(t.h) AS tip_height,
-                COUNT(*) FILTER (WHERE t.h IS NOT NULL AND b.incoming = TRUE AND b.start_height > 0
-                                 AND b.start_height BETWEEN t.h - 6 AND t.h + 6) AS synced_nodes
+                COUNT(*) FILTER (WHERE b.incoming = TRUE AND b.start_height > 0
+                                 AND b.consecutive_failures = 0
+                                 AND a.lag BETWEEN -a.tol AND a.tol) AS synced_nodes
             FROM bnetwork b
             CROSS JOIN tip t
+            CROSS JOIN LATERAL (
+                -- start_height es la altura en la última visita: se descuentan
+                -- los bloques salidos desde entonces (~1 cada 600 s), con una
+                -- tolerancia que crece con el tiempo transcurrido.
+                SELECT
+                    (t.h - b.start_height
+                        - FLOOR(GREATEST(EXTRACT(EPOCH FROM (now() - b.scanned)), 0) / 600))::INT AS lag,
+                    (6 + FLOOR(GREATEST(EXTRACT(EPOCH FROM (now() - b.scanned)), 0) / 4800))::INT AS tol
+            ) a
             "#,
         )
         .fetch_one(&self.0)
@@ -2382,8 +2424,9 @@ impl Database {
 
     /// Churn de las últimas 24-48 horas: `joined` cuenta los nodos añadidos
     /// hace menos de 48 horas con algún éxito hoy o ayer cuyo primer día con
-    /// éxitos en `node_daily` es desde ayer; `left` cuenta los nodos entrantes
-    /// que tenían éxitos hace dos días pero ninguno ayer ni hoy.
+    /// éxitos en `node_daily` es desde ayer; `left` cuenta los nodos que
+    /// tenían éxitos hace dos días pero ninguno ayer ni hoy (sin exigir
+    /// `incoming`, que pasa a FALSE tras 3 fallos y dejaba `left` siempre a 0).
     pub async fn get_churn_24h(&self) -> Result<(i64, i64)> {
         let joined: i64 = sqlx::query_scalar(
             r#"
@@ -2412,10 +2455,8 @@ impl Database {
             r#"
             SELECT COUNT(*)::bigint
             FROM node_daily nd
-            JOIN bnetwork b ON b.address = nd.address
             WHERE nd.day = (now() AT TIME ZONE 'UTC')::date - 2
               AND nd.ok > 0
-              AND b.incoming = TRUE
               AND NOT EXISTS (
                   SELECT 1
                   FROM node_daily x
