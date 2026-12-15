@@ -5,7 +5,7 @@
     "version": "1.1.6",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
-    "userInterfaceStyle": "dark",
+    "userInterfaceStyle": "automatic",
     "newArchEnabled": false,
     "splash": {
       "image": "./assets/splash-icon.png",
@@ -17,6 +17,7 @@
       "bundleIdentifier": "com.crawly.app"
     },
     "android": {
+      "userInterfaceStyle": "automatic",
       "icon": "./assets/icon.png",
       "versionCode": 21,
       "adaptiveIcon": {
