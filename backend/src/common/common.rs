@@ -12,6 +12,8 @@ use tokio::net::TcpStream;
 
 use arc_swap::ArcSwap;
 use maxminddb::{geoip2, Reader};
+use serde_json::json;
+use std::collections::BTreeMap;
 use std::net::IpAddr;
 #[derive(Clone)]
 pub struct TypeAddress {
@@ -387,5 +389,391 @@ impl GeoIpAsnReader {
         let new_reader = Reader::open_readfile(path)?;
         self.reader.store(Arc::new(new_reader));
         Ok(())
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ParsedAgent {
+    pub client: String,
+    pub version: String,
+    pub major: Option<u32>,
+}
+
+/// Quita el comentario entre paréntesis de una versión, p. ej.
+/// "29.1.0(comment)" -> "29.1.0".
+fn strip_version_comment(version: &str) -> &str {
+    match version.find('(') {
+        Some(idx) => version[..idx].trim(),
+        None => version.trim(),
+    }
+}
+
+/// Número principal de una versión. En Bitcoin Core las versiones 0.x se
+/// numeran por su segundo componente (0.21.1 -> 21); el resto usa el primero.
+fn version_major(client: &str, version: &str) -> Option<u32> {
+    let parts: Vec<&str> = version
+        .split('.')
+        .map(str::trim)
+        .filter(|part| !part.is_empty())
+        .collect();
+    let first = parts.first()?.parse::<u32>().ok()?;
+    if client == "Bitcoin Core" && first == 0 && parts.len() > 1 {
+        return parts[1].parse::<u32>().ok();
+    }
+    Some(first)
+}
+
+/// Analiza el user agent de un nodo de Bitcoin (p. ej. "/Satoshi:30.0.0/" o
+/// "/Satoshi:28.1.0/Knots:20250305/"). Un user agent vacío o sin segmentos
+/// reconocibles se reporta como cliente "Unknown".
+pub fn parse_user_agent(ua: &str) -> ParsedAgent {
+    let mut satoshi: Option<String> = None;
+    let mut knots: Option<String> = None;
+    let mut other: Option<(&str, String)> = None;
+
+    for segment in ua.split('/') {
+        let (name, rest) = match segment.trim().split_once(':') {
+            Some(pair) => pair,
+            None => continue,
+        };
+        let name = name.trim();
+        if name.is_empty() {
+            continue;
+        }
+        let version = strip_version_comment(rest).to_string();
+        match name {
+            "Satoshi" => satoshi = Some(version),
+            "Knots" => knots = Some(version),
+            _ => {
+                if other.is_none() {
+                    other = Some((name, version));
+                }
+            }
+        }
+    }
+
+    let (client, version) = match (&satoshi, &knots) {
+        // Knots siempre se etiqueta como "Bitcoin Knots"; si además trae la
+        // versión de Satoshi, esa es la que se reporta.
+        (Some(core_version), Some(_)) => ("Bitcoin Knots", core_version.clone()),
+        (Some(core_version), None) => ("Bitcoin Core", core_version.clone()),
+        (None, Some(knots_version)) => ("Bitcoin Knots", knots_version.clone()),
+        (None, None) => match other {
+            Some((name, version)) => {
+                let major = version_major(name, &version);
+                return ParsedAgent {
+                    client: name.to_string(),
+                    version,
+                    major,
+                };
+            }
+            None => {
+                return ParsedAgent {
+                    client: "Unknown".to_string(),
+                    version: String::new(),
+                    major: None,
+                };
+            }
+        },
+    };
+
+    let major = version_major(client, &version);
+    ParsedAgent {
+        client: client.to_string(),
+        version,
+        major,
+    }
+}
+
+/// Porcentaje de `part` sobre `total`, redondeado a un decimal. Devuelve 0.0
+/// si `total` es cero para evitar una división por cero.
+fn share_pct(part: i64, total: i64) -> f64 {
+    if total <= 0 {
+        return 0.0;
+    }
+    ((part as f64 / total as f64) * 100.0 * 10.0).round() / 10.0
+}
+
+/// Agrega en Rust los conteos `soft` de los nodos entrantes (resultado de
+/// `SELECT soft, COUNT(*) FROM bnetwork WHERE incoming GROUP BY soft`) en el
+/// payload de /api/v2/software. Función pura: no consulta la base de datos ni
+/// el reloj; quien llama añade `updated_at`.
+pub fn aggregate_software_stats(rows: &[(Option<String>, i64)]) -> serde_json::Value {
+    let reachable: i64 = rows.iter().map(|(_, count)| *count).sum();
+
+    let mut clients: BTreeMap<String, i64> = BTreeMap::new();
+    let mut versions: BTreeMap<(String, String), i64> = BTreeMap::new();
+    let mut core_nodes: i64 = 0;
+    let mut core_majors: BTreeMap<u32, i64> = BTreeMap::new();
+
+    for (soft, count) in rows {
+        let parsed = parse_user_agent(soft.as_deref().unwrap_or(""));
+        *clients.entry(parsed.client.clone()).or_insert(0) += count;
+        *versions
+            .entry((parsed.client.clone(), parsed.version.clone()))
+            .or_insert(0) += count;
+        if parsed.client == "Bitcoin Core" {
+            core_nodes += count;
+            if let Some(major) = parsed.major {
+                *core_majors.entry(major).or_insert(0) += count;
+            }
+        }
+    }
+
+    let mut client_list: Vec<(String, i64)> = clients.into_iter().collect();
+    client_list.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+    let clients_json: Vec<serde_json::Value> = client_list
+        .into_iter()
+        .map(|(client, nodes)| {
+            json!({
+                "client": client,
+                "nodes": nodes,
+                "share": share_pct(nodes, reachable)
+            })
+        })
+        .collect();
+
+    let mut version_list: Vec<((String, String), i64)> = versions.into_iter().collect();
+    version_list.sort_by(|a, b| {
+        b.1
+            .cmp(&a.1)
+            .then_with(|| (&a.0 .0, &a.0 .1).cmp(&(&b.0 .0, &b.0 .1)))
+    });
+    let versions_json: Vec<serde_json::Value> = version_list
+        .into_iter()
+        .take(25)
+        .map(|((client, version), nodes)| {
+            json!({
+                "client": client,
+                "version": version,
+                "nodes": nodes,
+                "share": share_pct(nodes, reachable)
+            })
+        })
+        .collect();
+
+    // Bitcoin Core mantiene aproximadamente las 3 últimas versiones
+    // mayores; una major por debajo de latest-2 ya no recibe parches de
+    // seguridad. Solo se considera "última" una major con >= 100 nodos.
+    let core_latest_major: Option<u32> = core_majors
+        .iter()
+        .filter(|(_, count)| **count >= 100)
+        .map(|(&major, _)| major)
+        .max();
+
+    let core_eol_nodes: i64 = match core_latest_major {
+        Some(latest) => core_majors
+            .iter()
+            .filter(|(major, _)| (**major as i64) < (latest as i64) - 2)
+            .map(|(_, count)| *count)
+            .sum(),
+        None => 0,
+    };
+
+    let mut major_list: Vec<(u32, i64)> = core_majors.into_iter().collect();
+    major_list.sort_by(|a, b| b.0.cmp(&a.0));
+    let core_majors_json: Vec<serde_json::Value> = major_list
+        .into_iter()
+        .take(10)
+        .map(|(major, nodes)| {
+            json!({
+                "major": major,
+                "nodes": nodes,
+                "share": share_pct(nodes, core_nodes)
+            })
+        })
+        .collect();
+
+    json!({
+        "reachable": reachable,
+        "clients": clients_json,
+        "versions": versions_json,
+        "core_latest_major": core_latest_major,
+        "core_majors": core_majors_json,
+        "core_eol_nodes": core_eol_nodes,
+        "core_eol_share": share_pct(core_eol_nodes, reachable)
+    })
+}
+
+#[cfg(test)]
+mod software_tests {
+    use super::{aggregate_software_stats, parse_user_agent};
+    use serde_json::json;
+
+    fn parsed(ua: &str) -> (String, String, Option<u32>) {
+        let agent = parse_user_agent(ua);
+        (agent.client, agent.version, agent.major)
+    }
+
+    #[test]
+    fn parses_bitcoin_core() {
+        assert_eq!(
+            parsed("/Satoshi:30.0.0/"),
+            ("Bitcoin Core".to_string(), "30.0.0".to_string(), Some(30))
+        );
+        // El comentario entre paréntesis se elimina de la versión.
+        assert_eq!(
+            parsed("/Satoshi:29.1.0(comment)/"),
+            ("Bitcoin Core".to_string(), "29.1.0".to_string(), Some(29))
+        );
+    }
+
+    #[test]
+    fn core_zero_major_uses_second_number() {
+        assert_eq!(
+            parsed("/Satoshi:0.21.1/"),
+            ("Bitcoin Core".to_string(), "0.21.1".to_string(), Some(21))
+        );
+    }
+
+    #[test]
+    fn parses_bitcoin_knots() {
+        // Knots toma la versión de Satoshi cuando está presente.
+        assert_eq!(
+            parsed("/Satoshi:28.1.0/Knots:20250305/"),
+            ("Bitcoin Knots".to_string(), "28.1.0".to_string(), Some(28))
+        );
+        assert_eq!(
+            parsed("/Satoshi:27.0.0/Knots:20240801/"),
+            ("Bitcoin Knots".to_string(), "27.0.0".to_string(), Some(27))
+        );
+        // Sin Satoshi, usa su propia versión.
+        assert_eq!(
+            parsed("/Knots:20250305/"),
+            ("Bitcoin Knots".to_string(), "20250305".to_string(), Some(20250305))
+        );
+    }
+
+    #[test]
+    fn parses_other_clients() {
+        assert_eq!(
+            parsed("/btcd:0.24.2/"),
+            ("btcd".to_string(), "0.24.2".to_string(), Some(0))
+        );
+        assert_eq!(
+            parsed("/bcoin:2.2.0/"),
+            ("bcoin".to_string(), "2.2.0".to_string(), Some(2))
+        );
+        assert_eq!(
+            parsed("/Gocoin:1.11.0/"),
+            ("Gocoin".to_string(), "1.11.0".to_string(), Some(1))
+        );
+        assert_eq!(
+            parsed("/libbitcoin:3.8.0/"),
+            ("libbitcoin".to_string(), "3.8.0".to_string(), Some(3))
+        );
+        assert_eq!(
+            parsed("/Floresta:0.8.0/"),
+            ("Floresta".to_string(), "0.8.0".to_string(), Some(0))
+        );
+        assert_eq!(
+            parsed("/Bitcoin ABC:0.21.9/"),
+            ("Bitcoin ABC".to_string(), "0.21.9".to_string(), Some(0))
+        );
+    }
+
+    #[test]
+    fn unparsable_agents_are_unknown() {
+        assert_eq!(
+            parsed(""),
+            ("Unknown".to_string(), String::new(), None)
+        );
+        assert_eq!(
+            parsed("no-es-un-user-agent"),
+            ("Unknown".to_string(), String::new(), None)
+        );
+        // Segmento reconocido pero sin versión.
+        assert_eq!(
+            parsed("/Satoshi:/"),
+            ("Bitcoin Core".to_string(), String::new(), None)
+        );
+    }
+
+    #[test]
+    fn aggregation_of_empty_input_is_zeroed() {
+        let payload = aggregate_software_stats(&[]);
+        assert_eq!(payload["reachable"], json!(0));
+        assert_eq!(payload["clients"], json!([]));
+        assert_eq!(payload["versions"], json!([]));
+        assert!(payload["core_latest_major"].is_null());
+        assert_eq!(payload["core_majors"], json!([]));
+        assert_eq!(payload["core_eol_nodes"], json!(0));
+        assert_eq!(payload["core_eol_share"], json!(0.0));
+    }
+
+    #[test]
+    fn aggregation_groups_clients_and_versions() {
+        let rows = vec![
+            (Some("/Satoshi:30.0.0/".to_string()), 150_i64),
+            (Some("/Satoshi:29.1.0/".to_string()), 120),
+            (Some("/Satoshi:0.21.1/".to_string()), 30),
+            (Some("/btcd:0.24.2/".to_string()), 10),
+        ];
+        let payload = aggregate_software_stats(&rows);
+
+        assert_eq!(payload["reachable"], json!(310));
+
+        // clients ordenado de forma descendente por nº de nodos.
+        assert_eq!(
+            payload["clients"][0],
+            json!({"client": "Bitcoin Core", "nodes": 300, "share": 96.8})
+        );
+        assert_eq!(
+            payload["clients"][1],
+            json!({"client": "btcd", "nodes": 10, "share": 3.2})
+        );
+
+        // versions también descendente, con share sobre el total.
+        assert_eq!(
+            payload["versions"][0],
+            json!({"client": "Bitcoin Core", "version": "30.0.0", "nodes": 150, "share": 48.4})
+        );
+        assert_eq!(
+            payload["versions"][1],
+            json!({"client": "Bitcoin Core", "version": "29.1.0", "nodes": 120, "share": 38.7})
+        );
+        assert_eq!(payload["versions"].as_array().unwrap().len(), 4);
+
+        // Majors de Core: 30 (150), 29 (120), 21 (30), descendentes.
+        assert_eq!(payload["core_latest_major"], json!(30));
+        assert_eq!(
+            payload["core_majors"][0],
+            json!({"major": 30, "nodes": 150, "share": 50.0})
+        );
+        assert_eq!(
+            payload["core_majors"][1],
+            json!({"major": 29, "nodes": 120, "share": 40.0})
+        );
+        assert_eq!(
+            payload["core_majors"][2],
+            json!({"major": 21, "nodes": 30, "share": 10.0})
+        );
+
+        // EOL: majors < 30 - 2 = 28 -> solo el 21.
+        assert_eq!(payload["core_eol_nodes"], json!(30));
+        assert_eq!(payload["core_eol_share"], json!(9.7));
+    }
+
+    #[test]
+    fn core_latest_major_requires_at_least_100_nodes() {
+        let rows = vec![
+            (Some("/Satoshi:31.0.0/".to_string()), 50_i64),
+            (Some("/Satoshi:30.0.0/".to_string()), 120),
+        ];
+        let payload = aggregate_software_stats(&rows);
+        // El 31 no llega a 100 nodos, así que la última major válida es 30.
+        assert_eq!(payload["core_latest_major"], json!(30));
+        // EOL: majors < 28 -> ninguno de los dos.
+        assert_eq!(payload["core_eol_nodes"], json!(0));
+        assert_eq!(payload["core_eol_share"], json!(0.0));
+    }
+
+    #[test]
+    fn versions_list_is_capped_at_25() {
+        let rows: Vec<(Option<String>, i64)> = (0..30)
+            .map(|i| (Some(format!("/Satoshi:{}.0.0/", i)), 1_i64))
+            .collect();
+        let payload = aggregate_software_stats(&rows);
+        assert_eq!(payload["versions"].as_array().unwrap().len(), 25);
     }
 }

@@ -3,6 +3,7 @@ use chrono::Utc;
 use rand::Rng;
 use serde::{Deserialize, Serialize};
 use sqlx::postgres::PgPoolOptions;
+use sqlx::Row;
 use std::net::{IpAddr, SocketAddr};
 use std::time::Duration;
 
@@ -1074,6 +1075,27 @@ impl Database {
         .context("Fallo al obtener top 10 estadísticas de software")?;
 
         Ok(stats)
+    }
+
+    /// Conteo de nodos entrantes por user agent (`soft`), tal cual lo usa
+    /// `common::aggregate_software_stats` para construir /api/v2/software.
+    pub async fn get_incoming_soft_counts(&self) -> Result<Vec<(Option<String>, i64)>> {
+        let rows = sqlx::query(
+            "SELECT soft, COUNT(*) AS node_count FROM bnetwork WHERE incoming GROUP BY soft",
+        )
+        .fetch_all(&self.0)
+        .await
+        .context("Fallo al obtener los conteos de software de los nodos entrantes")?;
+
+        Ok(rows
+            .iter()
+            .map(|row| {
+                (
+                    row.get::<Option<String>, _>("soft"),
+                    row.get::<i64, _>("node_count"),
+                )
+            })
+            .collect())
     }
 
     pub async fn get_historical_stats_by_range(&self, range: &str) -> Result<Vec<HourlyStat>> {
