@@ -2085,6 +2085,174 @@ impl Database {
             "estimated_operators": estimated_operators
         }))
     }
+
+    /// Alcanzables (`reachable`) del snapshot de `network_snapshots` más
+    /// cercano a `target`, siempre que haya alguno dentro de ±3 horas.
+    /// Devuelve `None` si no hay ningún snapshot en esa ventana.
+    pub async fn get_closest_snapshot_reachable(
+        &self,
+        target: chrono::DateTime<Utc>,
+    ) -> Result<Option<i64>> {
+        let row = sqlx::query(
+            r#"
+            SELECT data->>'reachable' AS reachable
+            FROM network_snapshots
+            WHERE snapshot_time BETWEEN $1 - INTERVAL '3 hours' AND $1 + INTERVAL '3 hours'
+            ORDER BY ABS(EXTRACT(EPOCH FROM (snapshot_time - $1)))
+            LIMIT 1
+            "#,
+        )
+        .bind(target)
+        .fetch_optional(&self.0)
+        .await
+        .context("Fallo al buscar el snapshot más cercano en el tiempo")?;
+
+        let Some(row) = row else {
+            return Ok(None);
+        };
+        let raw: Option<String> = row
+            .try_get("reachable")
+            .context("Fallo al leer 'reachable' del snapshot más cercano")?;
+        Ok(raw.and_then(|value| value.parse::<i64>().ok()))
+    }
+
+    /// Churn de las últimas 24-48 horas: `joined` cuenta los nodos añadidos
+    /// hace menos de 48 horas con algún éxito hoy o ayer cuyo primer día con
+    /// éxitos en `node_daily` es desde ayer; `left` cuenta los nodos entrantes
+    /// que tenían éxitos hace dos días pero ninguno ayer ni hoy.
+    pub async fn get_churn_24h(&self) -> Result<(i64, i64)> {
+        let joined: i64 = sqlx::query_scalar(
+            r#"
+            WITH recent_ok AS (
+                SELECT DISTINCT address
+                FROM node_daily
+                WHERE ok > 0 AND day >= (now() AT TIME ZONE 'UTC')::date - 1
+            )
+            SELECT COUNT(*)::bigint
+            FROM recent_ok r
+            JOIN bnetwork b ON b.address = r.address
+            WHERE b.added >= now() - INTERVAL '48 hours'
+              AND NOT EXISTS (
+                  SELECT 1
+                  FROM node_daily nd
+                  WHERE nd.address = r.address AND nd.ok > 0
+                    AND nd.day < (now() AT TIME ZONE 'UTC')::date - 1
+              )
+            "#,
+        )
+        .fetch_one(&self.0)
+        .await
+        .context("Fallo al calcular las altas del churn de 24h")?;
+
+        let left: i64 = sqlx::query_scalar(
+            r#"
+            SELECT COUNT(*)::bigint
+            FROM node_daily nd
+            JOIN bnetwork b ON b.address = nd.address
+            WHERE nd.day = (now() AT TIME ZONE 'UTC')::date - 2
+              AND nd.ok > 0
+              AND b.incoming = TRUE
+              AND NOT EXISTS (
+                  SELECT 1
+                  FROM node_daily x
+                  WHERE x.address = nd.address
+                    AND x.day >= (now() AT TIME ZONE 'UTC')::date - 1
+                    AND x.ok > 0
+              )
+            "#,
+        )
+        .fetch_one(&self.0)
+        .await
+        .context("Fallo al calcular las bajas del churn de 24h")?;
+
+        Ok((joined, left))
+    }
+
+    /// Construye el payload de `/api/v2/summary` sin `tip_height` ni
+    /// `updated_at` (los añade el llamador): conteos actuales de la red,
+    /// cambio de alcanzabilidad respecto al snapshot más cercano de cada
+    /// periodo (±3 h; `null` si no hay snapshot) y churn de 24 h (`null` si
+    /// su cálculo falla). Con las tablas vacías devuelve ceros y nulos.
+    pub async fn get_summary_payload(&self) -> Result<serde_json::Value> {
+        let counts = sqlx::query(
+            r#"
+            SELECT
+                COUNT(*) FILTER (WHERE incoming = TRUE) AS reachable,
+                COUNT(*) AS total_known,
+                COUNT(*) FILTER (WHERE incoming = TRUE AND type = 'ipv4') AS ipv4_nodes,
+                COUNT(*) FILTER (WHERE incoming = TRUE AND type = 'ipv6') AS ipv6_nodes,
+                COUNT(*) FILTER (WHERE incoming = TRUE AND type IN ('onionv2', 'onionv3')) AS onion_nodes,
+                COUNT(*) FILTER (WHERE incoming = TRUE AND type = 'i2p') AS i2p_nodes,
+                COUNT(*) FILTER (WHERE incoming = TRUE AND type = 'cjdns') AS cjdns_nodes,
+                COUNT(*) FILTER (WHERE incoming = TRUE AND type = 'yggdrasil') AS yggdrasil_nodes
+            FROM bnetwork
+            "#,
+        )
+        .fetch_one(&self.0)
+        .await
+        .context("Fallo al construir el resumen de la red (conteos)")?;
+
+        let get_count = |name: &str| -> Result<i64> {
+            counts
+                .try_get::<i64, _>(name)
+                .with_context(|| format!("Fallo al leer '{}' en el resumen de la red", name))
+        };
+
+        let reachable = get_count("reachable")?;
+        let total_known = get_count("total_known")?;
+
+        let networks = serde_json::json!({
+            "ipv4": get_count("ipv4_nodes")?,
+            "ipv6": get_count("ipv6_nodes")?,
+            "onion": get_count("onion_nodes")?,
+            "i2p": get_count("i2p_nodes")?,
+            "cjdns": get_count("cjdns_nodes")?,
+            "yggdrasil": get_count("yggdrasil_nodes")?
+        });
+
+        // Cambio de alcanzabilidad: alcanzable ahora menos el alcanzable en
+        // el snapshot más cercano a (now - periodo), dentro de ±3 h.
+        let now = Utc::now();
+        let mut change = serde_json::Map::new();
+        for (key, hours) in [("24h", 24i64), ("7d", 7 * 24), ("30d", 30 * 24)] {
+            let target = now - chrono::Duration::hours(hours);
+            let delta = match self.get_closest_snapshot_reachable(target).await {
+                Ok(Some(past_reachable)) => Some(reachable - past_reachable),
+                Ok(None) => None,
+                Err(e) => {
+                    tracing::warn!(
+                        "[Summary] Fallo al buscar el snapshot de {}: {:?}",
+                        key,
+                        e
+                    );
+                    None
+                }
+            };
+            change.insert(
+                key.to_string(),
+                match delta {
+                    Some(delta) => serde_json::json!(delta),
+                    None => serde_json::Value::Null,
+                },
+            );
+        }
+
+        let churn_24h = match self.get_churn_24h().await {
+            Ok((joined, left)) => serde_json::json!({ "joined": joined, "left": left }),
+            Err(e) => {
+                tracing::warn!("[Summary] Fallo al calcular el churn de 24h: {:?}", e);
+                serde_json::Value::Null
+            }
+        };
+
+        Ok(serde_json::json!({
+            "reachable": reachable,
+            "total_known": total_known,
+            "networks": networks,
+            "change": change,
+            "churn_24h": churn_24h
+        }))
+    }
 }
 
 /// Porcentaje de `part` sobre `total`, redondeado a un decimal. Devuelve 0.0
@@ -2664,6 +2832,184 @@ mod tests {
         assert!(relay_false >= 1);
 
         sqlx::query("DELETE FROM bnetwork WHERE address LIKE 'smoke-test-node-38%'")
+            .execute(&db.0)
+            .await
+            .unwrap();
+    }
+
+    #[tokio::test]
+    async fn summary_smoke_temp() {
+        let db = Database::new().await.expect("DB disponible");
+        sqlx::query(
+            "CREATE TABLE IF NOT EXISTS node_daily (address TEXT NOT NULL, day DATE NOT NULL, ok INTEGER NOT NULL DEFAULT 0, fail INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (address, day))",
+        )
+        .execute(&db.0)
+        .await
+        .expect("tabla node_daily");
+        sqlx::query(
+            "CREATE TABLE IF NOT EXISTS network_snapshots (snapshot_time TIMESTAMPTZ PRIMARY KEY, data JSONB NOT NULL)",
+        )
+        .execute(&db.0)
+        .await
+        .expect("tabla network_snapshots");
+
+        let addr_joined = "smoke-test-node-39a";
+        let addr_left = "smoke-test-node-39b";
+        let addr_neither = "smoke-test-node-39c";
+        sqlx::query("DELETE FROM bnetwork WHERE address LIKE 'smoke-test-node-39%'")
+            .execute(&db.0)
+            .await
+            .unwrap();
+        sqlx::query("DELETE FROM node_daily WHERE address LIKE 'smoke-test-node-39%'")
+            .execute(&db.0)
+            .await
+            .unwrap();
+        sqlx::query("DELETE FROM network_snapshots WHERE data ? 'smoke39'")
+            .execute(&db.0)
+            .await
+            .unwrap();
+
+        // joined: añadido ahora mismo, con éxitos ayer y hoy y ningún éxito
+        // anterior a ayer.
+        sqlx::query(
+            "INSERT INTO bnetwork (address, incoming, type, added)
+             VALUES ($1, TRUE, 'ipv4', now())",
+        )
+        .bind(addr_joined)
+        .execute(&db.0)
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO node_daily (address, day, ok)
+             VALUES ($1, (now() AT TIME ZONE 'UTC')::date - 1, 1),
+                    ($1, (now() AT TIME ZONE 'UTC')::date, 1)",
+        )
+        .bind(addr_joined)
+        .execute(&db.0)
+        .await
+        .unwrap();
+
+        // left: entrante antiguo con éxitos hace dos días y ninguno ayer ni
+        // hoy.
+        sqlx::query(
+            "INSERT INTO bnetwork (address, incoming, type, added)
+             VALUES ($1, TRUE, 'ipv4', now() - INTERVAL '10 days')",
+        )
+        .bind(addr_left)
+        .execute(&db.0)
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO node_daily (address, day, ok)
+             VALUES ($1, (now() AT TIME ZONE 'UTC')::date - 2, 1)",
+        )
+        .bind(addr_left)
+        .execute(&db.0)
+        .await
+        .unwrap();
+
+        // ni joined ni left: éxitos hace dos días y hoy (el éxito de hoy lo
+        // descarta de `left` y su primer éxito anterior a ayer lo descarta de
+        // `joined`).
+        sqlx::query(
+            "INSERT INTO bnetwork (address, incoming, type, added)
+             VALUES ($1, TRUE, 'ipv4', now() - INTERVAL '10 days')",
+        )
+        .bind(addr_neither)
+        .execute(&db.0)
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO node_daily (address, day, ok)
+             VALUES ($1, (now() AT TIME ZONE 'UTC')::date - 2, 1),
+                    ($1, (now() AT TIME ZONE 'UTC')::date, 1)",
+        )
+        .bind(addr_neither)
+        .execute(&db.0)
+        .await
+        .unwrap();
+
+        // Búsqueda determinista del snapshot más cercano con marcas temporales
+        // futuras (no puede existir ningún snapshot real allí).
+        let future = chrono::Utc::now() + chrono::Duration::days(3650);
+        sqlx::query(
+            "INSERT INTO network_snapshots (snapshot_time, data)
+             VALUES ($1, '{\"reachable\": 42, \"smoke39\": true}')",
+        )
+        .bind(future + chrono::Duration::hours(1))
+        .execute(&db.0)
+        .await
+        .unwrap();
+        let closest = db
+            .get_closest_snapshot_reachable(future)
+            .await
+            .expect("snapshot más cercano");
+        assert_eq!(closest, Some(42));
+
+        // A 5 h del objetivo queda fuera de la tolerancia de ±3 h: None.
+        let future2 = future + chrono::Duration::days(1);
+        sqlx::query(
+            "INSERT INTO network_snapshots (snapshot_time, data)
+             VALUES ($1, '{\"reachable\": 43, \"smoke39\": true}')",
+        )
+        .bind(future2 + chrono::Duration::hours(5))
+        .execute(&db.0)
+        .await
+        .unwrap();
+        let closest2 = db
+            .get_closest_snapshot_reachable(future2)
+            .await
+            .expect("snapshot más cercano 2");
+        assert_eq!(closest2, None);
+
+        // El payload completo tiene la forma esperada con las tablas sembradas.
+        let payload = db.get_summary_payload().await.expect("payload del resumen");
+        let reachable = payload["reachable"].as_i64().expect("reachable");
+        let total_known = payload["total_known"].as_i64().expect("total_known");
+        assert!(reachable >= 3);
+        assert!(total_known >= reachable);
+        for key in ["ipv4", "ipv6", "onion", "i2p", "cjdns", "yggdrasil"] {
+            assert!(
+                payload["networks"][key].is_number(),
+                "networks.{} debe ser numérico",
+                key
+            );
+        }
+
+        // change.24h debe coincidir con la búsqueda del snapshot más cercano
+        // a (now - 24 h), sea cual sea el dato real de la base.
+        let expected_24h = db
+            .get_closest_snapshot_reachable(chrono::Utc::now() - chrono::Duration::hours(24))
+            .await
+            .expect("snapshot más cercano de 24h");
+        match expected_24h {
+            Some(past_reachable) => assert_eq!(
+                payload["change"]["24h"].as_i64(),
+                Some(reachable - past_reachable)
+            ),
+            None => assert!(payload["change"]["24h"].is_null()),
+        }
+        for key in ["7d", "30d"] {
+            assert!(
+                payload["change"][key].is_null() || payload["change"][key].is_number(),
+                "change.{} debe ser null o numérico",
+                key
+            );
+        }
+
+        let churn = payload["churn_24h"].as_object().expect("churn_24h");
+        assert!(churn["joined"].as_i64().unwrap_or(0) >= 1);
+        assert!(churn["left"].as_i64().unwrap_or(0) >= 1);
+
+        sqlx::query("DELETE FROM bnetwork WHERE address LIKE 'smoke-test-node-39%'")
+            .execute(&db.0)
+            .await
+            .unwrap();
+        sqlx::query("DELETE FROM node_daily WHERE address LIKE 'smoke-test-node-39%'")
+            .execute(&db.0)
+            .await
+            .unwrap();
+        sqlx::query("DELETE FROM network_snapshots WHERE data ? 'smoke39'")
             .execute(&db.0)
             .await
             .unwrap();
