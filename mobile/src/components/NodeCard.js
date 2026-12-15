@@ -2,6 +2,7 @@ import React from 'react';
 import { View, Text, StyleSheet, Share, TouchableOpacity } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { colors, spacing, radius, typography, card } from '../theme';
+import { formatPct } from '../utils/format';
 import { useFavorites } from '../services/FavoritesContext';
 
 const NETWORK_META = {
@@ -76,6 +77,16 @@ const relativeTime = (dateString) => {
     return `${Math.floor(days / 365)} y ago`;
 };
 
+// Green when all checks ok, amber when mixed, red when only failures, grey with no data
+const uptimeBarColor = (day) => {
+    const ok = typeof day.ok === 'number' ? day.ok : 0;
+    const fail = typeof day.fail === 'number' ? day.fail : 0;
+    if (ok > 0 && fail > 0) return colors.warning;
+    if (ok > 0) return colors.success;
+    if (fail > 0) return colors.danger;
+    return colors.border;
+};
+
 const absoluteDate = (dateString) => {
     if (!dateString) return null;
     const date = new Date(dateString);
@@ -123,6 +134,18 @@ const NodeCard = ({ node }) => {
     const flag = isPublicIp ? flagFromCode(node.country) : null;
     const locationText = [node.city, isPublicIp ? countryName(node.country) : null].filter(Boolean).join(', ');
 
+    const firstSeen = node.first_seen || node.added;
+    const lastSeen = node.last_seen || node.detected;
+    const clientLine = [node.client, node.version].filter(Boolean).join(' ');
+
+    const uptime = node.uptime || null;
+    const daily = uptime && Array.isArray(uptime.daily) ? uptime.daily : [];
+    const upDays = daily.filter((day) => (day.ok || 0) > 0 && (day.fail || 0) === 0).length;
+    const mixedDays = daily.filter((day) => (day.ok || 0) > 0 && (day.fail || 0) > 0).length;
+    const downDays = daily.filter((day) => (day.ok || 0) === 0 && (day.fail || 0) > 0).length;
+    const noDataDays = daily.length - upDays - mixedDays - downDays;
+    const uptimeLabel = `Uptime over the last ${daily.length} days: ${upDays} fully up, ${mixedDays} mixed, ${downDays} down, ${noDataDays} without data`;
+
     const handleShare = async () => {
         try {
             await Share.share({ message: buildShareText(node) });
@@ -169,6 +192,18 @@ const NodeCard = ({ node }) => {
                             {node.incoming ? 'Reachable' : 'Not reachable'}
                         </Text>
                     </View>
+                    {node.hosting && (
+                        <View style={[styles.badge, { backgroundColor: `${colors.info}26`, borderColor: colors.info }]}>
+                            <Text style={[styles.badgeText, { color: colors.info }]}>Cloud hosted</Text>
+                        </View>
+                    )}
+                    {node.cluster && (
+                        <View style={[styles.badge, { backgroundColor: `${colors.accent}26`, borderColor: colors.accent }]}>
+                            <Text style={[styles.badgeText, { color: colors.accent }]}>
+                                {`Part of a cluster of ${Number(node.cluster.nodes || 0).toLocaleString()} nodes (${node.cluster.prefix || 'unknown'})`}
+                            </Text>
+                        </View>
+                    )}
                 </View>
             </View>
 
@@ -207,18 +242,24 @@ const NodeCard = ({ node }) => {
             )}
 
             <Text style={styles.sectionTitle}>Activity</Text>
+            {clientLine && (
+                <View style={styles.row}>
+                    <Text style={styles.rowLabel}>Client</Text>
+                    <Text style={styles.rowValueText}>{clientLine}</Text>
+                </View>
+            )}
             <View style={styles.row}>
                 <Text style={styles.rowLabel}>First seen</Text>
                 <View style={styles.rowValue}>
-                    <Text style={styles.rowValueText}>{relativeTime(node.added) || 'Unknown'}</Text>
-                    {absoluteDate(node.added) && <Text style={styles.mutedText}>{absoluteDate(node.added)}</Text>}
+                    <Text style={styles.rowValueText}>{relativeTime(firstSeen) || 'Unknown'}</Text>
+                    {absoluteDate(firstSeen) && <Text style={styles.mutedText}>{absoluteDate(firstSeen)}</Text>}
                 </View>
             </View>
             <View style={styles.row}>
                 <Text style={styles.rowLabel}>Last seen</Text>
                 <View style={styles.rowValue}>
-                    <Text style={styles.rowValueText}>{relativeTime(node.detected) || 'Unknown'}</Text>
-                    {absoluteDate(node.detected) && <Text style={styles.mutedText}>{absoluteDate(node.detected)}</Text>}
+                    <Text style={styles.rowValueText}>{relativeTime(lastSeen) || 'Unknown'}</Text>
+                    {absoluteDate(lastSeen) && <Text style={styles.mutedText}>{absoluteDate(lastSeen)}</Text>}
                 </View>
             </View>
             <View style={styles.row}>
@@ -239,6 +280,40 @@ const NodeCard = ({ node }) => {
                     {typeof node.reliability_score === 'number' ? node.reliability_score : 'Unknown'}
                 </Text>
             </View>
+
+            {uptime && (
+                <>
+                    <Text style={styles.sectionTitle}>Uptime</Text>
+                    <View style={styles.uptimeTiles}>
+                        <View style={styles.uptimeTile}>
+                            <Text style={styles.uptimeTileLabel}>24h</Text>
+                            <Text style={styles.uptimeTileValue}>{formatPct(uptime.uptime_24h)}</Text>
+                        </View>
+                        <View style={styles.uptimeTile}>
+                            <Text style={styles.uptimeTileLabel}>7d</Text>
+                            <Text style={styles.uptimeTileValue}>{formatPct(uptime.uptime_7d)}</Text>
+                        </View>
+                        <View style={styles.uptimeTile}>
+                            <Text style={styles.uptimeTileLabel}>30d</Text>
+                            <Text style={styles.uptimeTileValue}>{formatPct(uptime.uptime_30d)}</Text>
+                        </View>
+                    </View>
+                    {daily.length > 0 && (
+                        <View
+                            style={styles.uptimeStrip}
+                            accessibilityRole="image"
+                            accessibilityLabel={uptimeLabel}
+                        >
+                            {daily.map((day) => (
+                                <View
+                                    key={day.day}
+                                    style={[styles.uptimeBar, { backgroundColor: uptimeBarColor(day) }]}
+                                />
+                            ))}
+                        </View>
+                    )}
+                </>
+            )}
 
             <TouchableOpacity
                 style={styles.shareButton}
@@ -360,6 +435,38 @@ const styles = StyleSheet.create({
         color: colors.textMuted,
         marginTop: spacing.xs,
         textAlign: 'right',
+    },
+    uptimeTiles: {
+        flexDirection: 'row',
+        gap: spacing.sm,
+    },
+    uptimeTile: {
+        flex: 1,
+        backgroundColor: colors.surfaceAlt,
+        borderWidth: 1,
+        borderColor: colors.border,
+        borderRadius: radius.md,
+        paddingVertical: spacing.md,
+        alignItems: 'center',
+    },
+    uptimeTileLabel: {
+        ...typography.caption,
+        color: colors.textSecondary,
+        marginBottom: spacing.xs,
+    },
+    uptimeTileValue: {
+        ...typography.h3,
+        ...typography.number,
+        color: colors.text,
+    },
+    uptimeStrip: {
+        flexDirection: 'row',
+        gap: spacing.xs,
+        marginTop: spacing.md,
+    },
+    uptimeBar: {
+        flex: 1,
+        height: spacing.xl,
     },
     shareButton: {
         minHeight: 44,

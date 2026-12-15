@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { View, Text, StyleSheet, ScrollView, ActivityIndicator } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { fetchNodeDetails } from '../services/api';
+import { fetchNodeDetails, fetchNodeV2 } from '../services/api';
 import { colors, spacing, typography } from '../theme';
 import NodeCard from '../components/NodeCard';
 
@@ -13,8 +13,14 @@ const NodeDetailScreen = ({ route }) => {
     useEffect(() => {
         const loadNode = async () => {
             try {
-                const data = await fetchNodeDetails(address);
-                setNode(data);
+                try {
+                    const data = await fetchNodeV2(address);
+                    setNode(data);
+                } catch (error) {
+                    console.warn('Node v2 fetch failed, falling back to v1:', error);
+                    const data = await fetchNodeDetails(address);
+                    setNode(data);
+                }
             } catch (error) {
                 console.error(error);
             } finally {
