@@ -1,25 +1,32 @@
-import React from 'react';
+import React, { useMemo } from 'react';
 import { View, Text, StyleSheet } from 'react-native';
-import { colors, spacing, radius, typography } from '../theme';
+import { useTheme } from '../theme';
 
-const BigStatCard = ({ title, value, change, changeLabel, color = colors.accent }) => {
+const BigStatCard = ({ title, value, change, changeLabel }) => {
+  const theme = useTheme();
+  const styles = useMemo(() => makeStyles(theme), [theme]);
+
   const hasChange = change !== undefined && change !== null;
   const isZero = hasChange && change === 0;
   const isNegative = hasChange && change < 0;
-  // Formato compacto: sin separadores de miles para números grandes
-  const formattedValue = value?.toString() || '0';
+  const formattedValue = value != null ? value.toLocaleString() : '0';
+  const changeText = isZero
+    ? '0'
+    : `${isNegative ? '-' : '+'}${Math.abs(change).toLocaleString()}`;
 
   return (
-    <View style={[styles.card, { borderLeftColor: color }]}>
+    <View style={styles.card}>
       <Text style={styles.title}>{title}</Text>
       <Text style={styles.value} maxFontSizeMultiplier={1.4}>{formattedValue}</Text>
       {hasChange && (
         <View style={styles.changeContainer}>
-          <Text style={[
-            styles.change,
-            isZero ? styles.zeroChange : (isNegative ? styles.negative : styles.positive)
-          ]}>
-            {isZero ? '0' : `${isNegative ? '↓' : '↑'} ${Math.abs(change).toLocaleString()}`}
+          <Text
+            style={[
+              styles.change,
+              isZero ? styles.zeroChange : isNegative ? styles.negative : styles.positive,
+            ]}
+          >
+            {changeText}
           </Text>
           <Text style={styles.changeLabel}>{changeLabel}</Text>
         </View>
@@ -28,60 +35,46 @@ const BigStatCard = ({ title, value, change, changeLabel, color = colors.accent 
   );
 };
 
-const styles = StyleSheet.create({
-  card: {
-    backgroundColor: colors.surface,
-    borderRadius: radius.lg,
-    paddingVertical: spacing.xl,
-    paddingHorizontal: spacing.md,
-    margin: spacing.sm,
-    borderWidth: 1,
-    borderColor: colors.border,
-    flex: 1,
-    borderLeftWidth: 4,
-    elevation: 4,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.3,
-    shadowRadius: 4,
-    minHeight: 120,
-    justifyContent: 'center',
-  },
-  title: {
-    ...typography.caption,
-    color: colors.textMuted,
-    fontWeight: '600',
-    textTransform: 'uppercase',
-    letterSpacing: 1,
-    marginBottom: spacing.sm,
-  },
-  value: {
-    ...typography.h1,
-    color: colors.text,
-    marginBottom: spacing.sm,
-  },
-  changeContainer: {
-    flexDirection: 'row',
-    alignItems: 'center',
-  },
-  change: {
-    fontSize: 14,
-    fontWeight: '600',
-    marginRight: spacing.xs,
-  },
-  positive: {
-    color: colors.success,
-  },
-  negative: {
-    color: colors.danger,
-  },
-  zeroChange: {
-    color: colors.textMuted,
-  },
-  changeLabel: {
-    ...typography.caption,
-    color: colors.textSecondary,
-  },
-});
+const makeStyles = (theme) =>
+  StyleSheet.create({
+    card: {
+      flex: 1,
+      paddingVertical: theme.spacing.md,
+    },
+    title: {
+      ...theme.typography.label,
+      color: theme.colors.ink2,
+      marginBottom: theme.spacing.sm,
+    },
+    value: {
+      ...theme.typography.stat,
+      color: theme.colors.ink,
+    },
+    changeContainer: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: theme.spacing.xs,
+      marginTop: theme.spacing.sm,
+    },
+    change: {
+      fontFamily: theme.fonts.figure,
+      fontSize: 15,
+      lineHeight: 20,
+      fontVariant: ['tabular-nums'],
+    },
+    positive: {
+      color: theme.colors.up,
+    },
+    negative: {
+      color: theme.colors.down,
+    },
+    zeroChange: {
+      color: theme.colors.ink2,
+    },
+    changeLabel: {
+      ...theme.typography.label,
+      color: theme.colors.ink2,
+    },
+  });
 
 export default React.memo(BigStatCard);

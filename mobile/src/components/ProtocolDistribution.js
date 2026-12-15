@@ -1,86 +1,88 @@
-import React from 'react';
+import React, { useMemo } from 'react';
 import { View, Text, StyleSheet } from 'react-native';
-import { colors, spacing, radius, typography, card } from '../theme';
-
-const ProtocolBar = ({ label, value, total, color }) => {
-  const percentage = total > 0 ? (value / total) * 100 : 0;
-  
-  return (
-    <View style={styles.container}>
-      <View style={styles.header}>
-        <Text style={styles.label}>{label}</Text>
-        <Text style={styles.value} maxFontSizeMultiplier={1.4}>{value.toLocaleString()}</Text>
-      </View>
-      <View style={styles.barBackground}>
-        <View 
-          style={[
-            styles.barFill, 
-            { width: `${percentage}%`, backgroundColor: color }
-          ]} 
-        />
-      </View>
-    </View>
-  );
-};
+import { useTheme } from '../theme';
 
 const ProtocolDistribution = ({ data }) => {
+  const theme = useTheme();
+  const styles = useMemo(() => makeStyles(theme), [theme]);
+
   const total = data.ipv4 + data.ipv6 + data.tor + data.i2p;
-  
+  const entries = [
+    { label: 'IPv4', value: data.ipv4, color: theme.colors.net.ipv4 },
+    { label: 'IPv6', value: data.ipv6, color: theme.colors.net.ipv6 },
+    { label: 'Tor', value: data.tor, color: theme.colors.net.onion },
+    { label: 'I2P', value: data.i2p, color: theme.colors.net.i2p },
+  ];
+  const pct = (value) => (total > 0 ? `${Math.round((value / total) * 100)}%` : '0%');
+
   return (
-    <View style={styles.card}>
-      <Text style={styles.title}>Protocol Distribution</Text>
-      <ProtocolBar label="IPv4" value={data.ipv4} total={total} color={colors.ipv4} />
-      <ProtocolBar label="IPv6" value={data.ipv6} total={total} color={colors.ipv6} />
-      <ProtocolBar label="Tor" value={data.tor} total={total} color={colors.tor} />
-      <ProtocolBar label="I2P" value={data.i2p} total={total} color={colors.i2p} />
+    <View>
+      <View
+        style={styles.bar}
+        accessible
+        accessibilityRole="image"
+        accessibilityLabel={`Protocol distribution: ${entries
+          .map((entry) => `${entry.label} ${pct(entry.value)}`)
+          .join(', ')}`}
+      >
+        {total > 0 &&
+          entries.map(
+            (entry) =>
+              entry.value > 0 && (
+                <View
+                  key={entry.label}
+                  style={{
+                    width: `${(entry.value / total) * 100}%`,
+                    backgroundColor: entry.color,
+                  }}
+                />
+              )
+          )}
+      </View>
+      <View style={styles.legend}>
+        {entries.map((entry) => (
+          <View key={entry.label} style={styles.legendItem}>
+            <View style={[styles.legendDot, { backgroundColor: entry.color }]} />
+            <Text style={styles.legendText}>
+              {entry.label} {pct(entry.value)}
+            </Text>
+          </View>
+        ))}
+      </View>
     </View>
   );
 };
 
-const styles = StyleSheet.create({
-  card: {
-    ...card,
-    padding: spacing.xl,
-    margin: spacing.lg,
-    elevation: 4,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.3,
-    shadowRadius: 4,
-  },
-  title: {
-    ...typography.h2,
-    color: colors.text,
-    marginBottom: spacing.lg,
-  },
-  container: {
-    marginBottom: spacing.lg,
-  },
-  header: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    marginBottom: spacing.sm,
-  },
-  label: {
-    color: colors.textSecondary,
-    fontSize: 14,
-    fontWeight: '600',
-  },
-  value: {
-    color: colors.text,
-    fontSize: 14,
-    fontWeight: 'bold',
-  },
-  barBackground: {
-    height: 8,
-    backgroundColor: colors.border,
-    borderRadius: 4,
-    overflow: 'hidden',
-  },
-  barFill: {
-    height: '100%',
-    borderRadius: 4,
-  },
-});
+const makeStyles = (theme) =>
+  StyleSheet.create({
+    bar: {
+      flexDirection: 'row',
+      height: 10,
+      borderRadius: 5,
+      overflow: 'hidden',
+      backgroundColor: theme.colors.line,
+    },
+    legend: {
+      flexDirection: 'row',
+      flexWrap: 'wrap',
+      gap: theme.spacing.md,
+      marginTop: theme.spacing.md,
+    },
+    legendItem: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: theme.spacing.xs,
+    },
+    legendDot: {
+      width: 8,
+      height: 8,
+      borderRadius: 4,
+    },
+    legendText: {
+      ...theme.typography.label,
+      color: theme.colors.ink2,
+      fontVariant: ['tabular-nums'],
+    },
+  });
 
 export default React.memo(ProtocolDistribution);
