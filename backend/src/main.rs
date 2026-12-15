@@ -434,7 +434,6 @@ async fn run_geoip_update_task(
     city_reader: common::GeoIpReader,
     asn_reader: common::GeoIpAsnReader,
 ) {
-    let mut interval = tokio::time::interval(Duration::from_secs(60 * 60 * 24 * 7));
     let client = reqwest::Client::new();
     let license_key = match std::env::var("MAXMIND_LICENSE_KEY") {
         Ok(key) => key,
@@ -444,42 +443,119 @@ async fn run_geoip_update_task(
         }
     };
 
-    loop {
-        interval.tick().await;
-        tracing::info!("[Mantenimiento] Buscando actualizaciones para bases de datos GeoIP...");
-
-        if let Err(e) = download_and_update_maxmind_db(
+    // Al arrancar, la primera actualización solo se ejecuta si el archivo
+    // City no existe o tiene más de 7 días de antigüedad.
+    if geoip_db_is_stale("GeoLite2-City.mmdb") {
+        update_geoip_db(
             &client,
             &license_key,
             "GeoLite2-City",
             "GeoLite2-City.mmdb",
+            || city_reader.reload(),
         )
-        .await
-        {
-            tracing::error!("[Mantenimiento] Fallo al actualizar GeoLite2-City: {}", e);
-        } else if let Err(e) = city_reader.reload() {
-            tracing::error!("[Mantenimiento] Fallo al recargar GeoLite2-City: {}", e);
-        } else {
-            tracing::info!("[Mantenimiento] GeoLite2-City actualizada y recargada.");
-        }
+        .await;
+    } else {
+        tracing::info!("[Mantenimiento] GeoIP: GeoLite2-City vigente; se omite la actualización inicial.");
+    }
+
+    let mut interval = tokio::time::interval(Duration::from_secs(60 * 60 * 24 * 7));
+    // El primer tick de un interval es inmediato; el arranque ya se cubrió arriba.
+    interval.tick().await;
+    loop {
+        interval.tick().await;
+
+        update_geoip_db(
+            &client,
+            &license_key,
+            "GeoLite2-City",
+            "GeoLite2-City.mmdb",
+            || city_reader.reload(),
+        )
+        .await;
 
         sleep(Duration::from_secs(5)).await;
 
-        if let Err(e) = download_and_update_maxmind_db(
+        update_geoip_db(
             &client,
             &license_key,
             "GeoLite2-ASN",
             "GeoLite2-ASN.mmdb",
+            || asn_reader.reload(),
         )
-        .await
+        .await;
+    }
+}
+
+/// Descarga e instala una base de datos MaxMind, recarga su lector y registra
+/// el resultado de la operación completa.
+async fn update_geoip_db<F>(
+    client: &reqwest::Client,
+    license_key: &str,
+    edition_id: &str,
+    final_filename: &str,
+    reload: F,
+) where
+    F: FnOnce() -> anyhow::Result<()>,
+{
+    if let Err(e) =
+        download_and_update_maxmind_db(client, license_key, edition_id, final_filename).await
+    {
+        tracing::error!("GeoIP: fallo al actualizar {}: {}", edition_id, e);
+        return;
+    }
+    if let Err(e) = reload() {
+        tracing::error!("GeoIP: fallo al recargar {}: {}", edition_id, e);
+        return;
+    }
+    tracing::info!("GeoIP: {} actualizada", edition_id);
+}
+
+/// Devuelve true si el archivo mmdb de GeoIP no existe o su última
+/// modificación tiene más de 7 días.
+fn geoip_db_is_stale(final_filename: &str) -> bool {
+    const MAX_AGE: std::time::Duration = std::time::Duration::from_secs(60 * 60 * 24 * 7);
+    let path = match common::get_geoip_db_path(final_filename) {
+        Ok(path) => path,
+        Err(_) => return true,
+    };
+    let modified = std::fs::metadata(&path)
+        .ok()
+        .and_then(|metadata| metadata.modified().ok());
+    match modified {
+        Some(modified) => modified.elapsed().map_or(true, |age| age > MAX_AGE),
+        None => true,
+    }
+}
+
+/// Busca en `dir` un archivo cuyo nombre sea `filename` o termine en ".mmdb",
+/// recorriendo subdirectorios hasta una profundidad máxima de 3 niveles.
+fn find_mmdb_file(dir: &std::path::Path, filename: &str) -> Option<std::path::PathBuf> {
+    find_mmdb_file_recursive(dir, filename, 0)
+}
+
+fn find_mmdb_file_recursive(
+    dir: &std::path::Path,
+    filename: &str,
+    depth: usize,
+) -> Option<std::path::PathBuf> {
+    if depth > 3 {
+        return None;
+    }
+    for entry in std::fs::read_dir(dir).ok()?.flatten() {
+        let path = entry.path();
+        if entry.file_type().map(|t| t.is_dir()).unwrap_or(false) {
+            if let Some(found) = find_mmdb_file_recursive(&path, filename, depth + 1) {
+                return Some(found);
+            }
+        } else if path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .map_or(false, |name| name == filename || name.ends_with(".mmdb"))
         {
-            tracing::error!("[Mantenimiento] Fallo al actualizar GeoLite2-ASN: {}", e);
-        } else if let Err(e) = asn_reader.reload() {
-            tracing::error!("[Mantenimiento] Fallo al recargar GeoLite2-ASN: {}", e);
-        } else {
-            tracing::info!("[Mantenimiento] GeoLite2-ASN actualizada y recargada.");
+            return Some(path);
         }
     }
+    None
 }
 
 async fn download_and_update_maxmind_db(
@@ -496,6 +572,14 @@ async fn download_and_update_maxmind_db(
     );
 
     let response = client.get(&download_url).send().await?;
+    if !response.status().is_success() {
+        // El mensaje incluye solo el estado HTTP; nunca la URL completa ni la license key.
+        anyhow::bail!(
+            "Descarga de {} fallida: el servidor respondió con estado HTTP {}",
+            edition_id,
+            response.status()
+        );
+    }
     let content = response.bytes().await?;
     let temp_tar_path = std::env::temp_dir().join(format!("{}.tar.gz", edition_id));
     let mut temp_tar_file = tokio::fs::File::create(&temp_tar_path).await?;
@@ -515,27 +599,37 @@ async fn download_and_update_maxmind_db(
     })
     .await??;
 
-    if let Some(entry) = std::fs::read_dir(&temp_extract_path)?
-        .flatten()
-        .find(|e| e.path().extension().map_or(false, |ext| ext == "mmdb"))
-    {
-        let temp_mmdb_path = entry.path();
-
-        let mut final_path = std::env::current_dir()?;
-        final_path.push("database");
-        final_path.push(final_filename);
-
-        if let Some(parent) = final_path.parent() {
-            std::fs::create_dir_all(parent)?;
+    // El tar.gz de MaxMind incluye un subdirectorio (p. ej.
+    // GeoLite2-City_20261210/GeoLite2-City.mmdb), así que la búsqueda es
+    // recursiva en lugar de limitarse al nivel superior del directorio de
+    // extracción.
+    let mmdb_path = match find_mmdb_file(&temp_extract_path, final_filename) {
+        Some(path) => path,
+        None => {
+            let _ = tokio::fs::remove_file(&temp_tar_path).await;
+            let _ = tokio::fs::remove_dir_all(&temp_extract_path).await;
+            anyhow::bail!("no .mmdb found in archive");
         }
+    };
 
-        tracing::info!(
-            "[Mantenimiento] Guardando {} en {}",
-            final_filename,
-            final_path.display()
-        );
-        tokio::fs::rename(temp_mmdb_path, final_path).await?;
+    // Se escribe en la misma ruta desde la que el lector carga el archivo.
+    let final_path = common::get_geoip_db_path(final_filename)?;
+    if let Some(parent) = final_path.parent() {
+        std::fs::create_dir_all(parent)?;
     }
+
+    // El archivo descomprimido está en temp_dir(), que puede pertenecer a
+    // otro filesystem: primero se copia junto al destino y después se
+    // renombra, lo cual es atómico dentro del mismo filesystem.
+    let tmp_final_path = std::path::PathBuf::from(format!("{}.tmp", final_path.display()));
+
+    tracing::info!(
+        "[Mantenimiento] Guardando {} en {}",
+        final_filename,
+        final_path.display()
+    );
+    tokio::fs::copy(&mmdb_path, &tmp_final_path).await?;
+    tokio::fs::rename(&tmp_final_path, &final_path).await?;
 
     let _ = tokio::fs::remove_file(&temp_tar_path).await;
     let _ = tokio::fs::remove_dir_all(&temp_extract_path).await;
@@ -947,7 +1041,86 @@ async fn get_software_history(
 
 #[cfg(test)]
 mod tests {
-    use super::normalize_node_address;
+    use super::{find_mmdb_file, normalize_node_address};
+    use std::path::PathBuf;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    static TEMP_DIR_COUNTER: AtomicUsize = AtomicUsize::new(0);
+
+    fn unique_temp_dir(name: &str) -> PathBuf {
+        let count = TEMP_DIR_COUNTER.fetch_add(1, Ordering::SeqCst);
+        let dir = std::env::temp_dir().join(format!(
+            "crawly_test_{}_{}_{}",
+            name,
+            std::process::id(),
+            count
+        ));
+        std::fs::create_dir_all(&dir).expect("No se pudo crear el directorio temporal");
+        dir
+    }
+
+    #[test]
+    fn find_mmdb_in_subdirectory() {
+        // Estructura real del tar.gz de MaxMind: el mmdb vive dentro de un
+        // subdirectorio con la fecha de la edición.
+        let dir = unique_temp_dir("find_mmdb_subdir");
+        let edition_dir = dir.join("GeoLite2-City_20261210");
+        std::fs::create_dir_all(&edition_dir).unwrap();
+        let mmdb = edition_dir.join("GeoLite2-City.mmdb");
+        std::fs::write(&mmdb, b"fake-mmdb").unwrap();
+
+        assert_eq!(
+            find_mmdb_file(&dir, "GeoLite2-City.mmdb"),
+            Some(mmdb.clone())
+        );
+
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn find_mmdb_accepts_any_mmdb_name() {
+        let dir = unique_temp_dir("find_mmdb_any_name");
+        let mmdb = dir.join("GeoLite2-ASN.mmdb");
+        std::fs::write(&mmdb, b"fake-mmdb").unwrap();
+
+        // Se acepta cualquier archivo .mmdb aunque el nombre no coincida con
+        // final_filename.
+        assert_eq!(find_mmdb_file(&dir, "GeoLite2-City.mmdb"), Some(mmdb));
+
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn find_mmdb_ignores_non_mmdb_files() {
+        let dir = unique_temp_dir("find_mmdb_no_mmdb");
+        std::fs::write(dir.join("README.txt"), b"docs").unwrap();
+        let edition_dir = dir.join("GeoLite2-City_20261210");
+        std::fs::create_dir_all(&edition_dir).unwrap();
+        std::fs::write(edition_dir.join("LICENSE"), b"legal").unwrap();
+
+        assert_eq!(find_mmdb_file(&dir, "GeoLite2-City.mmdb"), None);
+
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn find_mmdb_respects_max_depth() {
+        let dir = unique_temp_dir("find_mmdb_depth");
+        let deep = dir.join("a").join("b").join("c").join("d");
+        std::fs::create_dir_all(&deep).unwrap();
+        std::fs::write(deep.join("GeoLite2-City.mmdb"), b"fake-mmdb").unwrap();
+
+        // A 4 niveles de subdirectorios queda fuera de la profundidad máxima.
+        assert_eq!(find_mmdb_file(&dir, "GeoLite2-City.mmdb"), None);
+
+        // A 3 niveles sí se encuentra.
+        let shallow = dir.join("a").join("b").join("c");
+        let shallow_mmdb = shallow.join("GeoLite2-City.mmdb");
+        std::fs::write(&shallow_mmdb, b"fake-mmdb").unwrap();
+        assert_eq!(find_mmdb_file(&dir, "GeoLite2-City.mmdb"), Some(shallow_mmdb));
+
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 
     #[test]
     fn normalize_strips_port_with_single_colon() {

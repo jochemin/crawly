@@ -205,7 +205,10 @@ pub fn is_publicly_routable(ip: IpAddr) -> bool {
     }
 }
 
-fn get_geoip_db_path(filename: &str) -> anyhow::Result<std::path::PathBuf> {
+/// Ruta desde la que los lectores GeoIP cargan sus archivos mmdb. La tarea de
+/// actualización usa esta misma ruta para escribir, de modo que ambos lados
+/// apuntan siempre al mismo archivo.
+pub fn get_geoip_db_path(filename: &str) -> anyhow::Result<std::path::PathBuf> {
     let mut path = std::env::current_dir()?;
     path.push("database");
     path.push(filename);
