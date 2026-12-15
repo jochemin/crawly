@@ -495,6 +495,15 @@ const DashboardScreen = ({ navigation }) => {
         >
           <Text style={styles.checkNodeButtonText}>Check node by address</Text>
         </TouchableOpacity>
+
+        <TouchableOpacity
+          style={styles.methodologyButton}
+          onPress={() => navigation.navigate('Methodology')}
+          accessibilityRole="button"
+          accessibilityLabel="How is this measured?"
+        >
+          <Text style={styles.methodologyButtonText}>How is this measured?</Text>
+        </TouchableOpacity>
       </ScrollView>
     </SafeAreaView>
   );
@@ -771,6 +780,16 @@ const makeStyles = (theme) =>
       fontSize: 15,
       lineHeight: 20,
       color: theme.colors.onSignal,
+    },
+    methodologyButton: {
+      alignSelf: 'flex-start',
+      minHeight: 44,
+      justifyContent: 'center',
+      marginBottom: theme.spacing.md,
+    },
+    methodologyButtonText: {
+      ...theme.typography.label,
+      color: theme.colors.signalText,
     },
   });
 
