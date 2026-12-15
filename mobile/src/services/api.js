@@ -86,6 +86,24 @@ export const fetchSoftwareHistory = async (range = '24h') => {
   }
 };
 
+export const fetchCountries = async () => {
+  try {
+    return await request('/api/stats/countries');
+  } catch (error) {
+    console.error('Error fetching countries:', error);
+    throw error;
+  }
+};
+
+export const fetchProviders = async () => {
+  try {
+    return await request('/api/stats/providers');
+  } catch (error) {
+    console.error('Error fetching providers:', error);
+    throw error;
+  }
+};
+
 export const searchNodes = async (query) => {
   try {
     return await request(`/api/nodes/search?q=${encodeURIComponent(query)}`);
