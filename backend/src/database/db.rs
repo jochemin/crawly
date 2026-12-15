@@ -198,6 +198,39 @@ pub struct ProtocolVersionRow {
     pub nodes: i64,
 }
 
+#[derive(Serialize, Debug)]
+pub struct NodeUptimeDay {
+    pub day: String,
+    pub ok: i64,
+    pub fail: i64,
+}
+
+#[derive(Serialize, Debug)]
+pub struct NodeUptime {
+    pub uptime_24h: Option<f64>,
+    pub uptime_7d: Option<f64>,
+    pub uptime_30d: Option<f64>,
+    pub checks_30d: i64,
+    pub daily: Vec<NodeUptimeDay>,
+}
+
+#[derive(sqlx::FromRow)]
+struct NodeUptimeAggregates {
+    ok_24h: i64,
+    total_24h: i64,
+    ok_7d: i64,
+    total_7d: i64,
+    ok_30d: i64,
+    total_30d: i64,
+}
+
+#[derive(sqlx::FromRow)]
+struct NodeUptimeDailyRow {
+    day: String,
+    ok: i64,
+    fail: i64,
+}
+
 impl Database {
     pub async fn new() -> Result<Self> {
         dotenvy::dotenv().ok();
@@ -364,6 +397,22 @@ impl Database {
 
         tracing::info!(
             "[Mantenimiento] Limpieza de BBDD completada. Se eliminaron {} nodos antiguos.",
+            result.rows_affected()
+        );
+
+        Ok(())
+    }
+
+    pub async fn clean_node_daily(&self) -> Result<()> {
+        let result = sqlx::query(
+            "DELETE FROM node_daily WHERE day < (now() AT TIME ZONE 'UTC')::date - 40",
+        )
+        .execute(&self.0)
+        .await
+        .context("Error al limpiar la BBDD (clean_node_daily)")?;
+
+        tracing::info!(
+            "[Mantenimiento] Limpieza de node_daily completada. Se eliminaron {} registros antiguos.",
             result.rows_affected()
         );
 
@@ -811,6 +860,21 @@ impl Database {
             address_str
         ))?;
 
+        sqlx::query(
+            r#"
+            INSERT INTO node_daily (address, day, ok)
+            VALUES ($1, (now() AT TIME ZONE 'UTC')::date, 1)
+            ON CONFLICT (address, day) DO UPDATE SET ok = node_daily.ok + 1
+            "#,
+        )
+        .bind(&address_str)
+        .execute(&self.0)
+        .await
+        .context(format!(
+            "Fallo al registrar el éxito diario para {}",
+            address_str
+        ))?;
+
         Ok(())
     }
 
@@ -838,6 +902,28 @@ impl Database {
                 );
                 return Ok(());
             };
+
+        // Solo se registra el fallo diario si el nodo es entrante o tiene
+        // fiabilidad positiva, para no ensuciar node_daily con nodos que
+        // nunca funcionaron. Se evalúa antes del UPDATE para no perder el
+        // registro cuando el nodo se elimina por pruning.
+        sqlx::query(
+            r#"
+            INSERT INTO node_daily (address, day, fail)
+            SELECT $1, (now() AT TIME ZONE 'UTC')::date, 1
+            FROM bnetwork
+            WHERE address = $2 AND (incoming OR reliability_score > 0)
+            ON CONFLICT (address, day) DO UPDATE SET fail = node_daily.fail + 1
+            "#,
+        )
+        .bind(address)
+        .bind(address)
+        .execute(&self.0)
+        .await
+        .context(format!(
+            "Fallo al registrar el fallo diario para {}",
+            address
+        ))?;
 
         let new_failures = current_failures + 1;
 
@@ -885,6 +971,70 @@ impl Database {
         }
 
         Ok(())
+    }
+
+    pub async fn get_node_uptime(&self, address: &str) -> Result<NodeUptime> {
+        let aggregates = sqlx::query_as::<_, NodeUptimeAggregates>(
+            r#"
+            WITH cutoff AS (
+                SELECT (now() AT TIME ZONE 'UTC')::date AS today
+            )
+            SELECT
+                COALESCE(SUM(nd.ok) FILTER (WHERE nd.day >= c.today - 1), 0)::bigint AS ok_24h,
+                COALESCE(SUM(nd.ok + nd.fail) FILTER (WHERE nd.day >= c.today - 1), 0)::bigint AS total_24h,
+                COALESCE(SUM(nd.ok) FILTER (WHERE nd.day >= c.today - 6), 0)::bigint AS ok_7d,
+                COALESCE(SUM(nd.ok + nd.fail) FILTER (WHERE nd.day >= c.today - 6), 0)::bigint AS total_7d,
+                COALESCE(SUM(nd.ok), 0)::bigint AS ok_30d,
+                COALESCE(SUM(nd.ok + nd.fail), 0)::bigint AS total_30d
+            FROM node_daily nd
+            CROSS JOIN cutoff c
+            WHERE nd.address = $1 AND nd.day >= c.today - 29
+            "#,
+        )
+        .bind(address)
+        .fetch_one(&self.0)
+        .await
+        .context(format!(
+            "Fallo al obtener el uptime agregado para {}",
+            address
+        ))?;
+
+        let daily_rows = sqlx::query_as::<_, NodeUptimeDailyRow>(
+            r#"
+            SELECT to_char(gs.day, 'YYYY-MM-DD') AS day,
+                   COALESCE(nd.ok, 0)::bigint AS ok,
+                   COALESCE(nd.fail, 0)::bigint AS fail
+            FROM generate_series(
+                     ((now() AT TIME ZONE 'UTC')::date - 29)::timestamp,
+                     (now() AT TIME ZONE 'UTC')::date::timestamp,
+                     '1 day'::interval
+                 ) AS gs(day)
+            LEFT JOIN node_daily nd ON nd.address = $1 AND nd.day = gs.day::date
+            ORDER BY gs.day
+            "#,
+        )
+        .bind(address)
+        .fetch_all(&self.0)
+        .await
+        .context(format!(
+            "Fallo al obtener el desglose diario para {}",
+            address
+        ))?;
+
+        Ok(NodeUptime {
+            uptime_24h: uptime_pct(aggregates.ok_24h, aggregates.total_24h),
+            uptime_7d: uptime_pct(aggregates.ok_7d, aggregates.total_7d),
+            uptime_30d: uptime_pct(aggregates.ok_30d, aggregates.total_30d),
+            checks_30d: aggregates.total_30d,
+            daily: daily_rows
+                .into_iter()
+                .map(|r| NodeUptimeDay {
+                    day: r.day,
+                    ok: r.ok,
+                    fail: r.fail,
+                })
+                .collect(),
+        })
     }
 
     pub async fn get_software_version_stats(&self) -> Result<Vec<SoftwareVersionStat>> {
@@ -1310,9 +1460,18 @@ fn share_pct(part: i64, total: i64) -> f64 {
     ((part as f64 / total as f64) * 100.0 * 10.0).round() / 10.0
 }
 
+/// Porcentaje de aciertos `ok` sobre el total de comprobaciones, redondeado
+/// a un decimal. Devuelve `None` si no hay comprobaciones registradas.
+fn uptime_pct(ok: i64, total: i64) -> Option<f64> {
+    if total <= 0 {
+        return None;
+    }
+    Some(((ok as f64 / total as f64) * 100.0 * 10.0).round() / 10.0)
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{parse_service_flags, share_pct};
+    use super::{parse_service_flags, share_pct, uptime_pct, Database};
 
     #[test]
     fn parse_service_flags_extracts_flag_names() {
@@ -1347,5 +1506,154 @@ mod tests {
         assert_eq!(share_pct(0, 0), 0.0);
         assert_eq!(share_pct(123, 0), 0.0);
         assert_eq!(share_pct(0, 50), 0.0);
+    }
+
+    #[test]
+    fn uptime_pct_rounds_to_one_decimal() {
+        assert_eq!(uptime_pct(1, 3), Some(33.3));
+        assert_eq!(uptime_pct(123, 1000), Some(12.3));
+        assert_eq!(uptime_pct(1, 7), Some(14.3));
+        assert_eq!(uptime_pct(7, 7), Some(100.0));
+    }
+
+    #[test]
+    fn uptime_pct_returns_none_without_checks() {
+        assert_eq!(uptime_pct(0, 0), None);
+        assert_eq!(uptime_pct(5, 0), None);
+        assert_eq!(uptime_pct(0, 10), Some(0.0));
+    }
+
+    #[tokio::test]
+    async fn node_uptime_smoke_temp() {
+        let db = Database::new().await.expect("DB disponible");
+        sqlx::query(
+            "CREATE TABLE IF NOT EXISTS node_daily (address TEXT NOT NULL, day DATE NOT NULL, ok INTEGER NOT NULL DEFAULT 0, fail INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (address, day))",
+        )
+        .execute(&db.0)
+        .await
+        .expect("tabla node_daily");
+
+        let addr = "smoke-test-node-34";
+        let today = chrono::Utc::now().date_naive();
+        let today_str = today.format("%Y-%m-%d").to_string();
+        let first_day_str = (today - chrono::Duration::days(29))
+            .format("%Y-%m-%d")
+            .to_string();
+
+        sqlx::query("DELETE FROM node_daily WHERE address = $1")
+            .bind(addr)
+            .execute(&db.0)
+            .await
+            .unwrap();
+
+        // éxito hoy y ayer, fallo hoy (sumado a la fila de hoy), y una fila vieja para la retención
+        sqlx::query(
+            "INSERT INTO node_daily (address, day, ok) VALUES ($1, (now() AT TIME ZONE 'UTC')::date, 1) ON CONFLICT (address, day) DO UPDATE SET ok = node_daily.ok + 1",
+        )
+        .bind(addr)
+        .execute(&db.0)
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO node_daily (address, day, ok) VALUES ($1, (now() AT TIME ZONE 'UTC')::date - 1, 1)",
+        )
+        .bind(addr)
+        .execute(&db.0)
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO node_daily (address, day, fail) VALUES ($1, (now() AT TIME ZONE 'UTC')::date, 2) ON CONFLICT (address, day) DO UPDATE SET fail = node_daily.fail + 2",
+        )
+        .bind(addr)
+        .execute(&db.0)
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO node_daily (address, day, fail) VALUES ($1, (now() AT TIME ZONE 'UTC')::date - 41, 9)",
+        )
+        .bind(addr)
+        .execute(&db.0)
+        .await
+        .unwrap();
+
+        // nodo sin datos: payload vacío (30 días), sin errores
+        let empty = db.get_node_uptime("no-existe-34").await.expect("uptime vacio");
+        assert_eq!(empty.daily.len(), 30);
+        assert!(empty.daily.iter().all(|d| d.ok == 0 && d.fail == 0));
+        assert_eq!(empty.checks_30d, 0);
+        assert_eq!(empty.uptime_24h, None);
+        assert_eq!(empty.uptime_7d, None);
+        assert_eq!(empty.uptime_30d, None);
+
+        // sin fila en bnetwork: el INSERT...SELECT condicional no inserta nada
+        let fail_select = |db: &Database| {
+            sqlx::query(
+                "INSERT INTO node_daily (address, day, fail) SELECT $1, (now() AT TIME ZONE 'UTC')::date, 1 FROM bnetwork WHERE address = $2 AND (incoming OR reliability_score > 0) ON CONFLICT (address, day) DO UPDATE SET fail = node_daily.fail + 1",
+            )
+            .bind(addr)
+            .bind(addr)
+        };
+        let res = fail_select(&db).execute(&db.0).await.unwrap();
+        assert_eq!(res.rows_affected(), 0);
+
+        let uptime = db.get_node_uptime(addr).await.expect("uptime");
+        assert_eq!(uptime.daily.len(), 30);
+        assert_eq!(uptime.daily.first().unwrap().day, first_day_str);
+        assert_eq!(uptime.daily.last().unwrap().day, today_str);
+        let last = uptime.daily.last().unwrap();
+        assert_eq!(last.ok, 1);
+        assert_eq!(last.fail, 2);
+        assert_eq!(uptime.checks_30d, 4); // la fila de hace 41 días no cuenta
+        assert_eq!(uptime.uptime_24h, Some(50.0)); // ok=2 (hoy+ayer), total=4
+        assert_eq!(uptime.uptime_7d, Some(50.0));
+        assert_eq!(uptime.uptime_30d, Some(50.0));
+
+        // con nodo entrante en bnetwork: inserta y suma sobre el conflicto
+        sqlx::query("INSERT INTO bnetwork (address, incoming) VALUES ($1, TRUE)")
+            .bind(addr)
+            .execute(&db.0)
+            .await
+            .unwrap();
+        let res = fail_select(&db).execute(&db.0).await.unwrap();
+        assert_eq!(res.rows_affected(), 1); // ON CONFLICT DO UPDATE cuenta como 1
+        let uptime = db.get_node_uptime(addr).await.expect("uptime");
+        assert_eq!(uptime.daily.last().unwrap().fail, 3);
+        assert_eq!(uptime.checks_30d, 5);
+        assert_eq!(uptime.uptime_24h, Some(40.0)); // 2/5
+
+        // nodo no entrante y sin fiabilidad: no se registra
+        sqlx::query(
+            "UPDATE bnetwork SET incoming = FALSE, reliability_score = 0 WHERE address = $1",
+        )
+        .bind(addr)
+        .execute(&db.0)
+        .await
+        .unwrap();
+        let res = fail_select(&db).execute(&db.0).await.unwrap();
+        assert_eq!(res.rows_affected(), 0);
+        let uptime = db.get_node_uptime(addr).await.expect("uptime");
+        assert_eq!(uptime.daily.last().unwrap().fail, 3);
+
+        // retención: borra filas de hace más de 40 días
+        db.clean_node_daily().await.expect("clean_node_daily");
+        let old_rows: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM node_daily WHERE address = $1 AND day < (now() AT TIME ZONE 'UTC')::date - 40",
+        )
+        .bind(addr)
+        .fetch_one(&db.0)
+        .await
+        .unwrap();
+        assert_eq!(old_rows, 0);
+
+        sqlx::query("DELETE FROM node_daily WHERE address = $1")
+            .bind(addr)
+            .execute(&db.0)
+            .await
+            .unwrap();
+        sqlx::query("DELETE FROM bnetwork WHERE address = $1")
+            .bind(addr)
+            .execute(&db.0)
+            .await
+            .unwrap();
     }
 }

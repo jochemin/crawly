@@ -369,6 +369,12 @@ async fn run_db_cleanup_task(db: db::Database, mut shutdown_rx: broadcast::Recei
                 if let Err(e) = db.clean_db().await {
                     tracing::error!("[Mantenimiento] Fallo al limpiar la base de datos: {}", e);
                 }
+                if let Err(e) = db.clean_node_daily().await {
+                    tracing::error!(
+                        "[Mantenimiento] Fallo al limpiar node_daily: {}",
+                        e
+                    );
+                }
             }
             _ = shutdown_rx.recv() => {
                 tracing::info!("[Mantenimiento] Tarea de limpieza terminando...");
