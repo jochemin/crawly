@@ -21,7 +21,8 @@ use tokio_socks::tcp::Socks5Stream;
 
 use sha3::{Digest, Sha3_256};
 use std::collections::HashMap;
-use std::sync::OnceLock;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, OnceLock};
 
 static TOR_PROXY_ADDR: OnceLock<String> = OnceLock::new();
 static I2P_PROXY_ADDR: OnceLock<String> = OnceLock::new();
@@ -42,6 +43,7 @@ async fn handle_stream<S>(
     db: &crate::db::Database,
     address_str: String,
     mut stream: S,
+    handshake_completed: Arc<AtomicBool>,
 ) -> Result<()>
 where
     S: AsyncRead + AsyncWrite + Unpin + Send,
@@ -102,6 +104,8 @@ where
                 if let Err(e) = db.handle_successful_connection(&address_str).await {
                     tracing::error!("Fallo de BBDD (handle_success) para {}: {}", address_str, e);
                 }
+
+                handshake_completed.store(true, Ordering::Release);
 
                 if let Err(e) = db
                     .update_handshake_info(
@@ -407,8 +411,27 @@ where
     Ok(())
 }
 
+/// A node that completed the handshake (sent its 'version') counts as a success
+/// even if the conversation later errors or times out, so the crawler must not
+/// also register a failure for it.
+fn resolve_conversation_result(
+    handshake_completed: &AtomicBool,
+    result: Result<()>,
+) -> Result<()> {
+    match result {
+        Ok(()) => Ok(()),
+        Err(e) if handshake_completed.load(Ordering::Acquire) => {
+            tracing::debug!(target: "p2p", "conversation ended after handshake: {}", e);
+            Ok(())
+        }
+        Err(e) => Err(e),
+    }
+}
+
 pub async fn converse(db: &crate::db::Database, address: SocketAddr) -> Result<()> {
     let conversation_timeout = Duration::from_secs(60);
+    let handshake_completed = Arc::new(AtomicBool::new(false));
+    let handshake_for_task = handshake_completed.clone();
 
     let task = async move {
         let connect_timeout = Duration::from_secs(5);
@@ -429,16 +452,18 @@ pub async fn converse(db: &crate::db::Database, address: SocketAddr) -> Result<(
 
         tracing::debug!(target: "p2p", "Enviado mensaje 'version' a {}. Esperando respuesta...", address);
 
-        handle_stream(db, address.to_string(), stream).await
+        handle_stream(db, address.to_string(), stream, handshake_for_task).await
     };
 
-    match tokio::time::timeout(conversation_timeout, task).await {
+    let outcome = match tokio::time::timeout(conversation_timeout, task).await {
         Ok(result) => result,
         Err(_) => Err(anyhow::anyhow!(
             "Timeout global de la conversación con {}",
             address
         )),
-    }
+    };
+
+    resolve_conversation_result(&handshake_completed, outcome)
 }
 
 pub async fn converse_tor(db: &crate::db::Database, onion_address: &str, port: u16) -> Result<()> {
@@ -446,6 +471,8 @@ pub async fn converse_tor(db: &crate::db::Database, onion_address: &str, port: u
     let conversation_timeout = Duration::from_secs(60);
     let full_address = format!("{}:{}", onion_address, port);
     let full_address_clone = full_address.clone();
+    let handshake_completed = Arc::new(AtomicBool::new(false));
+    let handshake_for_task = handshake_completed.clone();
 
     let task = async move {
         let connect_timeout = Duration::from_secs(30);
@@ -464,16 +491,18 @@ pub async fn converse_tor(db: &crate::db::Database, onion_address: &str, port: u
             .write_all(serialize(&first_message).as_slice())
             .await
             .context(format!("Fallo al enviar 'version' a {}", full_address))?;
-        handle_stream(db, full_address.clone(), stream).await
+        handle_stream(db, full_address.clone(), stream, handshake_for_task).await
     };
 
-    match tokio::time::timeout(conversation_timeout, task).await {
+    let outcome = match tokio::time::timeout(conversation_timeout, task).await {
         Ok(result) => result,
         Err(_) => Err(anyhow::anyhow!(
             "Timeout global de la conversación con {}",
             full_address_clone
         )),
-    }
+    };
+
+    resolve_conversation_result(&handshake_completed, outcome)
 }
 
 pub async fn converse_i2p(db: &crate::db::Database, onion_address: &str, port: u16) -> Result<()> {
@@ -481,6 +510,8 @@ pub async fn converse_i2p(db: &crate::db::Database, onion_address: &str, port: u
     let conversation_timeout = Duration::from_secs(60);
     let full_address = format!("{}:{}", onion_address, port);
     let full_address_clone = full_address.clone();
+    let handshake_completed = Arc::new(AtomicBool::new(false));
+    let handshake_for_task = handshake_completed.clone();
 
     let task = async move {
         let connect_timeout = Duration::from_secs(30);
@@ -499,16 +530,18 @@ pub async fn converse_i2p(db: &crate::db::Database, onion_address: &str, port: u
             .write_all(serialize(&first_message).as_slice())
             .await
             .context(format!("Fallo al enviar 'version' a {}", full_address))?;
-        handle_stream(db, full_address.clone(), stream).await
+        handle_stream(db, full_address.clone(), stream, handshake_for_task).await
     };
 
-    match tokio::time::timeout(conversation_timeout, task).await {
+    let outcome = match tokio::time::timeout(conversation_timeout, task).await {
         Ok(result) => result,
         Err(_) => Err(anyhow::anyhow!(
             "Timeout global de la conversación con {}",
             full_address_clone
         )),
-    }
+    };
+
+    resolve_conversation_result(&handshake_completed, outcome)
 }
 
 pub async fn handle_connection(
@@ -631,4 +664,31 @@ fn build_torv3_address(pubkey: &[u8; 32]) -> Result<String> {
     let address = encoding.encode(&full_data).to_lowercase();
 
     Ok(address + ".onion")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ok_result_passes_through() {
+        let handshake = AtomicBool::new(false);
+        assert!(resolve_conversation_result(&handshake, Ok(())).is_ok());
+    }
+
+    #[test]
+    fn error_without_handshake_stays_error() {
+        let handshake = AtomicBool::new(false);
+        let result =
+            resolve_conversation_result(&handshake, Err(anyhow::anyhow!("boom")));
+        assert!(result.is_err());
+    }
+
+    #[test]
+    fn error_after_handshake_becomes_ok() {
+        let handshake = AtomicBool::new(true);
+        let result =
+            resolve_conversation_result(&handshake, Err(anyhow::anyhow!("boom")));
+        assert!(result.is_ok());
+    }
 }
