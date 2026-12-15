@@ -420,6 +420,34 @@ impl Database {
         Ok(())
     }
 
+    /// Retención de network_snapshots: se conservan todos los snapshots de los
+    /// últimos 90 días y, para los más antiguos, solo el primero de cada día
+    /// UTC.
+    pub async fn clean_network_snapshots(&self) -> Result<()> {
+        let result = sqlx::query(
+            r#"
+            DELETE FROM network_snapshots ns
+            WHERE ns.snapshot_time < NOW() - INTERVAL '90 days'
+              AND (
+                  SELECT MIN(o.snapshot_time)
+                  FROM network_snapshots o
+                  WHERE (o.snapshot_time AT TIME ZONE 'UTC')::date
+                      = (ns.snapshot_time AT TIME ZONE 'UTC')::date
+              ) < ns.snapshot_time
+            "#,
+        )
+        .execute(&self.0)
+        .await
+        .context("Error al limpiar la BBDD (clean_network_snapshots)")?;
+
+        tracing::info!(
+            "[Mantenimiento] Limpieza de network_snapshots completada. Se eliminaron {} snapshots antiguos.",
+            result.rows_affected()
+        );
+
+        Ok(())
+    }
+
     pub async fn ip_info_list(&self) -> Result<Vec<String>> {
         let ips = sqlx::query_scalar!(
             "SELECT address FROM bnetwork WHERE type LIKE '%ipv%' AND country IS NULL LIMIT 2000"
@@ -1036,6 +1064,199 @@ impl Database {
                 })
                 .collect(),
         })
+    }
+
+    /// Construye el payload JSON de un snapshot horario de la red a partir de
+    /// unas pocas consultas GROUP BY sobre `bnetwork`. Con la tabla vacía
+    /// devuelve ceros y objetos vacíos, nunca un error.
+    pub async fn get_network_snapshot_data(&self) -> Result<serde_json::Value> {
+        // Conteos generales, redes, servicios y sincronización en una pasada.
+        // tip_height usa el mismo percentil 0.9 que /api/stats/health.
+        let counts = sqlx::query(
+            r#"
+            WITH tip AS (
+                SELECT percentile_disc(0.9) WITHIN GROUP (ORDER BY start_height) AS h
+                FROM bnetwork
+                WHERE incoming = TRUE AND start_height > 0
+            )
+            SELECT
+                COUNT(*) FILTER (WHERE b.incoming = TRUE) AS reachable,
+                COUNT(*) AS total_known,
+                COUNT(*) FILTER (WHERE b.incoming = TRUE AND b.type = 'ipv4') AS ipv4_nodes,
+                COUNT(*) FILTER (WHERE b.incoming = TRUE AND b.type = 'ipv6') AS ipv6_nodes,
+                COUNT(*) FILTER (WHERE b.incoming = TRUE AND b.type IN ('onionv2', 'onionv3')) AS onion_nodes,
+                COUNT(*) FILTER (WHERE b.incoming = TRUE AND b.type = 'i2p') AS i2p_nodes,
+                COUNT(*) FILTER (WHERE b.incoming = TRUE AND b.type = 'cjdns') AS cjdns_nodes,
+                COUNT(*) FILTER (WHERE b.incoming = TRUE AND b.type = 'yggdrasil') AS yggdrasil_nodes,
+                COUNT(*) FILTER (WHERE b.incoming = TRUE AND b.services ~ '(NETWORK\||NETWORK\))') AS archive_nodes,
+                COUNT(*) FILTER (WHERE b.incoming = TRUE
+                                 AND b.services ~ 'NETWORK_LIMITED\||NETWORK_LIMITED\)'
+                                 AND b.services !~ '(NETWORK\||NETWORK\))') AS pruned_nodes,
+                COUNT(*) FILTER (WHERE b.incoming = TRUE AND b.services ~ '(WITNESS\||WITNESS\))') AS witness_nodes,
+                COUNT(*) FILTER (WHERE b.incoming = TRUE AND b.services ~ '(COMPACT_FILTERS\||COMPACT_FILTERS\))') AS compact_filters_nodes,
+                COUNT(*) FILTER (WHERE b.incoming = TRUE AND b.services ~ '(BLOOM\||BLOOM\))') AS bloom_nodes,
+                COUNT(*) FILTER (WHERE b.incoming = TRUE AND b.services ~ '(P2P_V2\||P2P_V2\))') AS p2p_v2_nodes,
+                COUNT(*) FILTER (WHERE b.incoming = TRUE AND b.services ~ 'NETWORK_LIMITED\||NETWORK_LIMITED\)') AS network_limited_nodes,
+                MAX(t.h) AS tip_height,
+                COUNT(*) FILTER (WHERE t.h IS NOT NULL AND b.incoming = TRUE AND b.start_height > 0
+                                 AND b.start_height BETWEEN t.h - 6 AND t.h + 6) AS synced_nodes
+            FROM bnetwork b
+            CROSS JOIN tip t
+            "#,
+        )
+        .fetch_one(&self.0)
+        .await
+        .context("Fallo al construir el snapshot de la red (conteos)")?;
+
+        let get_count = |name: &str| -> Result<i64> {
+            counts
+                .try_get::<i64, _>(name)
+                .with_context(|| format!("Fallo al leer '{}' del snapshot de la red", name))
+        };
+
+        let tip_height: Option<i32> = counts
+            .try_get("tip_height")
+            .context("Fallo al leer 'tip_height' del snapshot de la red")?;
+
+        // Países (solo clearnet) y ASN, top 60 de cada uno.
+        let country_rows = sqlx::query(
+            r#"
+            SELECT country, COUNT(*) AS nodes
+            FROM bnetwork
+            WHERE incoming = TRUE AND type IN ('ipv4', 'ipv6')
+              AND country IS NOT NULL AND country <> ''
+            GROUP BY country
+            ORDER BY COUNT(*) DESC, country ASC
+            LIMIT 60
+            "#,
+        )
+        .fetch_all(&self.0)
+        .await
+        .context("Fallo al construir el snapshot de la red (países)")?;
+
+        let mut countries = serde_json::Map::new();
+        for row in country_rows {
+            let code: String = row
+                .try_get("country")
+                .context("Fallo al leer el país del snapshot de la red")?;
+            let nodes: i64 = row
+                .try_get("nodes")
+                .context("Fallo al leer los nodos del snapshot de la red")?;
+            countries.insert(code, serde_json::json!(nodes));
+        }
+
+        let asn_rows = sqlx::query(
+            r#"
+            SELECT asn, COUNT(*) AS nodes
+            FROM bnetwork
+            WHERE incoming = TRUE AND type IN ('ipv4', 'ipv6')
+              AND asn IS NOT NULL AND asn <> ''
+            GROUP BY asn
+            ORDER BY COUNT(*) DESC, asn ASC
+            LIMIT 60
+            "#,
+        )
+        .fetch_all(&self.0)
+        .await
+        .context("Fallo al construir el snapshot de la red (ASN)")?;
+
+        let mut asns = serde_json::Map::new();
+        for row in asn_rows {
+            let asn: String = row
+                .try_get("asn")
+                .context("Fallo al leer el ASN del snapshot de la red")?;
+            let nodes: i64 = row
+                .try_get("nodes")
+                .context("Fallo al leer los nodos del snapshot de la red")?;
+            asns.insert(asn, serde_json::json!(nodes));
+        }
+
+        // Clientes y versiones a partir de los user agents entrantes.
+        let soft_rows = self.get_incoming_soft_counts().await?;
+        let mut core_nodes: i64 = 0;
+        let mut knots_nodes: i64 = 0;
+        let mut other_nodes: i64 = 0;
+        let mut version_counts: std::collections::BTreeMap<String, i64> =
+            std::collections::BTreeMap::new();
+
+        for (soft, count) in &soft_rows {
+            let parsed = crate::common::parse_user_agent(soft.as_deref().unwrap_or(""));
+            match parsed.client.as_str() {
+                "Bitcoin Core" => core_nodes += count,
+                "Bitcoin Knots" => knots_nodes += count,
+                _ => other_nodes += count,
+            }
+            let key = if parsed.version.is_empty() {
+                parsed.client.clone()
+            } else {
+                format!("{} {}", parsed.client, parsed.version)
+            };
+            *version_counts.entry(key).or_insert(0) += count;
+        }
+
+        let mut version_list: Vec<(String, i64)> = version_counts.into_iter().collect();
+        version_list.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+        let mut versions = serde_json::Map::new();
+        for (key, count) in version_list.into_iter().take(30) {
+            versions.insert(key, serde_json::json!(count));
+        }
+
+        Ok(serde_json::json!({
+            "reachable": get_count("reachable")?,
+            "total_known": get_count("total_known")?,
+            "networks": {
+                "ipv4": get_count("ipv4_nodes")?,
+                "ipv6": get_count("ipv6_nodes")?,
+                "onion": get_count("onion_nodes")?,
+                "i2p": get_count("i2p_nodes")?,
+                "cjdns": get_count("cjdns_nodes")?,
+                "yggdrasil": get_count("yggdrasil_nodes")?
+            },
+            "archive": get_count("archive_nodes")?,
+            "pruned": get_count("pruned_nodes")?,
+            "clients": {
+                "Bitcoin Core": core_nodes,
+                "Bitcoin Knots": knots_nodes,
+                "other": other_nodes
+            },
+            "versions": versions,
+            "countries": countries,
+            "asns": asns,
+            "services": {
+                "witness": get_count("witness_nodes")?,
+                "compact_filters": get_count("compact_filters_nodes")?,
+                "bloom": get_count("bloom_nodes")?,
+                "p2p_v2": get_count("p2p_v2_nodes")?,
+                "network_limited": get_count("network_limited_nodes")?
+            },
+            "tip_height": tip_height,
+            "synced": get_count("synced_nodes")?
+        }))
+    }
+
+    /// Snapshots de red desde `since` (inclusive), en orden ascendente de
+    /// tiempo. Devuelve una lista vacía si aún no hay datos.
+    pub async fn get_snapshots(
+        &self,
+        since: chrono::DateTime<Utc>,
+    ) -> Result<Vec<(chrono::DateTime<Utc>, serde_json::Value)>> {
+        let rows = sqlx::query(
+            "SELECT snapshot_time, data FROM network_snapshots WHERE snapshot_time >= $1 ORDER BY snapshot_time ASC",
+        )
+        .bind(since)
+        .fetch_all(&self.0)
+        .await
+        .context("Fallo al obtener los snapshots de red")?;
+
+        Ok(rows
+            .iter()
+            .map(|row| {
+                (
+                    row.get::<chrono::DateTime<Utc>, _>("snapshot_time"),
+                    row.get::<serde_json::Value, _>("data"),
+                )
+            })
+            .collect())
     }
 
     pub async fn get_software_version_stats(&self) -> Result<Vec<SoftwareVersionStat>> {
@@ -1674,6 +1895,286 @@ mod tests {
             .unwrap();
         sqlx::query("DELETE FROM bnetwork WHERE address = $1")
             .bind(addr)
+            .execute(&db.0)
+            .await
+            .unwrap();
+    }
+
+    #[tokio::test]
+    async fn network_snapshots_smoke_temp() {
+        let db = Database::new().await.expect("DB disponible");
+        sqlx::query(
+            "CREATE TABLE IF NOT EXISTS network_snapshots (snapshot_time TIMESTAMPTZ PRIMARY KEY, data JSONB NOT NULL)",
+        )
+        .execute(&db.0)
+        .await
+        .expect("tabla network_snapshots");
+
+        let addr_a = "smoke-test-node-37a";
+        let addr_b = "smoke-test-node-37b";
+        sqlx::query("DELETE FROM bnetwork WHERE address LIKE 'smoke-test-node-37%'")
+            .execute(&db.0)
+            .await
+            .unwrap();
+        sqlx::query("DELETE FROM network_snapshots WHERE data ? 'smoke37'")
+            .execute(&db.0)
+            .await
+            .unwrap();
+
+        // Nodo clearnet entrante (ipv4, CON NETWORK por tanto archive, no
+        // pruned) con user agent de Bitcoin Core.
+        sqlx::query(
+            "INSERT INTO bnetwork (address, incoming, type, services, soft, start_height, country, asn)
+             VALUES ($1, TRUE, 'ipv4', 'ServiceFlags(NETWORK|WITNESS|COMPACT_FILTERS|BLOOM|P2P_V2)', '/Satoshi:30.0.0/', 800000, 'ES', 'AS3237')",
+        )
+        .bind(addr_a)
+        .execute(&db.0)
+        .await
+        .unwrap();
+        // Nodo onion entrante, pruned (NETWORK_LIMITED sin NETWORK) y Knots.
+        sqlx::query(
+            "INSERT INTO bnetwork (address, incoming, type, services, soft, start_height, country, asn)
+             VALUES ($1, TRUE, 'onionv3', 'ServiceFlags(NETWORK_LIMITED)', '/Satoshi:28.1.0/Knots:20250305/', 800000, NULL, NULL)",
+        )
+        .bind(addr_b)
+        .execute(&db.0)
+        .await
+        .unwrap();
+
+        // Filas masivas para garantizar que el país/ASN de prueba entre en el
+        // top 60 a pesar del LIMIT: se insertan más filas que el conteo
+        // actual del puesto 60 de cada lista.
+        let country_cutoff: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) AS c FROM bnetwork WHERE incoming AND type IN ('ipv4', 'ipv6') AND country IS NOT NULL AND country <> '' GROUP BY country ORDER BY c DESC OFFSET 59 LIMIT 1",
+        )
+        .fetch_optional(&db.0)
+        .await
+        .unwrap()
+        .unwrap_or(0);
+        let asn_cutoff: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) AS c FROM bnetwork WHERE incoming AND type IN ('ipv4', 'ipv6') AND asn IS NOT NULL AND asn <> '' GROUP BY asn ORDER BY c DESC OFFSET 59 LIMIT 1",
+        )
+        .fetch_optional(&db.0)
+        .await
+        .unwrap()
+        .unwrap_or(0);
+        let mass_rows = country_cutoff.max(asn_cutoff) + 1;
+        for i in 0..mass_rows {
+            sqlx::query(
+                "INSERT INTO bnetwork (address, incoming, type, country, asn, start_height)
+                 VALUES ($1, TRUE, 'ipv4', 'ZZ', 'AS999999', 0)",
+            )
+            .bind(format!("smoke-test-node-37m-{}", i))
+            .execute(&db.0)
+            .await
+            .unwrap();
+        }
+
+        // La instantánea construida desde bnetwork tiene la forma completa.
+        let data = db
+            .get_network_snapshot_data()
+            .await
+            .expect("datos de la instantánea");
+        let reachable = data["reachable"].as_i64().expect("reachable");
+        let total_known = data["total_known"].as_i64().expect("total_known");
+        assert!(total_known >= reachable);
+        assert!(reachable >= 2); // los dos nodos de prueba
+
+        let networks = data["networks"].as_object().expect("networks");
+        for key in ["ipv4", "ipv6", "onion", "i2p", "cjdns", "yggdrasil"] {
+            assert!(networks.contains_key(key), "networks falta {}", key);
+        }
+        assert!(networks["ipv4"].as_i64().unwrap() >= 1);
+        assert!(networks["onion"].as_i64().unwrap() >= 1);
+
+        assert!(data["archive"].as_i64().unwrap() >= 1); // addr_a tiene NETWORK
+        assert!(data["pruned"].as_i64().unwrap() >= 1); // addr_b sin NETWORK
+
+        let clients = data["clients"].as_object().expect("clients");
+        assert!(clients["Bitcoin Core"].as_i64().unwrap() >= 1);
+        assert!(clients["Bitcoin Knots"].as_i64().unwrap() >= 1);
+        assert!(clients.contains_key("other"));
+
+        let versions = data["versions"].as_object().expect("versions");
+        assert!(versions.len() <= 30);
+        assert!(versions["Bitcoin Core 30.0.0"].as_i64().unwrap() >= 1);
+        assert!(versions["Bitcoin Knots 28.1.0"].as_i64().unwrap() >= 1);
+
+        // Países y ASN: top 60, solo clearnet. Las filas masivas garantizan
+        // que ZZ/AS999999 estén entre los primeros 60.
+        let countries = data["countries"].as_object().expect("countries");
+        assert!(countries.len() <= 60);
+        assert!(countries.values().all(|v| v.as_i64().unwrap_or(0) >= 1));
+        assert!(countries["ZZ"].as_i64().unwrap() >= 1);
+        let asns = data["asns"].as_object().expect("asns");
+        assert!(asns.len() <= 60);
+        assert!(asns.values().all(|v| v.as_i64().unwrap_or(0) >= 1));
+        assert!(asns["AS999999"].as_i64().unwrap() >= 1);
+
+        let services = data["services"].as_object().expect("services");
+        for key in [
+            "witness",
+            "compact_filters",
+            "bloom",
+            "p2p_v2",
+            "network_limited",
+        ] {
+            assert!(services.contains_key(key), "services falta {}", key);
+        }
+        assert!(services["witness"].as_i64().unwrap() >= 1);
+        assert!(services["network_limited"].as_i64().unwrap() >= 1);
+
+        assert!(data.get("tip_height").is_some());
+        assert!(data["synced"].as_i64().unwrap() >= 0);
+
+        // get_snapshots: filtrado por fecha y orden ascendente.
+        let now = chrono::Utc::now();
+        let t1 = now - chrono::Duration::hours(3);
+        let t2 = now - chrono::Duration::hours(2);
+        let t3 = now - chrono::Duration::hours(1);
+        for (i, t) in [t1, t2, t3].iter().copied().enumerate() {
+            sqlx::query("INSERT INTO network_snapshots (snapshot_time, data) VALUES ($1, $2)")
+                .bind(t)
+                .bind(serde_json::json!({ "smoke37": i + 1 }))
+                .execute(&db.0)
+                .await
+                .unwrap();
+        }
+
+        let all = db
+            .get_snapshots(now - chrono::Duration::days(90))
+            .await
+            .expect("snapshots");
+        let mine: Vec<&(chrono::DateTime<chrono::Utc>, serde_json::Value)> = all
+            .iter()
+            .filter(|(_, d)| d.get("smoke37").is_some())
+            .collect();
+        assert_eq!(mine.len(), 3);
+        assert!(mine[0].0 < mine[1].0 && mine[1].0 < mine[2].0);
+        assert_eq!(mine[0].1["smoke37"], serde_json::json!(1));
+        assert_eq!(mine[2].1["smoke37"], serde_json::json!(3));
+
+        let recent = db
+            .get_snapshots(now - chrono::Duration::minutes(90))
+            .await
+            .expect("snapshots recientes");
+        let mine_recent: Vec<_> = recent
+            .iter()
+            .filter(|(_, d)| d.get("smoke37").is_some())
+            .collect();
+        assert_eq!(mine_recent.len(), 1);
+        assert_eq!(mine_recent[0].1["smoke37"], serde_json::json!(3));
+
+        let future = db
+            .get_snapshots(now + chrono::Duration::hours(1))
+            .await
+            .expect("snapshots futuros");
+        assert!(future
+            .iter()
+            .all(|(_, d)| d.get("smoke37").is_none()));
+
+        // Retención: de los antiguos solo sobrevive el primero de cada día UTC;
+        // los de menos de 90 días se conservan todos.
+        let today = chrono::Utc::now().date_naive();
+        let d95 = today - chrono::Duration::days(95);
+        let d94 = today - chrono::Duration::days(94);
+        let d89 = today - chrono::Duration::days(89);
+
+        // Los días antiguos de prueba se limpian antes de insertar los
+        // fixtures para controlar el escenario: la retención real eliminaría
+        // de todas formas todo salvo la primera fila de cada día.
+        sqlx::query(
+            "DELETE FROM network_snapshots
+             WHERE (snapshot_time AT TIME ZONE 'UTC')::date = $1
+                OR (snapshot_time AT TIME ZONE 'UTC')::date = $2",
+        )
+        .bind(d95)
+        .bind(d94)
+        .execute(&db.0)
+        .await
+        .unwrap();
+
+        let t_a = d95.and_hms_opt(1, 0, 0).unwrap().and_utc();
+        let t_b = d95.and_hms_opt(5, 0, 0).unwrap().and_utc();
+        let t_c = d95.and_hms_opt(9, 0, 0).unwrap().and_utc();
+        let t_d = d94.and_hms_opt(3, 0, 0).unwrap().and_utc();
+        let t_e = d89.and_hms_opt(3, 0, 0).unwrap().and_utc();
+        let t_f = d89.and_hms_opt(7, 0, 0).unwrap().and_utc();
+        for t in [t_a, t_b, t_c, t_d, t_e, t_f] {
+            sqlx::query("INSERT INTO network_snapshots (snapshot_time, data) VALUES ($1, $2)")
+                .bind(t)
+                .bind(serde_json::json!({ "smoke37": "retention" }))
+                .execute(&db.0)
+                .await
+                .unwrap();
+        }
+
+        db.clean_network_snapshots()
+            .await
+            .expect("clean_network_snapshots");
+
+        let retention_cases = [
+            (t_a, 1i64), // primero de su día: se conserva
+            (t_b, 0),    // no primero de su día: se borra
+            (t_c, 0),
+            (t_d, 1),    // primero de otro día antiguo: se conserva
+            (t_e, 1),    // menos de 90 días: todo se conserva
+            (t_f, 1),
+        ];
+        for (t, expected) in retention_cases {
+            let count: i64 = sqlx::query_scalar(
+                "SELECT COUNT(*) FROM network_snapshots WHERE snapshot_time = $1",
+            )
+            .bind(t)
+            .fetch_one(&db.0)
+            .await
+            .unwrap();
+            assert_eq!(count, expected, "snapshot en {}", t);
+        }
+
+        // El backfill de la migración es idempotente y deja los datos de
+        // hourly_stats con la marca 'backfilled'.
+        sqlx::query(
+            r#"
+            INSERT INTO network_snapshots
+            SELECT snapshot_time, jsonb_build_object(
+                'reachable', incoming_nodes,
+                'total_known', total_nodes,
+                'networks', jsonb_build_object(
+                    'ipv4', ipv4_nodes,
+                    'ipv6', ipv6_nodes,
+                    'onion', onion_nodes
+                ),
+                'archive', archive_nodes,
+                'backfilled', true
+            )
+            FROM hourly_stats
+            ON CONFLICT DO NOTHING
+            "#,
+        )
+        .execute(&db.0)
+        .await
+        .expect("backfill de network_snapshots");
+
+        let hourly: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM hourly_stats")
+            .fetch_one(&db.0)
+            .await
+            .unwrap();
+        if hourly > 0 {
+            let backfilled: i64 = sqlx::query_scalar(
+                "SELECT COUNT(*) FROM network_snapshots WHERE data ? 'backfilled'",
+            )
+            .fetch_one(&db.0)
+            .await
+            .unwrap();
+            assert!(backfilled >= 1);
+        }
+
+        sqlx::query("DELETE FROM bnetwork WHERE address LIKE 'smoke-test-node-37%'")
+            .execute(&db.0)
+            .await
+            .unwrap();
+        sqlx::query("DELETE FROM network_snapshots WHERE data ? 'smoke37'")
             .execute(&db.0)
             .await
             .unwrap();

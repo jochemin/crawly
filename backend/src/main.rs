@@ -403,6 +403,12 @@ async fn run_db_cleanup_task(db: db::Database, mut shutdown_rx: broadcast::Recei
                         e
                     );
                 }
+                if let Err(e) = db.clean_network_snapshots().await {
+                    tracing::error!(
+                        "[Mantenimiento] Fallo al limpiar network_snapshots: {}",
+                        e
+                    );
+                }
             }
             _ = shutdown_rx.recv() => {
                 tracing::info!("[Mantenimiento] Tarea de limpieza terminando...");
@@ -906,7 +912,7 @@ async fn run_crawler_task(
 async fn take_hourly_snapshot(db: db::Database) -> Result<()> {
     let now = chrono::Utc::now();
 
-    let (total_res, incoming_res, archive_res, ipv4_res, ipv6_res, onion_res, top_software_res): (
+    let (total_res, incoming_res, archive_res, ipv4_res, ipv6_res, onion_res, top_software_res, snapshot_data_res): (
         _,
         _,
         _,
@@ -914,6 +920,7 @@ async fn take_hourly_snapshot(db: db::Database) -> Result<()> {
         _,
         _,
         Result<Vec<db::SoftwareCount>, _>,
+        Result<serde_json::Value, _>,
     ) = tokio::join!(
         db.get_total_nodes_count(),
         db.get_incoming_nodes_count(),
@@ -921,7 +928,8 @@ async fn take_hourly_snapshot(db: db::Database) -> Result<()> {
         db.get_ipv4_nodes_count(),
         db.get_ipv6_nodes_count(),
         db.get_tor_nodes_count(),
-        db.get_top_software_stats()
+        db.get_top_software_stats(),
+        db.get_network_snapshot_data()
     );
 
     let top_software_json = match top_software_res {
@@ -957,8 +965,32 @@ async fn take_hourly_snapshot(db: db::Database) -> Result<()> {
     .execute(&db.0)
     .await?;
 
+    // Snapshot completo de la red en network_snapshots. Si su construcción
+    // falla se registra y se omite, sin afectar a hourly_stats.
+    match snapshot_data_res {
+        Ok(data) => {
+            sqlx::query(
+                r#"
+                INSERT INTO network_snapshots (snapshot_time, data)
+                VALUES ($1, $2)
+                ON CONFLICT (snapshot_time) DO NOTHING
+                "#,
+            )
+            .bind(now)
+            .bind(&data)
+            .execute(&db.0)
+            .await?;
+        }
+        Err(e) => {
+            tracing::error!(
+                "[Snapshot] Fallo al construir la instantánea de la red: {:?}. Se omite.",
+                e
+            );
+        }
+    }
+
     tracing::info!(
-        "[Snapshot] Instantánea horaria guardada correctamente (incluyendo top 10 software)."
+        "[Snapshot] Instantánea horaria guardada correctamente (hourly_stats + network_snapshots)."
     );
     Ok(())
 }
