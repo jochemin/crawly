@@ -88,6 +88,49 @@ pub struct CombinedStats {
     pub bip110_nodes: i64,
 }
 
+#[derive(Serialize, sqlx::FromRow, Debug)]
+pub struct CountryRow {
+    pub country: String,
+    pub nodes: i64,
+}
+
+#[derive(Serialize, Debug)]
+pub struct CountryEntry {
+    pub country: String,
+    pub nodes: i64,
+    pub share: f64,
+}
+
+#[derive(Serialize, Debug)]
+pub struct CountryStats {
+    pub geolocated_nodes: i64,
+    pub listening_nodes: i64,
+    pub countries: Vec<CountryEntry>,
+}
+
+#[derive(Serialize, sqlx::FromRow, Debug)]
+pub struct ProviderRow {
+    pub isp: String,
+    pub asn: String,
+    pub nodes: i64,
+}
+
+#[derive(Serialize, Debug)]
+pub struct ProviderEntry {
+    pub isp: String,
+    pub asn: String,
+    pub nodes: i64,
+    pub share: f64,
+}
+
+#[derive(Serialize, Debug)]
+pub struct ProviderStats {
+    pub geolocated_nodes: i64,
+    pub providers: Vec<ProviderEntry>,
+    pub top5_share: f64,
+    pub top10_share: f64,
+}
+
 impl Database {
     pub async fn new() -> Result<Self> {
         dotenvy::dotenv().ok();
@@ -349,6 +392,112 @@ impl Database {
         .context("Fallo al obtener las estadísticas combinadas")?;
 
         Ok(stats)
+    }
+
+    pub async fn get_country_stats(&self) -> Result<CountryStats> {
+        let geolocated_nodes: i64 = sqlx::query_scalar!(
+            r#"SELECT COUNT(*) FROM bnetwork
+            WHERE incoming = TRUE AND type IN ('ipv4', 'ipv6')
+            AND country IS NOT NULL AND country <> ''"#
+        )
+        .fetch_one(&self.0)
+        .await?
+        .unwrap_or(0);
+
+        let listening_nodes: i64 = sqlx::query_scalar!("SELECT COUNT(*) FROM bnetwork WHERE incoming = TRUE")
+            .fetch_one(&self.0)
+            .await?
+            .unwrap_or(0);
+
+        let rows = sqlx::query_as!(
+            CountryRow,
+            r#"
+            SELECT country as "country!", COUNT(*) as "nodes!"
+            FROM bnetwork
+            WHERE incoming = TRUE AND type IN ('ipv4', 'ipv6')
+            AND country IS NOT NULL AND country <> ''
+            GROUP BY country
+            ORDER BY COUNT(*) DESC
+            "#
+        )
+        .fetch_all(&self.0)
+        .await
+        .context("Fallo al obtener las estadísticas por país")?;
+
+        let countries = rows
+            .into_iter()
+            .map(|r| CountryEntry {
+                country: r.country,
+                nodes: r.nodes,
+                share: share_pct(r.nodes, geolocated_nodes),
+            })
+            .collect();
+
+        Ok(CountryStats {
+            geolocated_nodes,
+            listening_nodes,
+            countries,
+        })
+    }
+
+    pub async fn get_provider_stats(&self) -> Result<ProviderStats> {
+        let geolocated_nodes: i64 = sqlx::query_scalar!(
+            r#"SELECT COUNT(*) FROM bnetwork
+            WHERE incoming = TRUE AND type IN ('ipv4', 'ipv6')
+            AND asn IS NOT NULL AND asn <> ''"#
+        )
+        .fetch_one(&self.0)
+        .await?
+        .unwrap_or(0);
+
+        let rows = sqlx::query_as!(
+            ProviderRow,
+            r#"
+            WITH grouped AS (
+                SELECT asn, COUNT(*) as nodes
+                FROM bnetwork
+                WHERE incoming = TRUE AND type IN ('ipv4', 'ipv6')
+                AND asn IS NOT NULL AND asn <> ''
+                GROUP BY asn
+            ),
+            isp_ranked AS (
+                SELECT asn, isp,
+                    ROW_NUMBER() OVER (PARTITION BY asn ORDER BY COUNT(*) DESC, isp ASC) as rn
+                FROM bnetwork
+                WHERE incoming = TRUE AND type IN ('ipv4', 'ipv6')
+                AND asn IS NOT NULL AND asn <> ''
+                GROUP BY asn, isp
+            )
+            SELECT COALESCE(m.isp, '') as "isp!", g.asn as "asn!", g.nodes as "nodes!"
+            FROM grouped g
+            JOIN isp_ranked m ON g.asn = m.asn AND m.rn = 1
+            ORDER BY g.nodes DESC
+            LIMIT 30
+            "#
+        )
+        .fetch_all(&self.0)
+        .await
+        .context("Fallo al obtener las estadísticas por proveedor")?;
+
+        let providers: Vec<ProviderEntry> = rows
+            .into_iter()
+            .map(|r| ProviderEntry {
+                isp: r.isp,
+                asn: r.asn,
+                nodes: r.nodes,
+                share: share_pct(r.nodes, geolocated_nodes),
+            })
+            .collect();
+
+        let top5_nodes: i64 = providers.iter().take(5).map(|p| p.nodes).sum();
+        let top10_nodes: i64 = providers.iter().take(10).map(|p| p.nodes).sum();
+
+        Ok(ProviderStats {
+            geolocated_nodes,
+            providers,
+            top5_share: share_pct(top5_nodes, geolocated_nodes),
+            top10_share: share_pct(top10_nodes, geolocated_nodes),
+        })
     }
     pub async fn get_recent_nodes(&self, limit: i64, offset: i64) -> Result<Vec<NodeInfo>> {
         let records = sqlx::query!(
@@ -984,5 +1133,34 @@ impl Database {
             "timestamps": timestamps,
             "software": software
         }))
+    }
+}
+
+/// Porcentaje de `part` sobre `total`, redondeado a un decimal. Devuelve 0.0
+/// si no hay nodos geolocalizados para evitar una división por cero.
+fn share_pct(part: i64, total: i64) -> f64 {
+    if total <= 0 {
+        return 0.0;
+    }
+    ((part as f64 / total as f64) * 100.0 * 10.0).round() / 10.0
+}
+
+#[cfg(test)]
+mod tests {
+    use super::share_pct;
+
+    #[test]
+    fn share_pct_rounds_to_one_decimal() {
+        assert_eq!(share_pct(123, 1000), 12.3);
+        assert_eq!(share_pct(321, 9171), 3.5);
+        assert_eq!(share_pct(1, 3), 33.3);
+        assert_eq!(share_pct(1000, 1000), 100.0);
+    }
+
+    #[test]
+    fn share_pct_handles_zero_total() {
+        assert_eq!(share_pct(0, 0), 0.0);
+        assert_eq!(share_pct(123, 0), 0.0);
+        assert_eq!(share_pct(0, 50), 0.0);
     }
 }

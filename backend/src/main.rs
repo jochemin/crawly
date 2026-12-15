@@ -45,6 +45,8 @@ struct Stats {
 struct StatsCache {
     stats: ArcSwap<serde_json::Value>,
     incoming_stats: ArcSwap<serde_json::Value>,
+    country_stats: ArcSwap<serde_json::Value>,
+    provider_stats: ArcSwap<serde_json::Value>,
 }
 
 impl Default for StatsCache {
@@ -55,6 +57,17 @@ impl Default for StatsCache {
                     .expect("Las estadísticas iniciales siempre se serializan"),
             )),
             incoming_stats: ArcSwap::from(Arc::new(json!([]))),
+            country_stats: ArcSwap::from(Arc::new(json!({
+                "geolocated_nodes": 0,
+                "listening_nodes": 0,
+                "countries": []
+            }))),
+            provider_stats: ArcSwap::from(Arc::new(json!({
+                "geolocated_nodes": 0,
+                "providers": [],
+                "top5_share": 0.0,
+                "top10_share": 0.0
+            }))),
         }
     }
 }
@@ -76,8 +89,12 @@ fn zero_stats() -> Stats {
 }
 
 async fn refresh_stats_cache(db: &db::Database, cache: &StatsCache) {
-    let (stats_res, incoming_res) =
-        tokio::join!(db.get_combined_stats(), db.get_incoming_stats_by_protocol());
+    let (stats_res, incoming_res, country_res, provider_res) = tokio::join!(
+        db.get_combined_stats(),
+        db.get_incoming_stats_by_protocol(),
+        db.get_country_stats(),
+        db.get_provider_stats()
+    );
 
     match stats_res {
         Ok(stats) => {
@@ -112,6 +129,26 @@ async fn refresh_stats_cache(db: &db::Database, cache: &StatsCache) {
         Err(e) => {
             tracing::warn!(
                 "[Stats] Fallo al calcular incoming_stats; se mantiene el último valor: {}",
+                e
+            );
+        }
+    }
+
+    match country_res {
+        Ok(country) => cache.country_stats.store(Arc::new(json!(country))),
+        Err(e) => {
+            tracing::warn!(
+                "[Stats] Fallo al calcular country_stats; se mantiene el último valor: {}",
+                e
+            );
+        }
+    }
+
+    match provider_res {
+        Ok(provider) => cache.provider_stats.store(Arc::new(json!(provider))),
+        Err(e) => {
+            tracing::warn!(
+                "[Stats] Fallo al calcular provider_stats; se mantiene el último valor: {}",
                 e
             );
         }
@@ -196,6 +233,8 @@ async fn main() -> anyhow::Result<()> {
         .route("/api/software_history", get(get_software_history))
         .route("/api/incoming_stats", get(get_incoming_stats_api))
         .route("/api/stats/history", get(get_historical_stats))
+        .route("/api/stats/countries", get(get_countries_api))
+        .route("/api/stats/providers", get(get_providers_api))
         .route("/api/nodes/search", get(search_nodes_api))
         .layer(CorsLayer::permissive())
         .layer(axum::Extension(app_state))
@@ -786,6 +825,24 @@ async fn get_incoming_stats_api(
     (
         axum::http::StatusCode::OK,
         Json(cache.incoming_stats.load_full()),
+    )
+}
+
+async fn get_countries_api(
+    axum::Extension(cache): axum::Extension<Arc<StatsCache>>,
+) -> impl axum::response::IntoResponse {
+    (
+        axum::http::StatusCode::OK,
+        Json(cache.country_stats.load_full()),
+    )
+}
+
+async fn get_providers_api(
+    axum::Extension(cache): axum::Extension<Arc<StatsCache>>,
+) -> impl axum::response::IntoResponse {
+    (
+        axum::http::StatusCode::OK,
+        Json(cache.provider_stats.load_full()),
     )
 }
 
