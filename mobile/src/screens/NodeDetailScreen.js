@@ -1,11 +1,13 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useState, useMemo } from 'react';
 import { View, Text, StyleSheet, ScrollView, ActivityIndicator } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { fetchNodeDetails, fetchNodeV2 } from '../services/api';
-import { colors, spacing, typography } from '../theme';
+import { useTheme } from '../theme';
 import NodeCard from '../components/NodeCard';
 
 const NodeDetailScreen = ({ route }) => {
+    const theme = useTheme();
+    const styles = useMemo(() => makeStyles(theme), [theme]);
     const { address } = route.params;
     const [node, setNode] = useState(null);
     const [loading, setLoading] = useState(true);
@@ -33,7 +35,7 @@ const NodeDetailScreen = ({ route }) => {
     if (loading) {
         return (
             <View style={styles.center}>
-                <ActivityIndicator size="large" color={colors.accent} />
+                <ActivityIndicator size="large" color={theme.colors.signal} />
             </View>
         );
     }
@@ -48,31 +50,35 @@ const NodeDetailScreen = ({ route }) => {
 
     return (
         <SafeAreaView style={styles.container} edges={['bottom', 'left', 'right']}>
-            <ScrollView style={styles.scrollView}>
+            <ScrollView style={styles.scrollView} contentContainerStyle={styles.scrollContent}>
                 <NodeCard node={node} />
             </ScrollView>
         </SafeAreaView>
     );
 };
 
-const styles = StyleSheet.create({
-    container: {
-        flex: 1,
-        backgroundColor: colors.bg,
-    },
-    scrollView: {
-        padding: spacing.lg,
-    },
-    center: {
-        flex: 1,
-        justifyContent: 'center',
-        alignItems: 'center',
-        backgroundColor: colors.bg,
-    },
-    notFoundText: {
-        ...typography.body,
-        color: colors.text,
-    },
-});
+const makeStyles = (theme) =>
+    StyleSheet.create({
+        container: {
+            flex: 1,
+            backgroundColor: theme.colors.paper,
+        },
+        scrollView: {
+            flex: 1,
+        },
+        scrollContent: {
+            padding: theme.spacing.lg,
+        },
+        center: {
+            flex: 1,
+            justifyContent: 'center',
+            alignItems: 'center',
+            backgroundColor: theme.colors.paper,
+        },
+        notFoundText: {
+            ...theme.typography.body,
+            color: theme.colors.ink2,
+        },
+    });
 
 export default NodeDetailScreen;

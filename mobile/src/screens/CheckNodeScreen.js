@@ -1,10 +1,10 @@
-import React, { useState } from 'react';
+import React, { useState, useMemo } from 'react';
 import { View, Text, TextInput, TouchableOpacity, StyleSheet, ScrollView, ActivityIndicator } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { checkNode } from '../services/api';
 import { useFavorites } from '../services/FavoritesContext';
-import { colors, spacing, radius, typography, card } from '../theme';
+import { useTheme } from '../theme';
 
 // Splits user input into a clean address and an optional embedded port:
 // "ipv4:port", "[ipv6]:port", ".onion:port" or ".b32.i2p:port"
@@ -51,36 +51,47 @@ const TROUBLESHOOTING_TIPS = [
     'For Tor, check your onion service',
 ];
 
-const ReachableResult = ({ result }) => (
+const ReachableResult = ({ result, theme, styles }) => (
     <View style={styles.card}>
         <View style={styles.verdictRow}>
-            <Ionicons name="checkmark-circle" size={32} color={colors.success} accessibilityLabel="Success" />
-            <Text style={[styles.verdictText, { color: colors.success }]}>Reachable</Text>
+            <Ionicons name="checkmark-circle" size={32} color={theme.colors.up} accessibilityLabel="Success" />
+            <Text style={[styles.verdictText, { color: theme.colors.up }]}>Reachable</Text>
         </View>
-        <View style={styles.row}>
-            <Text style={styles.rowLabel}>Latency</Text>
-            <Text style={styles.rowValue}>
-                {typeof result.latency_ms === 'number' ? `${result.latency_ms.toLocaleString()} ms` : 'Unknown'}
-            </Text>
+        <View style={styles.group}>
+            <View style={styles.factRow}>
+                <Text style={styles.rowLabel}>Latency</Text>
+                <Text style={styles.rowValue}>
+                    {typeof result.latency_ms === 'number' ? `${result.latency_ms.toLocaleString()} ms` : 'Unknown'}
+                </Text>
+            </View>
+            {result.user_agent ? (
+                <>
+                    <View style={styles.separator} />
+                    <View style={styles.factRow}>
+                        <Text style={styles.rowLabel}>User agent</Text>
+                        <Text style={styles.rowValue}>{result.user_agent}</Text>
+                    </View>
+                </>
+            ) : null}
+            {typeof result.protocol_version === 'number' ? (
+                <>
+                    <View style={styles.separator} />
+                    <View style={styles.factRow}>
+                        <Text style={styles.rowLabel}>Protocol version</Text>
+                        <Text style={styles.rowValue}>v{result.protocol_version}</Text>
+                    </View>
+                </>
+            ) : null}
+            {typeof result.start_height === 'number' ? (
+                <>
+                    <View style={styles.separator} />
+                    <View style={styles.factRow}>
+                        <Text style={styles.rowLabel}>Height</Text>
+                        <Text style={styles.rowValue}>{result.start_height.toLocaleString()}</Text>
+                    </View>
+                </>
+            ) : null}
         </View>
-        {result.user_agent ? (
-            <View style={styles.row}>
-                <Text style={styles.rowLabel}>User agent</Text>
-                <Text style={styles.rowValue}>{result.user_agent}</Text>
-            </View>
-        ) : null}
-        {typeof result.protocol_version === 'number' ? (
-            <View style={styles.row}>
-                <Text style={styles.rowLabel}>Protocol version</Text>
-                <Text style={styles.rowValue}>v{result.protocol_version}</Text>
-            </View>
-        ) : null}
-        {typeof result.start_height === 'number' ? (
-            <View style={styles.row}>
-                <Text style={styles.rowLabel}>Height</Text>
-                <Text style={styles.rowValue}>{result.start_height.toLocaleString()}</Text>
-            </View>
-        ) : null}
         {Array.isArray(result.services) && result.services.length > 0 ? (
             <>
                 <Text style={styles.sectionTitle}>Services</Text>
@@ -96,11 +107,11 @@ const ReachableResult = ({ result }) => (
     </View>
 );
 
-const UnreachableResult = ({ result }) => (
+const UnreachableResult = ({ result, theme, styles }) => (
     <View style={styles.card}>
         <View style={styles.verdictRow}>
-            <Ionicons name="close-circle" size={32} color={colors.danger} accessibilityLabel="Error" />
-            <Text style={[styles.verdictText, { color: colors.danger }]}>Not reachable</Text>
+            <Ionicons name="close-circle" size={32} color={theme.colors.down} accessibilityLabel="Error" />
+            <Text style={[styles.verdictText, { color: theme.colors.down }]}>Not reachable</Text>
         </View>
         {result.error ? (
             <Text style={styles.reasonText}>Reason: {result.error}</Text>
@@ -116,6 +127,8 @@ const UnreachableResult = ({ result }) => (
 );
 
 const CheckNodeScreen = ({ navigation, route }) => {
+    const theme = useTheme();
+    const styles = useMemo(() => makeStyles(theme), [theme]);
     const [address, setAddress] = useState(route?.params?.address || '');
     const [port, setPort] = useState(
         route?.params?.port != null ? String(route.params.port) : '8333'
@@ -186,7 +199,7 @@ const CheckNodeScreen = ({ navigation, route }) => {
                 <TextInput
                     style={styles.input}
                     placeholder="IPv4, IPv6, .onion or .b32.i2p (port optional)"
-                    placeholderTextColor={colors.textMuted}
+                    placeholderTextColor={theme.colors.ink2}
                     value={address}
                     onChangeText={setAddress}
                     autoCapitalize="none"
@@ -198,7 +211,7 @@ const CheckNodeScreen = ({ navigation, route }) => {
                 <TextInput
                     style={styles.input}
                     placeholder="8333"
-                    placeholderTextColor={colors.textMuted}
+                    placeholderTextColor={theme.colors.ink2}
                     value={port}
                     onChangeText={setPort}
                     keyboardType="number-pad"
@@ -214,7 +227,7 @@ const CheckNodeScreen = ({ navigation, route }) => {
                     accessibilityLabel="Check now"
                 >
                     {loading ? (
-                        <ActivityIndicator color={colors.accentText} />
+                        <ActivityIndicator color={theme.colors.onSignal} />
                     ) : (
                         <Text style={styles.primaryButtonText}>Check now</Text>
                     )}
@@ -222,7 +235,7 @@ const CheckNodeScreen = ({ navigation, route }) => {
 
                 {loading ? (
                     <View style={styles.loadingBox} accessibilityLiveRegion="polite">
-                        <ActivityIndicator size="large" color={colors.accent} />
+                        <ActivityIndicator size="large" color={theme.colors.signal} />
                         <Text style={styles.loadingText}>
                             Connecting to your node… (Tor/I2P can take up to 30 s)
                         </Text>
@@ -233,8 +246,12 @@ const CheckNodeScreen = ({ navigation, route }) => {
                     <Text style={styles.errorText} accessibilityLiveRegion="polite">{error}</Text>
                 ) : null}
 
-                {result && result.reachable ? <ReachableResult result={result} /> : null}
-                {result && !result.reachable ? <UnreachableResult result={result} /> : null}
+                {result && result.reachable ? (
+                    <ReachableResult result={result} theme={theme} styles={styles} />
+                ) : null}
+                {result && !result.reachable ? (
+                    <UnreachableResult result={result} theme={theme} styles={styles} />
+                ) : null}
 
                 {result ? (
                     <View style={styles.actions}>
@@ -244,7 +261,7 @@ const CheckNodeScreen = ({ navigation, route }) => {
                             accessibilityRole="button"
                             accessibilityLabel="View node in Crawly database"
                         >
-                            <Ionicons name="database-outline" size={18} color={colors.info} />
+                            <Ionicons name="database-outline" size={18} color={theme.colors.ink2} />
                             <Text style={styles.secondaryButtonText}>View in Crawly database</Text>
                         </TouchableOpacity>
                         <TouchableOpacity
@@ -257,7 +274,7 @@ const CheckNodeScreen = ({ navigation, route }) => {
                             <Ionicons
                                 name={isFav ? 'star' : 'star-outline'}
                                 size={18}
-                                color={isFav ? colors.accent : colors.textSecondary}
+                                color={isFav ? theme.colors.signal : theme.colors.ink2}
                             />
                             <Text style={styles.secondaryButtonText}>
                                 {isFav ? 'In My Nodes' : 'Add to My Nodes'}
@@ -270,166 +287,179 @@ const CheckNodeScreen = ({ navigation, route }) => {
     );
 };
 
-const styles = StyleSheet.create({
-    container: {
-        flex: 1,
-        backgroundColor: colors.bg,
-    },
-    scrollView: {
-        flex: 1,
-    },
-    content: {
-        padding: spacing.lg,
-        paddingBottom: spacing.xxl,
-    },
-    label: {
-        ...typography.caption,
-        color: colors.textSecondary,
-        fontWeight: '700',
-        textTransform: 'uppercase',
-        letterSpacing: 0.5,
-        marginBottom: spacing.xs,
-        marginTop: spacing.lg,
-    },
-    input: {
-        backgroundColor: colors.surfaceAlt,
-        borderRadius: radius.md,
-        padding: spacing.lg,
-        borderWidth: 1,
-        borderColor: colors.border,
-        ...typography.body,
-        color: colors.text,
-        minHeight: 48,
-    },
-    primaryButton: {
-        minHeight: 48,
-        backgroundColor: colors.accent,
-        borderRadius: radius.md,
-        justifyContent: 'center',
-        alignItems: 'center',
-        marginTop: spacing.xl,
-    },
-    primaryButtonDisabled: {
-        opacity: 0.6,
-    },
-    primaryButtonText: {
-        ...typography.h3,
-        color: colors.accentText,
-    },
-    loadingBox: {
-        alignItems: 'center',
-        gap: spacing.md,
-        marginTop: spacing.xl,
-    },
-    loadingText: {
-        ...typography.body,
-        color: colors.textSecondary,
-        textAlign: 'center',
-    },
-    errorText: {
-        ...typography.body,
-        color: colors.danger,
-        marginTop: spacing.lg,
-        textAlign: 'center',
-    },
-    card: {
-        ...card,
-        marginTop: spacing.xl,
-    },
-    verdictRow: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        gap: spacing.sm,
-        marginBottom: spacing.md,
-    },
-    verdictText: {
-        ...typography.h1,
-    },
-    sectionTitle: {
-        ...typography.caption,
-        color: colors.textMuted,
-        fontWeight: '700',
-        textTransform: 'uppercase',
-        letterSpacing: 0.5,
-        marginTop: spacing.lg,
-        marginBottom: spacing.sm,
-    },
-    row: {
-        flexDirection: 'row',
-        justifyContent: 'space-between',
-        alignItems: 'flex-start',
-        paddingVertical: spacing.sm,
-    },
-    rowLabel: {
-        ...typography.body,
-        color: colors.textSecondary,
-        flex: 1,
-        marginRight: spacing.md,
-    },
-    rowValue: {
-        ...typography.body,
-        color: colors.text,
-        flex: 1.5,
-        textAlign: 'right',
-    },
-    chipRow: {
-        flexDirection: 'row',
-        flexWrap: 'wrap',
-        gap: spacing.sm,
-    },
-    chip: {
-        backgroundColor: colors.surfaceAlt,
-        borderWidth: 1,
-        borderColor: colors.border,
-        borderRadius: radius.pill,
-        paddingHorizontal: spacing.md,
-        paddingVertical: spacing.xs,
-    },
-    chipText: {
-        ...typography.caption,
-        color: colors.textSecondary,
-    },
-    reasonText: {
-        ...typography.body,
-        color: colors.text,
-    },
-    tipRow: {
-        flexDirection: 'row',
-        alignItems: 'flex-start',
-        marginBottom: spacing.sm,
-    },
-    tipBullet: {
-        ...typography.body,
-        color: colors.textMuted,
-        marginRight: spacing.sm,
-    },
-    tipText: {
-        ...typography.body,
-        color: colors.textSecondary,
-        flex: 1,
-    },
-    actions: {
-        gap: spacing.md,
-        marginTop: spacing.xl,
-    },
-    secondaryButton: {
-        minHeight: 44,
-        flexDirection: 'row',
-        alignItems: 'center',
-        justifyContent: 'center',
-        gap: spacing.sm,
-        backgroundColor: colors.surfaceAlt,
-        borderWidth: 1,
-        borderColor: colors.border,
-        borderRadius: radius.md,
-    },
-    secondaryButtonDisabled: {
-        opacity: 0.7,
-    },
-    secondaryButtonText: {
-        ...typography.h3,
-        color: colors.text,
-    },
-});
+const makeStyles = (theme) =>
+    StyleSheet.create({
+        container: {
+            flex: 1,
+            backgroundColor: theme.colors.paper,
+        },
+        scrollView: {
+            flex: 1,
+        },
+        content: {
+            padding: theme.spacing.lg,
+            paddingBottom: theme.spacing.xl,
+        },
+        label: {
+            ...theme.typography.label,
+            color: theme.colors.ink2,
+            marginBottom: theme.spacing.xs,
+            marginTop: theme.spacing.lg,
+        },
+        input: {
+            backgroundColor: theme.colors.surface,
+            borderRadius: theme.radius.pill,
+            paddingHorizontal: theme.spacing.lg,
+            minHeight: 48,
+            borderWidth: 1,
+            borderColor: theme.colors.line,
+            ...theme.typography.body,
+            color: theme.colors.ink,
+        },
+        primaryButton: {
+            minHeight: 48,
+            backgroundColor: theme.colors.signal,
+            borderRadius: theme.radius.pill,
+            justifyContent: 'center',
+            alignItems: 'center',
+            marginTop: theme.spacing.xl,
+        },
+        primaryButtonDisabled: {
+            opacity: 0.6,
+        },
+        primaryButtonText: {
+            ...theme.typography.section,
+            color: theme.colors.onSignal,
+        },
+        loadingBox: {
+            alignItems: 'center',
+            gap: theme.spacing.md,
+            marginTop: theme.spacing.xl,
+        },
+        loadingText: {
+            ...theme.typography.body,
+            color: theme.colors.ink2,
+            textAlign: 'center',
+        },
+        errorText: {
+            ...theme.typography.body,
+            color: theme.colors.down,
+            marginTop: theme.spacing.lg,
+            textAlign: 'center',
+        },
+        card: {
+            backgroundColor: theme.colors.surface,
+            borderWidth: 1,
+            borderColor: theme.colors.line,
+            borderRadius: theme.radius.panel,
+            padding: theme.spacing.lg,
+            marginTop: theme.spacing.xl,
+        },
+        verdictRow: {
+            flexDirection: 'row',
+            alignItems: 'center',
+            gap: theme.spacing.sm,
+            marginBottom: theme.spacing.md,
+        },
+        verdictText: {
+            ...theme.typography.title,
+        },
+        sectionTitle: {
+            ...theme.typography.label,
+            color: theme.colors.ink2,
+            marginTop: theme.spacing.lg,
+            marginBottom: theme.spacing.sm,
+        },
+        group: {
+            backgroundColor: theme.colors.surface,
+            borderWidth: 1,
+            borderColor: theme.colors.line,
+            borderRadius: theme.radius.list,
+            overflow: 'hidden',
+        },
+        factRow: {
+            minHeight: 56,
+            flexDirection: 'row',
+            justifyContent: 'space-between',
+            alignItems: 'flex-start',
+            paddingHorizontal: theme.spacing.md,
+            paddingVertical: theme.spacing.md,
+            gap: theme.spacing.md,
+        },
+        separator: {
+            height: 1,
+            backgroundColor: theme.colors.line,
+        },
+        rowLabel: {
+            ...theme.typography.body,
+            color: theme.colors.ink2,
+            flex: 1,
+            marginRight: theme.spacing.md,
+        },
+        rowValue: {
+            ...theme.typography.body,
+            color: theme.colors.ink,
+            flex: 1.5,
+            textAlign: 'right',
+        },
+        chipRow: {
+            flexDirection: 'row',
+            flexWrap: 'wrap',
+            gap: theme.spacing.sm,
+        },
+        chip: {
+            backgroundColor: theme.colors.surface,
+            borderWidth: 1,
+            borderColor: theme.colors.line,
+            borderRadius: theme.radius.pill,
+            paddingHorizontal: theme.spacing.md,
+            paddingVertical: theme.spacing.xs,
+        },
+        chipText: {
+            ...theme.typography.label,
+            color: theme.colors.ink2,
+        },
+        reasonText: {
+            ...theme.typography.body,
+            color: theme.colors.ink,
+        },
+        tipRow: {
+            flexDirection: 'row',
+            alignItems: 'flex-start',
+            marginBottom: theme.spacing.sm,
+        },
+        tipBullet: {
+            ...theme.typography.body,
+            color: theme.colors.ink2,
+            marginRight: theme.spacing.sm,
+        },
+        tipText: {
+            ...theme.typography.body,
+            color: theme.colors.ink2,
+            flex: 1,
+        },
+        actions: {
+            gap: theme.spacing.md,
+            marginTop: theme.spacing.xl,
+        },
+        secondaryButton: {
+            minHeight: 44,
+            flexDirection: 'row',
+            alignItems: 'center',
+            justifyContent: 'center',
+            gap: theme.spacing.sm,
+            backgroundColor: theme.colors.surface,
+            borderWidth: 1,
+            borderColor: theme.colors.line,
+            borderRadius: theme.radius.pill,
+        },
+        secondaryButtonDisabled: {
+            opacity: 0.7,
+        },
+        secondaryButtonText: {
+            ...theme.typography.label,
+            color: theme.colors.ink,
+        },
+    });
 
 export default CheckNodeScreen;

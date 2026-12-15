@@ -1,21 +1,16 @@
-import React from 'react';
+import React, { useMemo } from 'react';
 import { View, Text, StyleSheet, Share, TouchableOpacity } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import { colors, spacing, radius, typography, card } from '../theme';
-import { formatPct } from '../utils/format';
+import { formatPct, parseSoft } from '../utils/format';
 import { useFavorites } from '../services/FavoritesContext';
+import { useTheme } from '../theme';
 
 const NETWORK_META = {
-    ipv4: { label: 'IPv4', color: colors.ipv4 },
-    ipv6: { label: 'IPv6', color: colors.ipv6 },
-    onionv3: { label: 'Tor', color: colors.tor },
-    i2p: { label: 'I2P', color: colors.i2p },
-    cjdns: { label: 'CJDNS', color: colors.cjdns },
-};
-
-const SOFTWARE_NAMES = {
-    satoshi: 'Bitcoin Core',
-    knots: 'Bitcoin Knots',
+    ipv4: { label: 'IPv4', netKey: 'ipv4' },
+    ipv6: { label: 'IPv6', netKey: 'ipv6' },
+    onionv3: { label: 'Tor', netKey: 'onion' },
+    i2p: { label: 'I2P', netKey: 'i2p' },
+    cjdns: { label: 'CJDNS', netKey: 'cjdns' },
 };
 
 const flagFromCode = (code) => {
@@ -36,16 +31,6 @@ const countryName = (code) => {
         console.warn('Intl.DisplayNames unavailable, using ISO code instead');
     }
     return code;
-};
-
-// "/Satoshi:30.0.0/" -> "Bitcoin Core 30.0.0", "/Knots:0.21.1/" -> "Bitcoin Knots 0.21.1"
-const parseSoft = (soft) => {
-    if (typeof soft !== 'string' || soft.length === 0) return null;
-    const match = soft.match(/^\/?([A-Za-z][A-Za-z0-9_-]*)(?::([^/]*))?\/?$/);
-    if (!match) return null;
-    const name = SOFTWARE_NAMES[match[1].toLowerCase()] || match[1];
-    const version = (match[2] || '').trim();
-    return version ? `${name} ${version}` : name;
 };
 
 const buildCapabilities = (services) => {
@@ -77,14 +62,14 @@ const relativeTime = (dateString) => {
     return `${Math.floor(days / 365)} y ago`;
 };
 
-// Green when all checks ok, amber when mixed, red when only failures, grey with no data
-const uptimeBarColor = (day) => {
+// Up when all checks ok, warn when mixed, down when only failures, neutral with no data
+const uptimeBarColor = (day, colors) => {
     const ok = typeof day.ok === 'number' ? day.ok : 0;
     const fail = typeof day.fail === 'number' ? day.fail : 0;
-    if (ok > 0 && fail > 0) return colors.warning;
-    if (ok > 0) return colors.success;
-    if (fail > 0) return colors.danger;
-    return colors.border;
+    if (ok > 0 && fail > 0) return colors.warn;
+    if (ok > 0) return colors.up;
+    if (fail > 0) return colors.down;
+    return colors.line;
 };
 
 const absoluteDate = (dateString) => {
@@ -109,6 +94,8 @@ const buildShareText = (node) => {
 };
 
 const NodeCard = ({ node }) => {
+    const theme = useTheme();
+    const styles = useMemo(() => makeStyles(theme), [theme]);
     const { isFavorite, addFavorite, removeFavorite } = useFavorites();
 
     if (!node) return null;
@@ -127,7 +114,8 @@ const NodeCard = ({ node }) => {
         }
     };
 
-    const meta = NETWORK_META[node.network] || { label: node.network || 'Unknown', color: colors.textSecondary };
+    const meta = NETWORK_META[node.network] || { label: node.network || 'Unknown' };
+    const metaColor = meta.netKey ? theme.colors.net[meta.netKey] : theme.colors.ink2;
     const soft = parseSoft(node.soft);
     const capabilities = buildCapabilities(node.services);
     const isPublicIp = node.network === 'ipv4' || node.network === 'ipv6';
@@ -167,44 +155,45 @@ const NodeCard = ({ node }) => {
                     <Ionicons
                         name={isFav ? 'star' : 'star-outline'}
                         size={24}
-                        color={isFav ? colors.accent : colors.textSecondary}
+                        color={isFav ? theme.colors.signal : theme.colors.ink2}
                     />
                 </TouchableOpacity>
                 <Text style={styles.address} selectable>{node.address}</Text>
-                <View style={styles.badges}>
-                    <View style={[styles.badge, { backgroundColor: `${meta.color}26`, borderColor: meta.color }]}>
-                        <Text style={[styles.badgeText, { color: meta.color }]}>{meta.label}</Text>
-                    </View>
-                    <View
+            </View>
+
+            <View style={styles.badges}>
+                <View style={[styles.badge, { borderColor: metaColor, backgroundColor: `${metaColor}1F` }]}>
+                    <Text style={[styles.badgeText, { color: metaColor }]}>{meta.label}</Text>
+                </View>
+                <View
+                    style={[
+                        styles.badge,
+                        node.incoming
+                            ? { borderColor: theme.colors.up, backgroundColor: `${theme.colors.up}1F` }
+                            : styles.badgeNeutral,
+                    ]}
+                >
+                    <Text
                         style={[
-                            styles.badge,
-                            node.incoming
-                                ? { backgroundColor: `${colors.success}26`, borderColor: colors.success }
-                                : { backgroundColor: colors.surfaceAlt, borderColor: colors.border },
+                            styles.badgeText,
+                            node.incoming ? { color: theme.colors.up } : styles.badgeTextNeutral,
                         ]}
                     >
-                        <Text
-                            style={[
-                                styles.badgeText,
-                                node.incoming ? { color: colors.success } : { color: colors.textSecondary },
-                            ]}
-                        >
-                            {node.incoming ? 'Reachable' : 'Not reachable'}
+                        {node.incoming ? 'Reachable' : 'Not reachable'}
+                    </Text>
+                </View>
+                {node.hosting && (
+                    <View style={styles.badge}>
+                        <Text style={styles.badgeTextNeutral}>Cloud hosted</Text>
+                    </View>
+                )}
+                {node.cluster && (
+                    <View style={styles.badge}>
+                        <Text style={styles.badgeTextNeutral}>
+                            {`Part of a cluster of ${Number(node.cluster.nodes || 0).toLocaleString()} nodes (${node.cluster.prefix || 'unknown'})`}
                         </Text>
                     </View>
-                    {node.hosting && (
-                        <View style={[styles.badge, { backgroundColor: `${colors.info}26`, borderColor: colors.info }]}>
-                            <Text style={[styles.badgeText, { color: colors.info }]}>Cloud hosted</Text>
-                        </View>
-                    )}
-                    {node.cluster && (
-                        <View style={[styles.badge, { backgroundColor: `${colors.accent}26`, borderColor: colors.accent }]}>
-                            <Text style={[styles.badgeText, { color: colors.accent }]}>
-                                {`Part of a cluster of ${Number(node.cluster.nodes || 0).toLocaleString()} nodes (${node.cluster.prefix || 'unknown'})`}
-                            </Text>
-                        </View>
-                    )}
-                </View>
+                )}
             </View>
 
             <Text style={styles.sectionTitle}>Software</Text>
@@ -226,59 +215,77 @@ const NodeCard = ({ node }) => {
 
             <Text style={styles.sectionTitle}>Location</Text>
             {isPublicIp ? (
-                <>
-                    <Text style={styles.infoText}>
-                        {flag ? `${flag}  ` : ''}
-                        {locationText || 'Unknown location'}
-                    </Text>
-                    {(node.isp || node.asn) && (
-                        <Text style={styles.infoText}>
-                            {[node.asn ? `AS${node.asn}` : null, node.isp].filter(Boolean).join(' · ')}
+                <View style={styles.group}>
+                    <View style={styles.factRow}>
+                        <Text style={styles.rowLabel}>Location</Text>
+                        <Text style={styles.rowValueText}>
+                            {flag ? `${flag}  ` : ''}
+                            {locationText || 'Unknown location'}
                         </Text>
+                    </View>
+                    {(node.isp || node.asn) && (
+                        <>
+                            <View style={styles.separator} />
+                            <View style={styles.factRow}>
+                                <Text style={styles.rowLabel}>ISP</Text>
+                                <Text style={styles.rowValueText}>
+                                    {[node.asn ? `AS${node.asn}` : null, node.isp].filter(Boolean).join(' · ')}
+                                </Text>
+                            </View>
+                        </>
                     )}
-                </>
+                </View>
             ) : (
                 <Text style={styles.infoText}>Hidden service – location not available</Text>
             )}
 
             <Text style={styles.sectionTitle}>Activity</Text>
-            {clientLine && (
-                <View style={styles.row}>
-                    <Text style={styles.rowLabel}>Client</Text>
-                    <Text style={styles.rowValueText}>{clientLine}</Text>
+            <View style={styles.group}>
+                {clientLine ? (
+                    <>
+                        <View style={styles.factRow}>
+                            <Text style={styles.rowLabel}>Client</Text>
+                            <Text style={styles.rowValueText}>{clientLine}</Text>
+                        </View>
+                        <View style={styles.separator} />
+                    </>
+                ) : null}
+                <View style={styles.factRow}>
+                    <Text style={styles.rowLabel}>First seen</Text>
+                    <View style={styles.rowValue}>
+                        <Text style={styles.rowValueText}>{relativeTime(firstSeen) || 'Unknown'}</Text>
+                        {absoluteDate(firstSeen) && <Text style={styles.mutedText}>{absoluteDate(firstSeen)}</Text>}
+                    </View>
                 </View>
-            )}
-            <View style={styles.row}>
-                <Text style={styles.rowLabel}>First seen</Text>
-                <View style={styles.rowValue}>
-                    <Text style={styles.rowValueText}>{relativeTime(firstSeen) || 'Unknown'}</Text>
-                    {absoluteDate(firstSeen) && <Text style={styles.mutedText}>{absoluteDate(firstSeen)}</Text>}
+                <View style={styles.separator} />
+                <View style={styles.factRow}>
+                    <Text style={styles.rowLabel}>Last seen</Text>
+                    <View style={styles.rowValue}>
+                        <Text style={styles.rowValueText}>{relativeTime(lastSeen) || 'Unknown'}</Text>
+                        {absoluteDate(lastSeen) && <Text style={styles.mutedText}>{absoluteDate(lastSeen)}</Text>}
+                    </View>
                 </View>
-            </View>
-            <View style={styles.row}>
-                <Text style={styles.rowLabel}>Last seen</Text>
-                <View style={styles.rowValue}>
-                    <Text style={styles.rowValueText}>{relativeTime(lastSeen) || 'Unknown'}</Text>
-                    {absoluteDate(lastSeen) && <Text style={styles.mutedText}>{absoluteDate(lastSeen)}</Text>}
+                <View style={styles.separator} />
+                <View style={styles.factRow}>
+                    <Text style={styles.rowLabel}>Reported height</Text>
+                    <Text style={styles.rowValueText}>
+                        {typeof node.start_height === 'number' ? node.start_height.toLocaleString() : 'Unknown'}
+                    </Text>
                 </View>
-            </View>
-            <View style={styles.row}>
-                <Text style={styles.rowLabel}>Reported height</Text>
-                <Text style={styles.rowValueText}>
-                    {typeof node.start_height === 'number' ? node.start_height.toLocaleString() : 'Unknown'}
-                </Text>
-            </View>
-            <View style={styles.row}>
-                <Text style={styles.rowLabel}>Protocol version</Text>
-                <Text style={styles.rowValueText}>
-                    {typeof node.protocol_version === 'number' ? `v${node.protocol_version}` : 'Unknown'}
-                </Text>
-            </View>
-            <View style={styles.row}>
-                <Text style={styles.rowLabel}>Reliability score</Text>
-                <Text style={styles.rowValueText}>
-                    {typeof node.reliability_score === 'number' ? node.reliability_score : 'Unknown'}
-                </Text>
+                <View style={styles.separator} />
+                <View style={styles.factRow}>
+                    <Text style={styles.rowLabel}>Protocol version</Text>
+                    <Text style={styles.rowValueText}>
+                        {typeof node.protocol_version === 'number' ? `v${node.protocol_version}` : 'Unknown'}
+                    </Text>
+                </View>
+                <View style={styles.separator} />
+                <View style={styles.factRow}>
+                    <Text style={styles.rowLabel}>Reliability score</Text>
+                    <Text style={styles.rowValueText}>
+                        {typeof node.reliability_score === 'number' ? node.reliability_score : 'Unknown'}
+                    </Text>
+                </View>
             </View>
 
             {uptime && (
@@ -307,7 +314,7 @@ const NodeCard = ({ node }) => {
                             {daily.map((day) => (
                                 <View
                                     key={day.day}
-                                    style={[styles.uptimeBar, { backgroundColor: uptimeBarColor(day) }]}
+                                    style={[styles.uptimeBar, { backgroundColor: uptimeBarColor(day, theme.colors) }]}
                                 />
                             ))}
                         </View>
@@ -327,159 +334,179 @@ const NodeCard = ({ node }) => {
     );
 };
 
-const styles = StyleSheet.create({
-    card: {
-        ...card,
-        padding: spacing.xl,
-        elevation: 4,
-    },
-    headerRow: {
-        flexDirection: 'row',
-        justifyContent: 'space-between',
-        alignItems: 'center',
-        marginBottom: spacing.lg,
-    },
-    favoriteButton: {
-        width: 44,
-        height: 44,
-        alignItems: 'center',
-        justifyContent: 'center',
-        marginRight: spacing.sm,
-    },
-    address: {
-        ...typography.h3,
-        color: colors.text,
-        flex: 1,
-        marginRight: spacing.md,
-    },
-    badges: {
-        flexDirection: 'row',
-        flexWrap: 'wrap',
-        justifyContent: 'flex-end',
-        gap: spacing.xs,
-    },
-    badge: {
-        borderWidth: 1,
-        borderRadius: radius.pill,
-        paddingHorizontal: spacing.md,
-        paddingVertical: spacing.xs,
-    },
-    badgeText: {
-        ...typography.caption,
-        fontWeight: '700',
-    },
-    sectionTitle: {
-        ...typography.caption,
-        color: colors.textMuted,
-        fontWeight: '700',
-        textTransform: 'uppercase',
-        letterSpacing: 0.5,
-        marginTop: spacing.lg,
-        marginBottom: spacing.sm,
-    },
-    softwareName: {
-        ...typography.body,
-        color: colors.text,
-        fontWeight: '600',
-    },
-    rawText: {
-        ...typography.caption,
-        color: colors.textMuted,
-        marginTop: spacing.xs,
-    },
-    chipRow: {
-        flexDirection: 'row',
-        flexWrap: 'wrap',
-        gap: spacing.sm,
-    },
-    chip: {
-        backgroundColor: colors.surfaceAlt,
-        borderWidth: 1,
-        borderColor: colors.border,
-        borderRadius: radius.pill,
-        paddingHorizontal: spacing.md,
-        paddingVertical: spacing.xs,
-    },
-    chipText: {
-        ...typography.caption,
-        color: colors.textSecondary,
-    },
-    infoText: {
-        ...typography.body,
-        color: colors.text,
-        marginBottom: spacing.xs,
-    },
-    row: {
-        flexDirection: 'row',
-        justifyContent: 'space-between',
-        alignItems: 'flex-start',
-        paddingVertical: spacing.sm,
-    },
-    rowLabel: {
-        ...typography.body,
-        color: colors.textSecondary,
-        flex: 1,
-        marginRight: spacing.md,
-    },
-    rowValue: {
-        alignItems: 'flex-end',
-        flex: 1.5,
-    },
-    rowValueText: {
-        ...typography.body,
-        color: colors.text,
-        textAlign: 'right',
-    },
-    mutedText: {
-        ...typography.caption,
-        color: colors.textMuted,
-        marginTop: spacing.xs,
-        textAlign: 'right',
-    },
-    uptimeTiles: {
-        flexDirection: 'row',
-        gap: spacing.sm,
-    },
-    uptimeTile: {
-        flex: 1,
-        backgroundColor: colors.surfaceAlt,
-        borderWidth: 1,
-        borderColor: colors.border,
-        borderRadius: radius.md,
-        paddingVertical: spacing.md,
-        alignItems: 'center',
-    },
-    uptimeTileLabel: {
-        ...typography.caption,
-        color: colors.textSecondary,
-        marginBottom: spacing.xs,
-    },
-    uptimeTileValue: {
-        ...typography.h3,
-        ...typography.number,
-        color: colors.text,
-    },
-    uptimeStrip: {
-        flexDirection: 'row',
-        gap: spacing.xs,
-        marginTop: spacing.md,
-    },
-    uptimeBar: {
-        flex: 1,
-        height: spacing.xl,
-    },
-    shareButton: {
-        minHeight: 44,
-        justifyContent: 'center',
-        alignItems: 'center',
-        backgroundColor: colors.accent,
-        borderRadius: radius.md,
-        marginTop: spacing.xl,
-    },
-    shareButtonText: {
-        ...typography.h3,
-        color: colors.accentText,
-    },
-});
+const makeStyles = (theme) =>
+    StyleSheet.create({
+        card: {
+            backgroundColor: theme.colors.surface,
+            borderWidth: 1,
+            borderColor: theme.colors.line,
+            borderRadius: theme.radius.panel,
+            padding: theme.spacing.lg,
+        },
+        headerRow: {
+            flexDirection: 'row',
+            alignItems: 'center',
+            marginBottom: theme.spacing.md,
+        },
+        favoriteButton: {
+            width: 44,
+            height: 44,
+            alignItems: 'center',
+            justifyContent: 'center',
+            marginRight: theme.spacing.sm,
+        },
+        address: {
+            ...theme.typography.title,
+            color: theme.colors.ink,
+            flex: 1,
+        },
+        badges: {
+            flexDirection: 'row',
+            flexWrap: 'wrap',
+            gap: theme.spacing.sm,
+            marginBottom: theme.spacing.sm,
+        },
+        badge: {
+            borderWidth: 1,
+            borderColor: theme.colors.line,
+            borderRadius: theme.radius.pill,
+            paddingHorizontal: theme.spacing.md,
+            paddingVertical: theme.spacing.xs,
+        },
+        badgeNeutral: {
+            backgroundColor: theme.colors.surface,
+            borderColor: theme.colors.line,
+        },
+        badgeText: {
+            ...theme.typography.label,
+        },
+        badgeTextNeutral: {
+            ...theme.typography.label,
+            color: theme.colors.ink2,
+        },
+        sectionTitle: {
+            ...theme.typography.label,
+            color: theme.colors.ink2,
+            marginTop: theme.spacing.lg,
+            marginBottom: theme.spacing.sm,
+        },
+        softwareName: {
+            ...theme.typography.body,
+            color: theme.colors.ink,
+        },
+        rawText: {
+            ...theme.typography.label,
+            color: theme.colors.ink2,
+            marginTop: theme.spacing.xs,
+        },
+        chipRow: {
+            flexDirection: 'row',
+            flexWrap: 'wrap',
+            gap: theme.spacing.sm,
+        },
+        chip: {
+            backgroundColor: theme.colors.surface,
+            borderWidth: 1,
+            borderColor: theme.colors.line,
+            borderRadius: theme.radius.pill,
+            paddingHorizontal: theme.spacing.md,
+            paddingVertical: theme.spacing.xs,
+        },
+        chipText: {
+            ...theme.typography.label,
+            color: theme.colors.ink2,
+        },
+        infoText: {
+            ...theme.typography.body,
+            color: theme.colors.ink2,
+        },
+        group: {
+            backgroundColor: theme.colors.surface,
+            borderWidth: 1,
+            borderColor: theme.colors.line,
+            borderRadius: theme.radius.list,
+            overflow: 'hidden',
+        },
+        factRow: {
+            minHeight: 56,
+            flexDirection: 'row',
+            justifyContent: 'space-between',
+            alignItems: 'flex-start',
+            paddingHorizontal: theme.spacing.md,
+            paddingVertical: theme.spacing.md,
+            gap: theme.spacing.md,
+        },
+        separator: {
+            height: 1,
+            backgroundColor: theme.colors.line,
+        },
+        rowLabel: {
+            ...theme.typography.body,
+            color: theme.colors.ink2,
+            flex: 1,
+            marginRight: theme.spacing.md,
+        },
+        rowValue: {
+            alignItems: 'flex-end',
+            flex: 1.5,
+        },
+        rowValueText: {
+            ...theme.typography.body,
+            color: theme.colors.ink,
+            textAlign: 'right',
+            flex: 1.5,
+        },
+        mutedText: {
+            ...theme.typography.label,
+            color: theme.colors.ink2,
+            marginTop: theme.spacing.xs,
+            textAlign: 'right',
+        },
+        uptimeTiles: {
+            flexDirection: 'row',
+            gap: theme.spacing.sm,
+        },
+        uptimeTile: {
+            flex: 1,
+            backgroundColor: theme.colors.paper,
+            borderWidth: 1,
+            borderColor: theme.colors.line,
+            borderRadius: theme.radius.tile,
+            paddingVertical: theme.spacing.md,
+            alignItems: 'center',
+        },
+        uptimeTileLabel: {
+            ...theme.typography.label,
+            color: theme.colors.ink2,
+            marginBottom: theme.spacing.xs,
+        },
+        uptimeTileValue: {
+            ...theme.typography.figure,
+            color: theme.colors.ink,
+        },
+        uptimeStrip: {
+            flexDirection: 'row',
+            gap: theme.spacing.xs,
+            marginTop: theme.spacing.md,
+        },
+        uptimeBar: {
+            flex: 1,
+            height: theme.spacing.xl,
+        },
+        shareButton: {
+            minHeight: 44,
+            justifyContent: 'center',
+            alignItems: 'center',
+            backgroundColor: theme.colors.surface,
+            borderWidth: 1,
+            borderColor: theme.colors.line,
+            borderRadius: theme.radius.pill,
+            marginTop: theme.spacing.xl,
+        },
+        shareButtonText: {
+            ...theme.typography.label,
+            color: theme.colors.ink,
+        },
+    });
 
 export default React.memo(NodeCard);

@@ -16,6 +16,21 @@ export const formatDelta = (n) => {
   return '0';
 };
 
+const SOFTWARE_NAMES = {
+    satoshi: 'Bitcoin Core',
+    knots: 'Bitcoin Knots',
+};
+
+// "/Satoshi:30.0.0/" -> "Bitcoin Core 30.0.0", "/Knots:0.21.1/" -> "Bitcoin Knots 0.21.1"
+export const parseSoft = (soft) => {
+    if (typeof soft !== 'string' || soft.length === 0) return null;
+    const match = soft.match(/^\/?([A-Za-z][A-Za-z0-9_-]*)(?::([^/]*))?\/?$/);
+    if (!match) return null;
+    const name = SOFTWARE_NAMES[match[1].toLowerCase()] || match[1];
+    const version = (match[2] || '').trim();
+    return version ? `${name} ${version}` : name;
+};
+
 export const timeAgo = (dateString) => {
   if (!dateString) return 'Unknown';
   const date = new Date(dateString);
