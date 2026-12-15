@@ -2,22 +2,12 @@ import React, { useState, useEffect } from 'react';
 import { View, Text, StyleSheet, Dimensions, ScrollView } from 'react-native';
 import { LineChart } from 'react-native-chart-kit';
 import TimeFilter from './TimeFilter';
+import { colors, spacing, radius, typography } from '../theme';
 
 const screenWidth = Dimensions.get('window').width;
 
 // Colores para las diferentes líneas de software
-const SOFTWARE_COLORS = [
-  '#F7931A', // Bitcoin orange
-  '#4CAF50', // Green
-  '#2196F3', // Blue
-  '#9C27B0', // Purple
-  '#FF5722', // Orange
-  '#00BCD4', // Cyan
-  '#E91E63', // Pink
-  '#8BC34A', // Light green
-  '#FFEB3B', // Yellow
-  '#795548', // Brown
-];
+const SOFTWARE_COLORS = colors.chart;
 
 const SoftwareHistoryChart = ({ loadData }) => {
   const [timeRange, setTimeRange] = useState('24h');
@@ -75,20 +65,20 @@ const SoftwareHistoryChart = ({ loadData }) => {
             width={screenWidth - 64}
             height={180}
             chartConfig={{
-              backgroundColor: '#1F4068',
-              backgroundGradientFrom: '#1F4068',
-              backgroundGradientTo: '#1F4068',
+              backgroundColor: colors.surface,
+              backgroundGradientFrom: colors.surface,
+              backgroundGradientTo: colors.surface,
               decimalPlaces: 0,
               color: (opacity = 1) => `rgba(255, 255, 255, ${opacity})`,
-              labelColor: () => '#888',
-              style: { borderRadius: 16 },
+              labelColor: () => colors.textMuted,
+              style: { borderRadius: radius.lg },
               propsForDots: { r: 2, strokeWidth: 1 },
             }}
             bezier
             withDots={false}
             withShadow={false}
             withInnerLines={false}
-            style={{ borderRadius: 16, marginVertical: 8 }}
+            style={{ borderRadius: radius.lg, marginVertical: spacing.sm }}
           />
           
           {/* Leyenda */}
@@ -112,42 +102,44 @@ const SoftwareHistoryChart = ({ loadData }) => {
 
 const styles = StyleSheet.create({
   chartCard: {
-    backgroundColor: '#1F4068',
-    borderRadius: 16,
-    padding: 16,
-    marginHorizontal: 16,
-    marginVertical: 8,
+    backgroundColor: colors.surface,
+    borderRadius: radius.lg,
+    borderWidth: 1,
+    borderColor: colors.border,
+    padding: spacing.lg,
+    marginHorizontal: spacing.lg,
+    marginVertical: spacing.sm,
     elevation: 4,
   },
   chartTitle: {
-    color: '#FFF',
-    fontSize: 16,
-    fontWeight: 'bold',
-    marginBottom: 8,
+    ...typography.h3,
+    color: colors.text,
+    marginBottom: spacing.sm,
   },
   noData: {
-    color: '#888',
+    ...typography.body,
+    color: colors.textMuted,
     textAlign: 'center',
-    padding: 20,
+    padding: spacing.xl,
   },
   legendContainer: {
-    marginTop: 8,
+    marginTop: spacing.sm,
     maxHeight: 80,
   },
   legend: {
     flexDirection: 'row',
     flexWrap: 'wrap',
-    gap: 8,
+    gap: spacing.sm,
   },
   legendItem: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: 'rgba(0,0,0,0.2)',
-    borderRadius: 8,
-    paddingHorizontal: 8,
-    paddingVertical: 4,
-    marginRight: 8,
-    marginBottom: 4,
+    backgroundColor: colors.surfaceAlt,
+    borderRadius: radius.sm,
+    paddingHorizontal: spacing.sm,
+    paddingVertical: spacing.xs,
+    marginRight: spacing.sm,
+    marginBottom: spacing.xs,
   },
   legendColor: {
     width: 12,
@@ -156,7 +148,7 @@ const styles = StyleSheet.create({
     marginRight: 6,
   },
   legendText: {
-    color: '#FFF',
+    color: colors.text,
     fontSize: 11,
     maxWidth: 120,
   },

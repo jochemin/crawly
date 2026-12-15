@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { View, Text, TextInput, TouchableOpacity, StyleSheet, ScrollView, ActivityIndicator } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { fetchNodeDetails } from '../services/api';
+import { colors, spacing, radius, typography, card } from '../theme';
 
 const normalizeAddress = (input) => {
     const trimmed = input.trim();
@@ -77,7 +78,7 @@ const CheckNodeScreen = () => {
                 <TextInput
                     style={styles.input}
                     placeholder="IP, [IPv6], .onion or .i2p (port optional)"
-                    placeholderTextColor="#888"
+                    placeholderTextColor={colors.textMuted}
                     value={address}
                     onChangeText={setAddress}
                     autoCapitalize="none"
@@ -85,7 +86,7 @@ const CheckNodeScreen = () => {
                 />
                 <TouchableOpacity style={styles.button} onPress={handleCheck} disabled={loading}>
                     {loading ? (
-                        <ActivityIndicator color="#1A1A2E" size="small" />
+                        <ActivityIndicator color={colors.accentText} size="small" />
                     ) : (
                         <Text style={styles.buttonText}>Check</Text>
                     )}
@@ -169,96 +170,93 @@ const CheckNodeScreen = () => {
 const styles = StyleSheet.create({
     container: {
         flex: 1,
-        backgroundColor: '#1A1A2E',
-        padding: 16,
+        backgroundColor: colors.bg,
+        padding: spacing.lg,
     },
     inputContainer: {
         flexDirection: 'row',
-        marginBottom: 20,
+        marginBottom: spacing.xl,
     },
     input: {
         flex: 1,
-        backgroundColor: '#1F4068',
-        borderRadius: 12,
-        padding: 16,
-        marginRight: 12,
+        backgroundColor: colors.surfaceAlt,
+        borderRadius: radius.md,
+        padding: spacing.lg,
+        marginRight: spacing.md,
         borderWidth: 1,
-        borderColor: '#2C3E50',
-        fontSize: 16,
-        color: '#FFF',
+        borderColor: colors.border,
+        ...typography.body,
+        color: colors.text,
     },
     button: {
-        backgroundColor: '#F7931A',
-        paddingHorizontal: 24,
+        backgroundColor: colors.accent,
+        paddingHorizontal: spacing.xl,
         justifyContent: 'center',
-        borderRadius: 12,
+        borderRadius: radius.md,
     },
     buttonText: {
-        color: '#1A1A2E',
-        fontWeight: 'bold',
-        fontSize: 16,
+        ...typography.h3,
+        color: colors.accentText,
     },
     resultContainer: {
         flex: 1,
     },
     errorText: {
-        color: '#E74C3C',
-        fontSize: 16,
-        marginBottom: 16,
+        ...typography.body,
+        color: colors.danger,
+        marginBottom: spacing.lg,
         textAlign: 'center',
     },
     detailsCard: {
-        backgroundColor: '#1F4068',
-        borderRadius: 16,
-        padding: 20,
+        ...card,
+        padding: spacing.xl,
         elevation: 4,
     },
     sectionTitle: {
-        color: '#F7931A',
-        fontSize: 18,
-        fontWeight: 'bold',
-        marginBottom: 16,
+        ...typography.h2,
+        color: colors.accent,
+        marginBottom: spacing.lg,
     },
     detailRow: {
         flexDirection: 'row',
         justifyContent: 'space-between',
         alignItems: 'center',
-        paddingVertical: 12,
+        paddingVertical: spacing.md,
     },
     label: {
-        color: '#888',
+        color: colors.textMuted,
         fontSize: 14,
         fontWeight: '600',
         flex: 1,
     },
     value: {
-        color: '#FFF',
+        color: colors.text,
         fontSize: 14,
         fontWeight: '500',
         flex: 1.5,
         textAlign: 'right',
     },
     positive: {
-        color: '#4CAF50',
+        color: colors.success,
         fontWeight: 'bold',
     },
     negative: {
-        color: '#E74C3C',
+        color: colors.danger,
         fontWeight: 'bold',
     },
     divider: {
         height: 1,
-        backgroundColor: '#2C3E50',
+        backgroundColor: colors.border,
     },
     bip110Badge: {
-        backgroundColor: '#F7931A',
-        borderRadius: 8,
-        padding: 12,
-        marginTop: 12,
+        backgroundColor: colors.accent,
+        borderRadius: radius.sm,
+        padding: spacing.md,
+        marginTop: spacing.md,
         alignItems: 'center',
     },
     bip110Text: {
-        color: '#1A1A2E',
+        color: colors.accentText,
         fontWeight: 'bold',
         fontSize: 14,
     },

@@ -3,6 +3,7 @@ import { View, Text, StyleSheet, FlatList, ActivityIndicator, TouchableOpacity, 
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { fetchRecentNodes, searchNodes } from '../services/api';
 import { useNavigation } from '@react-navigation/native';
+import { colors, spacing, radius, typography } from '../theme';
 
 const NodeListScreen = () => {
     const navigation = useNavigation();
@@ -59,6 +60,8 @@ const NodeListScreen = () => {
         <TouchableOpacity
             style={styles.item}
             onPress={() => navigation.navigate('NodeDetail', { address: item.address })}
+            accessibilityRole="button"
+            accessibilityLabel={`Node ${item.address}`}
         >
             <View>
                 <Text style={styles.address}>{item.address}</Text>
@@ -72,7 +75,7 @@ const NodeListScreen = () => {
 
     const renderFooter = () => {
         if (!loading) return null;
-        return <ActivityIndicator style={{ margin: 20 }} size="small" color="#6200ee" />;
+        return <ActivityIndicator style={{ margin: spacing.xl }} size="small" color={colors.accent} />;
     };
 
     return (
@@ -81,6 +84,7 @@ const NodeListScreen = () => {
                 <TextInput
                     style={styles.searchInput}
                     placeholder="Search IP or Software..."
+                    placeholderTextColor={colors.textMuted}
                     value={searchQuery}
                     onChangeText={setSearchQuery}
                     onSubmitEditing={handleSearch}
@@ -114,46 +118,45 @@ const NodeListScreen = () => {
 const styles = StyleSheet.create({
     container: {
         flex: 1,
-        backgroundColor: '#f5f5f5',
+        backgroundColor: colors.bg,
     },
     searchContainer: {
-        padding: 16,
-        backgroundColor: 'white',
+        padding: spacing.lg,
+        backgroundColor: colors.surface,
         borderBottomWidth: 1,
-        borderBottomColor: '#eee',
+        borderBottomColor: colors.border,
     },
     searchInput: {
-        backgroundColor: '#f0f0f0',
-        padding: 10,
-        borderRadius: 8,
-        fontSize: 16,
+        backgroundColor: colors.surfaceAlt,
+        padding: spacing.md,
+        borderRadius: radius.sm,
+        ...typography.body,
+        color: colors.text,
     },
     item: {
-        backgroundColor: 'white',
-        padding: 16,
+        backgroundColor: colors.surface,
+        padding: spacing.lg,
         borderBottomWidth: 1,
-        borderBottomColor: '#eee',
+        borderBottomColor: colors.border,
         flexDirection: 'row',
         justifyContent: 'space-between',
         alignItems: 'center',
     },
     address: {
-        fontSize: 16,
-        fontWeight: 'bold',
-        color: '#333',
+        ...typography.h3,
+        color: colors.text,
     },
     subText: {
         fontSize: 14,
-        color: '#666',
-        marginTop: 4,
+        color: colors.textSecondary,
+        marginTop: spacing.xs,
     },
     right: {
         alignItems: 'flex-end',
     },
     country: {
-        fontSize: 16,
-        fontWeight: 'bold',
-        color: '#6200ee',
+        ...typography.h3,
+        color: colors.accent,
     },
 });
 

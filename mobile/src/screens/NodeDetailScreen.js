@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { View, Text, StyleSheet, ScrollView, ActivityIndicator } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { fetchNodeDetails } from '../services/api';
+import { colors, spacing, radius, typography, card } from '../theme';
 
 const NodeDetailScreen = ({ route }) => {
     const { address } = route.params;
@@ -25,7 +26,7 @@ const NodeDetailScreen = ({ route }) => {
     if (loading) {
         return (
             <View style={styles.center}>
-                <ActivityIndicator size="large" color="#6200ee" />
+                <ActivityIndicator size="large" color={colors.accent} />
             </View>
         );
     }
@@ -33,7 +34,7 @@ const NodeDetailScreen = ({ route }) => {
     if (!node) {
         return (
             <View style={styles.center}>
-                <Text>Node not found</Text>
+                <Text style={styles.notFoundText}>Node not found</Text>
             </View>
         );
     }
@@ -57,7 +58,7 @@ const NodeDetailScreen = ({ route }) => {
                     </Text>
 
                     <Text style={styles.label}>BIP110 Signal</Text>
-                    <Text style={[styles.value, { color: node.bip110_signal ? '#4CAF50' : '#F44336' }]}>
+                    <Text style={[styles.value, { color: node.bip110_signal ? colors.success : colors.danger }]}>
                         {node.bip110_signal ? '✓ Signaling' : '✗ Not signaling'}
                     </Text>
                 </View>
@@ -69,32 +70,35 @@ const NodeDetailScreen = ({ route }) => {
 const styles = StyleSheet.create({
     container: {
         flex: 1,
-        backgroundColor: '#f5f5f5',
+        backgroundColor: colors.bg,
     },
     scrollView: {
-        padding: 16,
+        padding: spacing.lg,
     },
     center: {
         flex: 1,
         justifyContent: 'center',
         alignItems: 'center',
+        backgroundColor: colors.bg,
+    },
+    notFoundText: {
+        ...typography.body,
+        color: colors.text,
     },
     card: {
-        backgroundColor: 'white',
-        borderRadius: 12,
-        padding: 20,
+        ...card,
+        padding: spacing.xl,
         elevation: 2,
     },
     label: {
         fontSize: 14,
-        color: '#666',
-        marginTop: 12,
+        color: colors.textSecondary,
+        marginTop: spacing.md,
     },
     value: {
-        fontSize: 18,
-        fontWeight: 'bold',
-        color: '#333',
-        marginTop: 4,
+        ...typography.h3,
+        color: colors.text,
+        marginTop: spacing.xs,
     },
 });
 

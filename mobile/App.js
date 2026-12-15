@@ -1,6 +1,6 @@
 import React from 'react';
 import { View, Text, Image } from 'react-native';
-import { NavigationContainer } from '@react-navigation/native';
+import { NavigationContainer, DarkTheme } from '@react-navigation/native';
 import { createStackNavigator } from '@react-navigation/stack';
 import DashboardScreen from './src/screens/DashboardScreen';
 import { StatusBar } from 'expo-status-bar';
@@ -8,22 +8,35 @@ import { StatusBar } from 'expo-status-bar';
 import NodeListScreen from './src/screens/NodeListScreen';
 import NodeDetailScreen from './src/screens/NodeDetailScreen';
 import CheckNodeScreen from './src/screens/CheckNodeScreen';
+import { colors, typography } from './src/theme';
 
 const Stack = createStackNavigator();
 
+const navTheme = {
+  ...DarkTheme,
+  colors: {
+    ...DarkTheme.colors,
+    background: colors.bg,
+    card: colors.surface,
+    text: colors.text,
+    primary: colors.accent,
+    border: colors.border,
+  },
+};
+
 export default function App() {
   return (
-    <NavigationContainer>
-      <StatusBar style="auto" />
+    <NavigationContainer theme={navTheme}>
+      <StatusBar style="light" />
       <Stack.Navigator
         initialRouteName="Dashboard"
         screenOptions={{
           headerStyle: {
-            backgroundColor: '#2C2C2C',
+            backgroundColor: colors.surface,
           },
-          headerTintColor: '#fff',
+          headerTintColor: colors.text,
           headerTitleStyle: {
-            fontWeight: 'bold',
+            ...typography.h3,
           },
         }}
       >

@@ -2,10 +2,11 @@ import React, { useState, useEffect } from 'react';
 import { View, Text, StyleSheet, Dimensions } from 'react-native';
 import { LineChart } from 'react-native-chart-kit';
 import TimeFilter from './TimeFilter';
+import { colors, spacing, radius, typography } from '../theme';
 
 const screenWidth = Dimensions.get('window').width;
 
-const ChartCard = ({ title, loadData, dataKey, color = '#F7931A' }) => {
+const ChartCard = ({ title, loadData, dataKey, color = colors.accent }) => {
   const [timeRange, setTimeRange] = useState('24h');
   const [data, setData] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -59,20 +60,20 @@ const ChartCard = ({ title, loadData, dataKey, color = '#F7931A' }) => {
           width={screenWidth - 64}
           height={160}
           chartConfig={{
-            backgroundColor: '#1F4068',
-            backgroundGradientFrom: '#1F4068',
-            backgroundGradientTo: '#1F4068',
+            backgroundColor: colors.surface,
+            backgroundGradientFrom: colors.surface,
+            backgroundGradientTo: colors.surface,
             decimalPlaces: 0,
             color: () => color,
-            labelColor: () => '#888',
-            style: { borderRadius: 16 },
+            labelColor: () => colors.textMuted,
+            style: { borderRadius: radius.lg },
             propsForDots: { r: 3, strokeWidth: 2, stroke: color }
           }}
           bezier
           withDots={false}
           withShadow={false}
           withInnerLines={false}
-          style={{ borderRadius: 16, marginVertical: 8 }}
+          style={{ borderRadius: radius.lg, marginVertical: spacing.sm }}
         />
       ) : (
         <Text style={styles.noData}>No historical data</Text>
@@ -83,23 +84,25 @@ const ChartCard = ({ title, loadData, dataKey, color = '#F7931A' }) => {
 
 const styles = StyleSheet.create({
   chartCard: {
-    backgroundColor: '#1F4068',
-    borderRadius: 16,
-    padding: 16,
-    marginHorizontal: 16,
-    marginVertical: 8,
+    backgroundColor: colors.surface,
+    borderRadius: radius.lg,
+    borderWidth: 1,
+    borderColor: colors.border,
+    padding: spacing.lg,
+    marginHorizontal: spacing.lg,
+    marginVertical: spacing.sm,
     elevation: 4,
   },
   chartTitle: {
-    color: '#FFF',
-    fontSize: 16,
-    fontWeight: 'bold',
-    marginBottom: 8,
+    ...typography.h3,
+    color: colors.text,
+    marginBottom: spacing.sm,
   },
   noData: {
-    color: '#888',
+    ...typography.body,
+    color: colors.textMuted,
     textAlign: 'center',
-    padding: 20,
+    padding: spacing.xl,
   },
 });
 

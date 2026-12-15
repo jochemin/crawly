@@ -1,5 +1,6 @@
 import React from 'react';
 import { View, Text, StyleSheet, TouchableOpacity } from 'react-native';
+import { colors, spacing, radius, typography } from '../theme';
 
 const TimeFilter = ({ value, onChange }) => {
   const options = [
@@ -36,29 +37,29 @@ const TimeFilter = ({ value, onChange }) => {
 const styles = StyleSheet.create({
   container: {
     flexDirection: 'row',
-    backgroundColor: '#1F4068',
-    borderRadius: 12,
-    padding: 4,
-    marginHorizontal: 16,
-    marginVertical: 12,
+    backgroundColor: colors.surfaceAlt,
+    borderRadius: radius.md,
+    padding: spacing.xs,
+    marginHorizontal: spacing.lg,
+    marginVertical: spacing.md,
   },
   button: {
     flex: 1,
-    paddingVertical: 8,
-    paddingHorizontal: 12,
-    borderRadius: 8,
+    paddingVertical: spacing.sm,
+    paddingHorizontal: spacing.md,
+    borderRadius: radius.sm,
     alignItems: 'center',
   },
   buttonActive: {
-    backgroundColor: '#F7931A',
+    backgroundColor: colors.accent,
   },
   text: {
-    color: '#888',
+    ...typography.caption,
+    color: colors.textMuted,
     fontWeight: '600',
-    fontSize: 12,
   },
   textActive: {
-    color: '#FFF',
+    color: colors.accentText,
   },
 });
 

@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { View, Text, StyleSheet, ScrollView, RefreshControl, ActivityIndicator, Image, TouchableOpacity } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import BigStatCard from '../components/BigStatCard';
+import { colors, spacing, radius, typography } from '../theme';
 import ProtocolDistribution from '../components/ProtocolDistribution';
 import SoftwareClients from '../components/SoftwareClients';
 import ChartCard from '../components/ChartCard';
@@ -74,7 +75,7 @@ const DashboardScreen = ({ navigation }) => {
   if (loading) {
     return (
       <View style={styles.center}>
-        <ActivityIndicator size="large" color="#F7931A" />
+        <ActivityIndicator size="large" color={colors.accent} />
       </View>
     );
   }
@@ -117,7 +118,7 @@ const DashboardScreen = ({ navigation }) => {
   return (
     <SafeAreaView style={styles.container}>
       <ScrollView
-        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor="#F7931A" />}
+        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={colors.accent} />}
       >
         <View style={styles.header}>
           <Image
@@ -146,14 +147,14 @@ const DashboardScreen = ({ navigation }) => {
             value={stats?.incoming_nodes}
             change={changes?.listening}
             changeLabel="vs 24h ago"
-            color="#F7931A"
+            color={colors.accent}
           />
           <BigStatCard
             title="Total Nodes"
             value={stats?.total_nodes}
             change={changes?.total}
             changeLabel="vs 24h ago"
-            color="#4CAF50"
+            color={colors.success}
           />
         </View>
 
@@ -163,9 +164,9 @@ const DashboardScreen = ({ navigation }) => {
             <Text style={styles.smallCardValue} numberOfLines={1} adjustsFontSizeToFit={true}>{stats?.archive_nodes?.toLocaleString() || 0}</Text>
           </View>
           
-          <View style={[styles.smallCard, { flex: 1, backgroundColor: '#F7931A' }]}>
-            <Text style={[styles.smallCardTitle, { color: '#1A1A2E' }]} numberOfLines={1} adjustsFontSizeToFit={true}>BIP110</Text>
-            <Text style={[styles.smallCardValue, { color: '#1A1A2E' }]} numberOfLines={1} adjustsFontSizeToFit={true}>{stats?.bip110_nodes?.toLocaleString() || 0}</Text>
+          <View style={[styles.smallCard, { flex: 1, backgroundColor: colors.accent }]}>
+            <Text style={[styles.smallCardTitle, { color: colors.accentText }]} numberOfLines={1} adjustsFontSizeToFit={true}>BIP110</Text>
+            <Text style={[styles.smallCardValue, { color: colors.accentText }]} numberOfLines={1} adjustsFontSizeToFit={true}>{stats?.bip110_nodes?.toLocaleString() || 0}</Text>
           </View>
         </View>
 
@@ -197,14 +198,14 @@ const DashboardScreen = ({ navigation }) => {
           title="Listening Nodes History"
           loadData={loadHistoryData}
           dataKey="incoming_nodes"
-          color="#F7931A"
+          color={colors.accent}
         />
 
         <ChartCard
           title="Total Nodes History"
           loadData={loadHistoryData}
           dataKey="total_nodes"
-          color="#4CAF50"
+          color={colors.success}
         />
 
         <SoftwareHistoryChart
@@ -218,127 +219,123 @@ const DashboardScreen = ({ navigation }) => {
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#1A1A2E',
+    backgroundColor: colors.bg,
   },
   center: {
     flex: 1,
     justifyContent: 'center',
     alignItems: 'center',
-    backgroundColor: '#1A1A2E',
+    backgroundColor: colors.bg,
   },
   errorContainer: {
     flex: 1,
     justifyContent: 'center',
     alignItems: 'center',
-    padding: 20,
+    padding: spacing.xl,
   },
   errorText: {
-    color: '#888',
-    fontSize: 16,
+    ...typography.body,
+    color: colors.textSecondary,
     textAlign: 'center',
-    marginBottom: 20,
+    marginBottom: spacing.xl,
   },
   retryButton: {
-    backgroundColor: '#F7931A',
-    borderRadius: 16,
-    paddingVertical: 12,
-    paddingHorizontal: 40,
+    backgroundColor: colors.accent,
+    borderRadius: radius.lg,
+    paddingVertical: spacing.md,
+    paddingHorizontal: spacing.xxl,
   },
   retryButtonText: {
-    color: '#1A1A2E',
-    fontSize: 16,
-    fontWeight: 'bold',
+    ...typography.h3,
+    color: colors.accentText,
   },
   header: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    padding: 20,
-    gap: 12,
+    padding: spacing.xl,
+    gap: spacing.md,
   },
   logoImage: {
     width: 50,
     height: 50,
-    borderRadius: 8,
+    borderRadius: radius.sm,
   },
   logo: {
-    fontSize: 28,
-    fontWeight: 'bold',
-    color: '#F7931A',
+    ...typography.h1,
+    color: colors.accent,
     letterSpacing: 2,
   },
   subtitle: {
     fontSize: 14,
-    color: '#888',
+    color: colors.textMuted,
     marginTop: 2,
   },
   updatedText: {
-    color: '#888',
-    fontSize: 12,
+    ...typography.caption,
+    color: colors.textMuted,
     textAlign: 'center',
-    marginBottom: 4,
+    marginBottom: spacing.xs,
   },
   warningText: {
-    color: '#F7931A',
-    fontSize: 12,
+    ...typography.caption,
+    color: colors.accent,
     textAlign: 'center',
-    marginBottom: 8,
+    marginBottom: spacing.sm,
   },
   statsRow: {
     flexDirection: 'row',
-    paddingHorizontal: 8,
+    paddingHorizontal: spacing.sm,
   },
   rowCards: {
     flexDirection: 'row',
-    paddingHorizontal: 8,
-    marginTop: 8,
+    paddingHorizontal: spacing.sm,
+    marginTop: spacing.sm,
   },
   smallCard: {
-    backgroundColor: '#1F4068',
-    borderRadius: 16,
-    padding: 16,
-    margin: 8,
+    backgroundColor: colors.surfaceAlt,
+    borderRadius: radius.lg,
+    padding: spacing.lg,
+    margin: spacing.sm,
     alignItems: 'center',
   },
   smallCardTitle: {
-    color: '#888',
-    fontSize: 12,
+    ...typography.caption,
+    color: colors.textMuted,
     fontWeight: '600',
     textTransform: 'uppercase',
-    marginBottom: 4,
+    marginBottom: spacing.xs,
   },
   smallCardValue: {
-    color: '#FFF',
+    color: colors.text,
     fontSize: 24,
     fontWeight: 'bold',
   },
   checkNodeButton: {
-    backgroundColor: '#F7931A',
-    borderRadius: 16,
-    padding: 16,
-    marginHorizontal: 16,
-    marginVertical: 8,
+    backgroundColor: colors.accent,
+    borderRadius: radius.lg,
+    padding: spacing.lg,
+    marginHorizontal: spacing.lg,
+    marginVertical: spacing.sm,
     alignItems: 'center',
   },
   checkNodeButtonText: {
-    color: '#1A1A2E',
-    fontSize: 16,
-    fontWeight: 'bold',
+    ...typography.h3,
+    color: colors.accentText,
   },
   browseNodesButton: {
     backgroundColor: 'transparent',
     borderWidth: 1,
-    borderColor: '#F7931A',
-    borderRadius: 16,
-    padding: 16,
-    marginHorizontal: 16,
-    marginVertical: 8,
+    borderColor: colors.accent,
+    borderRadius: radius.lg,
+    padding: spacing.lg,
+    marginHorizontal: spacing.lg,
+    marginVertical: spacing.sm,
     alignItems: 'center',
   },
   browseNodesButtonText: {
-    color: '#F7931A',
-    fontSize: 16,
-    fontWeight: 'bold',
+    ...typography.h3,
+    color: colors.accent,
   },
 });
 

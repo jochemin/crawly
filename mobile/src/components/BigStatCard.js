@@ -1,7 +1,8 @@
 import React from 'react';
 import { View, Text, StyleSheet } from 'react-native';
+import { colors, spacing, radius, typography } from '../theme';
 
-const BigStatCard = ({ title, value, change, changeLabel, color = '#F7931A' }) => {
+const BigStatCard = ({ title, value, change, changeLabel, color = colors.accent }) => {
   const hasChange = change !== undefined && change !== null;
   const isZero = hasChange && change === 0;
   const isNegative = hasChange && change < 0;
@@ -29,11 +30,13 @@ const BigStatCard = ({ title, value, change, changeLabel, color = '#F7931A' }) =
 
 const styles = StyleSheet.create({
   card: {
-    backgroundColor: '#1F4068',
-    borderRadius: 16,
-    paddingVertical: 20,
-    paddingHorizontal: 12,
-    margin: 8,
+    backgroundColor: colors.surface,
+    borderRadius: radius.lg,
+    paddingVertical: spacing.xl,
+    paddingHorizontal: spacing.md,
+    margin: spacing.sm,
+    borderWidth: 1,
+    borderColor: colors.border,
     flex: 1,
     borderLeftWidth: 4,
     elevation: 4,
@@ -45,18 +48,17 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   title: {
-    color: '#888',
-    fontSize: 12,
+    ...typography.caption,
+    color: colors.textMuted,
     fontWeight: '600',
     textTransform: 'uppercase',
     letterSpacing: 1,
-    marginBottom: 8,
+    marginBottom: spacing.sm,
   },
   value: {
-    color: '#FFF',
-    fontSize: 28,
-    fontWeight: 'bold',
-    marginBottom: 8,
+    ...typography.h1,
+    color: colors.text,
+    marginBottom: spacing.sm,
   },
   changeContainer: {
     flexDirection: 'row',
@@ -65,20 +67,20 @@ const styles = StyleSheet.create({
   change: {
     fontSize: 14,
     fontWeight: '600',
-    marginRight: 4,
+    marginRight: spacing.xs,
   },
   positive: {
-    color: '#4CAF50',
+    color: colors.success,
   },
   negative: {
-    color: '#E74C3C',
+    color: colors.danger,
   },
   zeroChange: {
-    color: '#888',
+    color: colors.textMuted,
   },
   changeLabel: {
-    color: '#666',
-    fontSize: 12,
+    ...typography.caption,
+    color: colors.textSecondary,
   },
 });
 

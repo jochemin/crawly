@@ -1,5 +1,6 @@
 import React from 'react';
 import { View, Text, StyleSheet } from 'react-native';
+import { colors, spacing, radius, typography, card } from '../theme';
 
 const SoftwareClients = ({ data }) => {
   if (!data || data.length === 0) return null;
@@ -8,11 +9,11 @@ const SoftwareClients = ({ data }) => {
   
   const getClientColor = (client) => {
     const name = (client || '').toLowerCase();
-    if (name.includes('satoshi')) return '#F7931A';
-    if (name.includes('knots')) return '#4CAF50';
-    if (name.includes('btcd')) return '#9B59B6';
-    if (name.includes('bch')) return '#3498DB';
-    return '#888';
+    if (name.includes('satoshi')) return colors.accent;
+    if (name.includes('knots')) return colors.success;
+    if (name.includes('btcd')) return colors.tor;
+    if (name.includes('bch')) return colors.info;
+    return colors.textMuted;
   };
   
   const formatClientName = (name) => {
@@ -63,10 +64,9 @@ const SoftwareClients = ({ data }) => {
 
 const styles = StyleSheet.create({
   card: {
-    backgroundColor: '#1F4068',
-    borderRadius: 16,
-    padding: 20,
-    margin: 16,
+    ...card,
+    padding: spacing.xl,
+    margin: spacing.lg,
     elevation: 4,
     shadowColor: '#000',
     shadowOffset: { width: 0, height: 2 },
@@ -74,23 +74,22 @@ const styles = StyleSheet.create({
     shadowRadius: 4,
   },
   title: {
-    color: '#FFF',
-    fontSize: 18,
-    fontWeight: 'bold',
-    marginBottom: 16,
+    ...typography.h2,
+    color: colors.text,
+    marginBottom: spacing.lg,
   },
   row: {
     flexDirection: 'row',
     alignItems: 'center',
-    marginBottom: 12,
+    marginBottom: spacing.md,
   },
   rankContainer: {
     width: 30,
     alignItems: 'center',
   },
   rank: {
-    color: '#666',
-    fontSize: 12,
+    ...typography.caption,
+    color: colors.textMuted,
     fontWeight: 'bold',
   },
   info: {
@@ -106,10 +105,10 @@ const styles = StyleSheet.create({
     fontSize: 13,
     fontWeight: '600',
     flex: 1,
-    marginRight: 8,
+    marginRight: spacing.sm,
   },
   count: {
-    color: '#FFF',
+    color: colors.text,
     fontSize: 14,
     fontWeight: 'bold',
     minWidth: 50,
@@ -117,13 +116,13 @@ const styles = StyleSheet.create({
   },
   barBackground: {
     height: 6,
-    backgroundColor: '#0F3460',
+    backgroundColor: colors.border,
     borderRadius: 3,
     overflow: 'hidden',
   },
   barFill: {
     height: '100%',
-    backgroundColor: '#F7931A',
+    backgroundColor: colors.accent,
     borderRadius: 3,
   },
 });

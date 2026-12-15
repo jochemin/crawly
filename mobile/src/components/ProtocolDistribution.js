@@ -1,5 +1,6 @@
 import React from 'react';
 import { View, Text, StyleSheet } from 'react-native';
+import { colors, spacing, radius, typography, card } from '../theme';
 
 const ProtocolBar = ({ label, value, total, color }) => {
   const percentage = total > 0 ? (value / total) * 100 : 0;
@@ -28,20 +29,19 @@ const ProtocolDistribution = ({ data }) => {
   return (
     <View style={styles.card}>
       <Text style={styles.title}>Protocol Distribution</Text>
-      <ProtocolBar label="IPv4" value={data.ipv4} total={total} color="#4A90D9" />
-      <ProtocolBar label="IPv6" value={data.ipv6} total={total} color="#7B68EE" />
-      <ProtocolBar label="Tor" value={data.tor} total={total} color="#9B59B6" />
-      <ProtocolBar label="I2P" value={data.i2p} total={total} color="#E74C3C" />
+      <ProtocolBar label="IPv4" value={data.ipv4} total={total} color={colors.ipv4} />
+      <ProtocolBar label="IPv6" value={data.ipv6} total={total} color={colors.ipv6} />
+      <ProtocolBar label="Tor" value={data.tor} total={total} color={colors.tor} />
+      <ProtocolBar label="I2P" value={data.i2p} total={total} color={colors.i2p} />
     </View>
   );
 };
 
 const styles = StyleSheet.create({
   card: {
-    backgroundColor: '#1F4068',
-    borderRadius: 16,
-    padding: 20,
-    margin: 16,
+    ...card,
+    padding: spacing.xl,
+    margin: spacing.lg,
     elevation: 4,
     shadowColor: '#000',
     shadowOffset: { width: 0, height: 2 },
@@ -49,32 +49,31 @@ const styles = StyleSheet.create({
     shadowRadius: 4,
   },
   title: {
-    color: '#FFF',
-    fontSize: 18,
-    fontWeight: 'bold',
-    marginBottom: 16,
+    ...typography.h2,
+    color: colors.text,
+    marginBottom: spacing.lg,
   },
   container: {
-    marginBottom: 16,
+    marginBottom: spacing.lg,
   },
   header: {
     flexDirection: 'row',
     justifyContent: 'space-between',
-    marginBottom: 8,
+    marginBottom: spacing.sm,
   },
   label: {
-    color: '#AAA',
+    color: colors.textSecondary,
     fontSize: 14,
     fontWeight: '600',
   },
   value: {
-    color: '#FFF',
+    color: colors.text,
     fontSize: 14,
     fontWeight: 'bold',
   },
   barBackground: {
     height: 8,
-    backgroundColor: '#0F3460',
+    backgroundColor: colors.border,
     borderRadius: 4,
     overflow: 'hidden',
   },
