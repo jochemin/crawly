@@ -10,6 +10,7 @@ import NodeListScreen from './src/screens/NodeListScreen';
 import NodeDetailScreen from './src/screens/NodeDetailScreen';
 import CheckNodeScreen from './src/screens/CheckNodeScreen';
 import GeographyScreen from './src/screens/GeographyScreen';
+import SoftwareScreen from './src/screens/SoftwareScreen';
 import MyNodesScreen from './src/screens/MyNodesScreen';
 import { FavoritesProvider } from './src/services/FavoritesContext';
 import { colors, typography } from './src/theme';
@@ -70,6 +71,17 @@ function ExploreStack() {
   );
 }
 
+function SoftwareStack() {
+  return (
+    <Stack.Navigator
+      initialRouteName="Software"
+      screenOptions={stackScreenOptions}
+    >
+      <Stack.Screen name="Software" component={SoftwareScreen} options={{ title: 'Software' }} />
+    </Stack.Navigator>
+  );
+}
+
 function GeographyStack() {
   return (
     <Stack.Navigator
@@ -122,6 +134,16 @@ export default function App() {
               title: 'Network',
               tabBarIcon: ({ focused, color, size }) => (
                 <Ionicons name={focused ? 'pulse' : 'pulse-outline'} size={size} color={color} />
+              ),
+            }}
+          />
+          <Tab.Screen
+            name="Software"
+            component={SoftwareStack}
+            options={{
+              title: 'Software',
+              tabBarIcon: ({ focused, color, size }) => (
+                <Ionicons name={focused ? 'code-slash' : 'code-slash-outline'} size={size} color={color} />
               ),
             }}
           />

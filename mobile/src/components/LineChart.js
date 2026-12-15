@@ -29,6 +29,8 @@ const formatXLabel = (date, range) => {
     case '1w':
       return date.toLocaleDateString([], { weekday: 'short' });
     case '1m':
+    case '30d':
+    case '90d':
       return date.toLocaleDateString([], { day: 'numeric', month: 'short' });
     case '1y':
     case 'all':
