@@ -48,13 +48,42 @@ async fn handle_stream<S>(
 where
     S: AsyncRead + AsyncWrite + Unpin + Send,
 {
+    // Un par suele anunciar primero un addr pequeño y no solicitado antes de
+    // la respuesta real a getaddr (hasta 1000 entradas), así que seguimos
+    // leyendo mensajes addr/addrv2 hasta que la fase de descubrimiento termine.
+    const ADDR_REPLY_MIN_ENTRIES: usize = 10;
+    const MAX_ADDR_MESSAGES: usize = 5;
+    const ADDR_WAIT: Duration = Duration::from_secs(15);
+
+    let mut addr_messages_processed: usize = 0;
+    let mut getaddr_sent_at: Option<tokio::time::Instant> = None;
+
     loop {
         let mut header_buf = [0u8; 24];
 
-        if let Err(e) = stream.read_exact(&mut header_buf).await {
-            tracing::warn!(target: "p2p", "Fallo al leer el header desde {}: {}. Conexión cerrada.", address_str, e);
-            return Err(anyhow::Error::from(e)
-                .context(format!("Fallo al leer header desde {}", address_str)));
+        let header_read = match getaddr_sent_at {
+            Some(sent_at) => {
+                let elapsed = sent_at.elapsed();
+                if elapsed >= ADDR_WAIT {
+                    tracing::debug!(target: "p2p", "Fin normal: han pasado {}s desde 'getaddr' con {} sin respuesta de direcciones.", ADDR_WAIT.as_secs(), address_str);
+                    return Ok(());
+                }
+                tokio::time::timeout(ADDR_WAIT - elapsed, stream.read_exact(&mut header_buf)).await
+            }
+            None => Ok(stream.read_exact(&mut header_buf).await),
+        };
+
+        match header_read {
+            Ok(Ok(_)) => {}
+            Ok(Err(e)) => {
+                tracing::warn!(target: "p2p", "Fallo al leer el header desde {}: {}. Conexión cerrada.", address_str, e);
+                return Err(anyhow::Error::from(e)
+                    .context(format!("Fallo al leer header desde {}", address_str)));
+            }
+            Err(_) => {
+                tracing::debug!(target: "p2p", "Timeout leyendo el header desde {} tras 'getaddr'; fin normal.", address_str);
+                return Ok(());
+            }
         }
 
         let payload_size_bytes: [u8; 4] = header_buf[16..20]
@@ -149,6 +178,7 @@ where
                     .write_all(serialize(&getaddr_message).as_slice())
                     .await
                     .context("Fallo al enviar 'getaddr'")?;
+                getaddr_sent_at = Some(tokio::time::Instant::now());
             }
             message::NetworkMessage::Ping(nonce) => {
                 let pong_message = message::RawNetworkMessage::new(
@@ -203,7 +233,12 @@ where
                     }
                 }
 
-                break;
+                addr_messages_processed += 1;
+                if total_entries > ADDR_REPLY_MIN_ENTRIES
+                    || addr_messages_processed >= MAX_ADDR_MESSAGES
+                {
+                    break;
+                }
             }
             message::NetworkMessage::AddrV2(ref addrv2_messages) => {
                 tracing::debug!(target: "p2p", "Recibido AddrV2 ({} nodos) de {}", addrv2_messages.len(), address_str);
@@ -402,7 +437,12 @@ where
                     }
                 }
 
-                break;
+                addr_messages_processed += 1;
+                if addrv2_messages.len() > ADDR_REPLY_MIN_ENTRIES
+                    || addr_messages_processed >= MAX_ADDR_MESSAGES
+                {
+                    break;
+                }
             }
             _ => {}
         }
