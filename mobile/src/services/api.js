@@ -68,6 +68,15 @@ export const fetchIncomingStats = async () => {
   }
 };
 
+export const fetchNetworkHealth = async () => {
+  try {
+    return await request('/api/stats/health');
+  } catch (error) {
+    console.error('Error fetching network health:', error);
+    throw error;
+  }
+};
+
 export const fetchHistoricalStats = async (range = '24h') => {
   try {
     return await request(`/api/stats/history?range=${range}`);

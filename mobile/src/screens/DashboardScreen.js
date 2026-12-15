@@ -4,10 +4,11 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import BigStatCard from '../components/BigStatCard';
 import { colors, spacing, radius, typography } from '../theme';
 import ProtocolDistribution from '../components/ProtocolDistribution';
+import NetworkHealthCard from '../components/NetworkHealthCard';
 import SoftwareClients from '../components/SoftwareClients';
 import ChartCard from '../components/ChartCard';
 import SoftwareHistoryChart from '../components/SoftwareHistoryChart';
-import { fetchStats, fetchHistoricalStats, fetchIncomingStats, fetchSoftwareStats, fetchSoftwareHistory } from '../services/api';
+import { fetchStats, fetchHistoricalStats, fetchIncomingStats, fetchSoftwareStats, fetchSoftwareHistory, fetchNetworkHealth } from '../services/api';
 
 // change = valor actual - valor del punto más antiguo del histórico de 24h
 const buildChanges = (statsData, history) => {
@@ -24,6 +25,7 @@ const buildChanges = (statsData, history) => {
 
 const DashboardScreen = ({ navigation }) => {
   const [stats, setStats] = useState(null);
+  const [health, setHealth] = useState(null);
   const [changes, setChanges] = useState(null);
   const [softwareData, setSoftwareData] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -33,13 +35,15 @@ const DashboardScreen = ({ navigation }) => {
 
   const loadStaticData = async () => {
     try {
-      const [statsData, incomingData, softwareStats, history] = await Promise.all([
+      const [statsData, incomingData, softwareStats, history, healthData] = await Promise.all([
         fetchStats(),
         fetchIncomingStats(),
         fetchSoftwareStats(),
-        fetchHistoricalStats('24h').catch(() => null)
+        fetchHistoricalStats('24h').catch(() => null),
+        fetchNetworkHealth()
       ]);
       setStats(statsData);
+      setHealth(healthData);
       setSoftwareData(softwareStats);
       setChanges(buildChanges(statsData, history));
       setError(null);
@@ -181,6 +185,8 @@ const DashboardScreen = ({ navigation }) => {
         </TouchableOpacity>
 
         <ProtocolDistribution data={protocolData} />
+
+        <NetworkHealthCard data={health} />
 
         <SoftwareClients data={softwareData} />
 
