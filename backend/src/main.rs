@@ -577,10 +577,30 @@ async fn get_stats(
     Json(cache.stats.load_full())
 }
 
+/// Normaliza la dirección recibida en la URL para poder buscarla por su
+/// columna `address`: elimina el puerto de las formas "host:puerto" y
+/// "[ipv6]:puerto", y los corchetes de una IPv6 entre corchetes. Una IPv6
+/// sin corchetes (con varios ':') se deja intacta.
+fn normalize_node_address(raw: &str) -> String {
+    let trimmed = raw.trim();
+    if let Some(rest) = trimmed.strip_prefix('[') {
+        return match rest.split_once("]:") {
+            Some((host, _port)) => host.to_string(),
+            None if rest.ends_with(']') => rest[..rest.len() - 1].to_string(),
+            None => trimmed.to_string(),
+        };
+    }
+    match trimmed.split_once(':') {
+        Some((host, port)) if !host.is_empty() && !port.contains(':') => host.to_string(),
+        _ => trimmed.to_string(),
+    }
+}
+
 async fn find_node_api(
     axum::Extension(db): axum::Extension<Arc<db::Database>>,
     Path(address): Path<String>,
 ) -> impl axum::response::IntoResponse {
+    let address = normalize_node_address(&address);
     tracing::debug!(
         "Buscando nodo. IP recibida de la URL: '{}', longitud: {}",
         address,
@@ -922,5 +942,32 @@ async fn get_software_history(
                 "software": []
             })))
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::normalize_node_address;
+
+    #[test]
+    fn normalize_strips_port_with_single_colon() {
+        assert_eq!(normalize_node_address("1.2.3.4:8333"), "1.2.3.4");
+        assert_eq!(
+            normalize_node_address("142.132.208.112:8333"),
+            "142.132.208.112"
+        );
+    }
+
+    #[test]
+    fn normalize_strips_bracketed_ipv6_with_port() {
+        assert_eq!(normalize_node_address("[2001:db8::1]:8333"), "2001:db8::1");
+        assert_eq!(normalize_node_address("[::1]"), "::1");
+    }
+
+    #[test]
+    fn normalize_keeps_bare_addresses() {
+        assert_eq!(normalize_node_address("1.2.3.4"), "1.2.3.4");
+        assert_eq!(normalize_node_address("2001:db8::1"), "2001:db8::1");
+        assert_eq!(normalize_node_address("::1"), "::1");
     }
 }

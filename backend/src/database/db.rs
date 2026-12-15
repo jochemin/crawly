@@ -18,6 +18,51 @@ pub struct NodeInfo {
     pub incoming: Option<bool>,
 }
 
+#[derive(Serialize, Debug)]
+pub struct NodeDetail {
+    pub address: String,
+    pub soft: Option<String>,
+    pub country: Option<String>,
+    pub city: Option<String>,
+    pub isp: Option<String>,
+    pub detected: Option<chrono::DateTime<chrono::Utc>>,
+    pub added: Option<chrono::DateTime<chrono::Utc>>,
+    pub incoming: Option<bool>,
+    #[serde(rename = "network")]
+    pub node_type: Option<String>,
+    pub port: Option<i32>,
+    pub services: Vec<String>,
+    pub protocol_version: Option<i32>,
+    pub start_height: Option<i32>,
+    pub relay: Option<bool>,
+    pub reliability_score: Option<i32>,
+    pub consecutive_failures: Option<i32>,
+    pub asn: Option<String>,
+    pub region: Option<String>,
+    pub latitude: Option<f32>,
+    pub longitude: Option<f32>,
+    pub scanned: Option<chrono::DateTime<chrono::Utc>>,
+    pub next_attempt_time: Option<chrono::DateTime<chrono::Utc>>,
+}
+
+/// Convierte el texto "ServiceFlags(A|B|C)" de la columna `services` en una
+/// lista de nombres de flags. Devuelve una lista vacía si el valor es nulo,
+/// "ServiceFlags(NONE)" o no tiene el formato esperado.
+fn parse_service_flags(services: Option<&str>) -> Vec<String> {
+    let inner = services
+        .and_then(|s| s.strip_prefix("ServiceFlags("))
+        .and_then(|s| s.strip_suffix(')'))
+        .unwrap_or("");
+    if inner.is_empty() || inner == "NONE" {
+        return Vec::new();
+    }
+    inner
+        .split('|')
+        .filter(|flag| !flag.is_empty())
+        .map(|flag| flag.to_string())
+        .collect()
+}
+
 #[derive(Serialize, sqlx::FromRow, Debug)]
 pub struct ClientCount {
     #[sqlx(default)]
@@ -634,9 +679,12 @@ impl Database {
 
         Ok(nodes)
     }
-    pub async fn find_node_by_address(&self, address: &str) -> Result<Option<NodeInfo>> {
+    pub async fn find_node_by_address(&self, address: &str) -> Result<Option<NodeDetail>> {
         let record = sqlx::query!(
-            "SELECT address, soft, country, city, isp, detected, added, incoming
+            "SELECT address, soft, country, city, isp, detected, added, incoming,
+                    type, port, services, protocol_version, start_height, relay,
+                    reliability_score, consecutive_failures, asn, region,
+                    latitude, longitude, scanned, next_attempt_time
             FROM bnetwork
             WHERE address = $1",
             address
@@ -645,7 +693,7 @@ impl Database {
         .await
         .context("Fallo al buscar nodo por dirección")?;
 
-        Ok(record.map(|r| NodeInfo {
+        Ok(record.map(|r| NodeDetail {
             address: r.address,
             soft: r.soft,
             country: r.country,
@@ -654,6 +702,20 @@ impl Database {
             detected: r.detected,
             added: r.added,
             incoming: r.incoming,
+            node_type: r.r#type,
+            port: r.port,
+            services: parse_service_flags(r.services.as_deref()),
+            protocol_version: r.protocol_version,
+            start_height: r.start_height,
+            relay: r.relay,
+            reliability_score: r.reliability_score,
+            consecutive_failures: r.consecutive_failures,
+            asn: r.asn,
+            region: r.region,
+            latitude: r.latitude,
+            longitude: r.longitude,
+            scanned: r.scanned,
+            next_attempt_time: r.next_attempt_time,
         }))
     }
 
@@ -1252,7 +1314,27 @@ fn share_pct(part: i64, total: i64) -> f64 {
 
 #[cfg(test)]
 mod tests {
-    use super::share_pct;
+    use super::{parse_service_flags, share_pct};
+
+    #[test]
+    fn parse_service_flags_extracts_flag_names() {
+        assert_eq!(
+            parse_service_flags(Some("ServiceFlags(NETWORK|WITNESS)")),
+            vec!["NETWORK".to_string(), "WITNESS".to_string()]
+        );
+        assert_eq!(
+            parse_service_flags(Some("ServiceFlags(NETWORK)")),
+            vec!["NETWORK".to_string()]
+        );
+    }
+
+    #[test]
+    fn parse_service_flags_handles_empty_values() {
+        assert!(parse_service_flags(None).is_empty());
+        assert!(parse_service_flags(Some("ServiceFlags(NONE)")).is_empty());
+        assert!(parse_service_flags(Some("texto inesperado")).is_empty());
+        assert!(parse_service_flags(Some("")).is_empty());
+    }
 
     #[test]
     fn share_pct_rounds_to_one_decimal() {
