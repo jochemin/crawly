@@ -355,6 +355,7 @@ async fn main() -> anyhow::Result<()> {
         .route("/api/v2/software", get(get_software_v2_api))
         .route("/api/v2/decentralization", get(get_decentralization_v2_api))
         .route("/api/v2/clusters", get(get_clusters_v2_api))
+        .route("/api/v2/history", get(get_history_v2_api))
         .route("/api/nodes/search", get(search_nodes_api))
         .layer(CorsLayer::permissive())
         .layer(axum::Extension(app_state))
@@ -1151,6 +1152,85 @@ async fn get_clusters_v2_api(
     (
         axum::http::StatusCode::OK,
         Json(cache.cluster_stats.load_full()),
+    )
+}
+
+#[derive(Deserialize)]
+struct HistoryV2Params {
+    metric: Option<String>,
+    range: Option<String>,
+    share: Option<bool>,
+}
+
+/// Historial de una métrica de red construido a partir de
+/// `network_snapshots`, submuestreado a un máximo de 200 puntos.
+async fn get_history_v2_api(
+    Query(params): Query<HistoryV2Params>,
+    axum::Extension(db): axum::Extension<Arc<db::Database>>,
+) -> impl axum::response::IntoResponse {
+    let metric = params.metric.unwrap_or_default();
+    if !common::is_valid_history_metric(&metric) {
+        return (
+            axum::http::StatusCode::BAD_REQUEST,
+            Json(json!({ "error": "unknown metric" })),
+        );
+    }
+
+    let requested = params.range.as_deref().unwrap_or("7d");
+    let range = match requested {
+        "24h" | "7d" | "30d" | "90d" | "1y" | "all" => requested.to_string(),
+        _ => "7d".to_string(),
+    };
+
+    let now = chrono::Utc::now();
+    let since = match range.as_str() {
+        "24h" => now - chrono::Duration::hours(24),
+        "30d" => now - chrono::Duration::days(30),
+        "90d" => now - chrono::Duration::days(90),
+        "1y" => now - chrono::Duration::days(365),
+        "all" => chrono::DateTime::from_timestamp(0, 0)
+            .expect("el epoch 0 es una marca de tiempo válida"),
+        _ => now - chrono::Duration::days(7),
+    };
+
+    let snapshots = match db.get_snapshots(since).await {
+        Ok(snapshots) => snapshots,
+        Err(e) => {
+            tracing::error!("Fallo al obtener el historial de snapshots: {:?}", e);
+            return (
+                axum::http::StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({ "metric": metric, "range": range, "points": [] })),
+            );
+        }
+    };
+
+    let share = params.share.unwrap_or(false);
+    let indices = common::downsample_indices(snapshots.len(), 200);
+    let points: Vec<serde_json::Value> = indices
+        .iter()
+        .map(|&index| {
+            let (time, data) = &snapshots[index];
+            let mut value = common::metric_value(data, &metric);
+            if share {
+                value = value.map(|value| {
+                    let reachable = data
+                        .get("reachable")
+                        .and_then(serde_json::Value::as_f64)
+                        .unwrap_or(0.0);
+                    if reachable > 0.0 {
+                        ((value / reachable) * 1000.0).round() / 10.0
+                    } else {
+                        0.0
+                    }
+                });
+            }
+            json!({ "t": time.to_rfc3339(), "v": value })
+        })
+        .collect();
+
+    (
+        axum::http::StatusCode::OK,
+        Json(json!({ "metric": metric, "range": range, "points": points })),
     )
 }
 

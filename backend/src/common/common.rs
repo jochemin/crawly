@@ -894,3 +894,231 @@ mod decentralization_tests {
         assert_eq!(hhi_index(&[5], 0), 0.0);
     }
 }
+
+/// Métricas simples válidas para /api/v2/history: claves de primer nivel de
+/// un snapshot de red.
+const HISTORY_SIMPLE_METRICS: &[&str] = &[
+    "reachable",
+    "total_known",
+    "archive",
+    "pruned",
+    "synced",
+    "tip_height",
+];
+
+/// Redes válidas para las métricas `network:<red>`.
+const HISTORY_NETWORKS: &[&str] = &["ipv4", "ipv6", "onion", "i2p", "cjdns", "yggdrasil"];
+
+/// Servicios válidos para las métricas `service:<servicio>`.
+const HISTORY_SERVICES: &[&str] = &[
+    "p2p_v2",
+    "compact_filters",
+    "witness",
+    "bloom",
+    "network_limited",
+];
+
+/// `true` si `metric` es una métrica válida para /api/v2/history. Los
+/// prefijos `client:`, `country:` y `asn:` aceptan cualquier clave dinámica
+/// no vacía (nombre de cliente, código ISO de país, ASN).
+pub fn is_valid_history_metric(metric: &str) -> bool {
+    if HISTORY_SIMPLE_METRICS.contains(&metric) {
+        return true;
+    }
+    if let Some(network) = metric.strip_prefix("network:") {
+        return HISTORY_NETWORKS.contains(&network);
+    }
+    if let Some(service) = metric.strip_prefix("service:") {
+        return HISTORY_SERVICES.contains(&service);
+    }
+    metric
+        .strip_prefix("client:")
+        .or_else(|| metric.strip_prefix("country:"))
+        .or_else(|| metric.strip_prefix("asn:"))
+        .map(|rest| !rest.is_empty())
+        .unwrap_or(false)
+}
+
+/// Extrae el valor de `metric` de los datos de un snapshot de red. Función
+/// pura: no consulta la base de datos. Devuelve `None` cuando la clave no
+/// existe en el snapshot (p. ej. filas backfilleadas), para que quien llama
+/// pueda reportar `null` en vez de inventar un valor.
+pub fn metric_value(data: &serde_json::Value, metric: &str) -> Option<f64> {
+    let value = if let Some(network) = metric.strip_prefix("network:") {
+        data.get("networks")?.get(network)
+    } else if let Some(client) = metric.strip_prefix("client:") {
+        data.get("clients")?.get(client)
+    } else if let Some(country) = metric.strip_prefix("country:") {
+        data.get("countries")?.get(country)
+    } else if let Some(asn) = metric.strip_prefix("asn:") {
+        data.get("asns")?.get(asn)
+    } else if let Some(service) = metric.strip_prefix("service:") {
+        data.get("services")?.get(service)
+    } else {
+        data.get(metric)
+    };
+    value.and_then(serde_json::Value::as_f64)
+}
+
+/// Selecciona a lo sumo `max` índices de una serie de `len` elementos de
+/// forma uniforme, conservando siempre el primero y el último. Función pura,
+/// usada para submuestrear series temporales.
+pub fn downsample_indices(len: usize, max: usize) -> Vec<usize> {
+    if max == 0 || len == 0 {
+        return vec![];
+    }
+    if len <= max {
+        return (0..len).collect();
+    }
+    if max == 1 {
+        return vec![len - 1];
+    }
+    (0..max)
+        .map(|i| (i * (len - 1)) / (max - 1))
+        .collect()
+}
+
+#[cfg(test)]
+mod history_tests {
+    use super::{downsample_indices, is_valid_history_metric, metric_value};
+    use serde_json::json;
+
+    fn snapshot() -> serde_json::Value {
+        json!({
+            "reachable": 100,
+            "total_known": 10000,
+            "networks": {
+                "ipv4": 90, "ipv6": 5, "onion": 3,
+                "i2p": 1, "cjdns": 0, "yggdrasil": 1
+            },
+            "archive": 40,
+            "pruned": 10,
+            "clients": { "Bitcoin Core": 80, "Bitcoin Knots": 15, "other": 5 },
+            "countries": { "ES": 30, "US": 20 },
+            "asns": { "16509": 12 },
+            "services": {
+                "witness": 50, "compact_filters": 5, "bloom": 3,
+                "p2p_v2": 60, "network_limited": 8
+            },
+            "tip_height": 900000,
+            "synced": 95
+        })
+    }
+
+    #[test]
+    fn metric_value_reads_simple_and_prefixed_metrics() {
+        let data = snapshot();
+        assert_eq!(metric_value(&data, "reachable"), Some(100.0));
+        assert_eq!(metric_value(&data, "total_known"), Some(10000.0));
+        assert_eq!(metric_value(&data, "archive"), Some(40.0));
+        assert_eq!(metric_value(&data, "pruned"), Some(10.0));
+        assert_eq!(metric_value(&data, "synced"), Some(95.0));
+        assert_eq!(metric_value(&data, "tip_height"), Some(900000.0));
+        assert_eq!(metric_value(&data, "network:ipv4"), Some(90.0));
+        assert_eq!(metric_value(&data, "network:yggdrasil"), Some(1.0));
+        assert_eq!(metric_value(&data, "client:Bitcoin Knots"), Some(15.0));
+        assert_eq!(metric_value(&data, "client:other"), Some(5.0));
+        assert_eq!(metric_value(&data, "country:ES"), Some(30.0));
+        assert_eq!(metric_value(&data, "asn:16509"), Some(12.0));
+        assert_eq!(metric_value(&data, "service:p2p_v2"), Some(60.0));
+        assert_eq!(metric_value(&data, "service:network_limited"), Some(8.0));
+    }
+
+    #[test]
+    fn metric_value_returns_none_for_missing_keys() {
+        let data = snapshot();
+        // Las filas backfilleadas solo tienen los conteos básicos.
+        let backfilled = json!({
+            "reachable": 5,
+            "total_known": 100,
+            "networks": { "ipv4": 4, "ipv6": 1, "onion": 0 },
+            "archive": 2,
+            "backfilled": true
+        });
+        assert_eq!(metric_value(&backfilled, "reachable"), Some(5.0));
+        assert_eq!(metric_value(&backfilled, "total_known"), Some(100.0));
+        assert_eq!(metric_value(&backfilled, "pruned"), None);
+        assert_eq!(metric_value(&backfilled, "network:i2p"), None);
+        assert_eq!(metric_value(&backfilled, "client:Bitcoin Knots"), None);
+        assert_eq!(metric_value(&backfilled, "country:ES"), None);
+        assert_eq!(metric_value(&backfilled, "asn:16509"), None);
+        assert_eq!(metric_value(&backfilled, "service:witness"), None);
+        assert_eq!(metric_value(&backfilled, "tip_height"), None);
+        // Snapshot vacío y valores no numéricos.
+        assert_eq!(metric_value(&json!({}), "reachable"), None);
+        assert_eq!(metric_value(&data, "networks"), None);
+    }
+
+    #[test]
+    fn valid_history_metrics() {
+        for metric in &[
+            "reachable",
+            "total_known",
+            "archive",
+            "pruned",
+            "synced",
+            "tip_height",
+            "network:ipv4",
+            "network:ipv6",
+            "network:onion",
+            "network:i2p",
+            "network:cjdns",
+            "network:yggdrasil",
+            "service:p2p_v2",
+            "service:compact_filters",
+            "service:witness",
+            "service:bloom",
+            "service:network_limited",
+            "client:Bitcoin Knots",
+            "client:Bitcoin Core",
+            "country:ES",
+            "asn:16509",
+        ] {
+            assert!(is_valid_history_metric(metric), "{}", metric);
+        }
+        for metric in &[
+            "",
+            "unknown",
+            "reachable ",
+            "network:",
+            "network:bogus",
+            "service:",
+            "service:unknown",
+            "client:",
+            "country:",
+            "asn:",
+            "network",
+            "version:30.0.0",
+        ] {
+            assert!(!is_valid_history_metric(metric), "{}", metric);
+        }
+    }
+
+    #[test]
+    fn downsample_keeps_all_when_under_the_cap() {
+        assert_eq!(downsample_indices(0, 200), Vec::<usize>::new());
+        assert_eq!(downsample_indices(5, 200), vec![0, 1, 2, 3, 4]);
+        assert_eq!(
+            downsample_indices(200, 200),
+            (0..200).collect::<Vec<usize>>()
+        );
+    }
+
+    #[test]
+    fn downsample_is_evenly_spaced_and_keeps_last() {
+        let indices = downsample_indices(1000, 200);
+        assert_eq!(indices.len(), 200);
+        assert_eq!(indices.first(), Some(&0));
+        assert_eq!(indices.last(), Some(&999));
+        for pair in indices.windows(2) {
+            assert!(pair[1] > pair[0]);
+        }
+    }
+
+    #[test]
+    fn downsample_edge_cases() {
+        assert_eq!(downsample_indices(10, 1), vec![9]);
+        assert_eq!(downsample_indices(10, 0), Vec::<usize>::new());
+        assert_eq!(downsample_indices(3, 2), vec![0, 2]);
+    }
+}
