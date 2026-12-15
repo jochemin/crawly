@@ -13,7 +13,7 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import LineChart from '../components/LineChart';
 import NetworkHealthCard from '../components/NetworkHealthCard';
-import { fetchSummary, fetchFeatures, fetchHistoryV2 } from '../services/api';
+import { fetchSummary, fetchFeatures, fetchHistoryV2, fetchNonListening } from '../services/api';
 import { useTheme } from '../theme';
 import { formatNumber, formatPct, formatDelta } from '../utils/format';
 
@@ -69,8 +69,11 @@ const DashboardScreen = ({ navigation }) => {
   const styles = useMemo(() => makeStyles(theme), [theme]);
   const [summary, setSummary] = useState(null);
   const [features, setFeatures] = useState(null);
+  const [nonListening, setNonListening] = useState(null);
   const [summaryError, setSummaryError] = useState(null);
   const [featuresError, setFeaturesError] = useState(null);
+  const [nonListeningError, setNonListeningError] = useState(null);
+  const [showMethod, setShowMethod] = useState(false);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [lastUpdated, setLastUpdated] = useState(null);
@@ -97,9 +100,10 @@ const DashboardScreen = ({ navigation }) => {
   }, []);
 
   const load = async () => {
-    const [summaryRes, featuresRes] = await Promise.allSettled([
+    const [summaryRes, featuresRes, nonListeningRes] = await Promise.allSettled([
       fetchSummary(),
       fetchFeatures(),
+      fetchNonListening(),
     ]);
     if (summaryRes.status === 'fulfilled') {
       setSummary(summaryRes.value);
@@ -115,6 +119,14 @@ const DashboardScreen = ({ navigation }) => {
     } else {
       console.error('Error loading features:', featuresRes.reason);
       setFeaturesError(featuresRes.reason);
+    }
+    if (nonListeningRes.status === 'fulfilled') {
+      setNonListening(nonListeningRes.value);
+      setNonListeningError(null);
+    } else {
+      console.error('Error loading non-listening estimate:', nonListeningRes.reason);
+      setNonListening(null);
+      setNonListeningError(nonListeningRes.reason);
     }
     setLoading(false);
     setRefreshing(false);
@@ -156,6 +168,12 @@ const DashboardScreen = ({ navigation }) => {
   }, [reachable]);
 
   const activeMetric = METRICS.find((m) => m.key === metric) || METRICS[0];
+
+  const sparkData = useMemo(() => {
+    const history =
+      nonListening && Array.isArray(nonListening.history) ? nonListening.history : [];
+    return history.map((h) => ({ t: h && h.day, v: h ? Number(h.seen_clearnet) : null }));
+  }, [nonListening]);
 
   useEffect(() => {
     let cancelled = false;
@@ -218,7 +236,11 @@ const DashboardScreen = ({ navigation }) => {
     );
   }
 
-  const partialFailure = (summaryError || featuresError) && (summary || features);
+  const partialFailure =
+    (summaryError || featuresError || nonListeningError) &&
+    (summary || features || nonListening);
+
+  const estimate = (nonListening && nonListening.estimate) || null;
 
   const churn = summary ? summary.churn_24h : null;
   const tiles = [];
@@ -329,6 +351,9 @@ const DashboardScreen = ({ navigation }) => {
             <Text style={styles.knownText}>
               {formatNumber(summary.total_known)} known addresses
             </Text>
+            <Text style={styles.knownHint}>
+              Addresses heard on the network, including stale and duplicate ones.
+            </Text>
           </View>
         )}
 
@@ -361,6 +386,39 @@ const DashboardScreen = ({ navigation }) => {
                 </View>
               ))}
             </View>
+          </View>
+        )}
+
+        {nonListening && estimate && Number(nonListening.seen_clearnet) > 0 && (
+          <View style={styles.nonListening}>
+            <Text style={styles.nonListeningTitle}>Nodes that don't accept connections</Text>
+            <Text style={styles.nonListeningSeen}>
+              At least {formatNumber(nonListening.seen_clearnet)} seen in the last 24 h
+            </Text>
+            <Text style={styles.nonListeningEstimate}>
+              Estimated {formatNumber(estimate.low)}–{formatNumber(estimate.high)}
+            </Text>
+            <View style={styles.sparkline}>
+              <LineChart data={sparkData} height={60} guides={false} />
+            </View>
+            <TouchableOpacity
+              style={styles.methodButton}
+              onPress={() => setShowMethod((v) => !v)}
+              accessibilityRole="button"
+              accessibilityLabel="How is this measured?"
+              accessibilityState={{ expanded: showMethod }}
+            >
+              <Text style={styles.methodButtonText}>How is this measured?</Text>
+            </TouchableOpacity>
+            {showMethod && (
+              <View style={styles.methodBody}>
+                <Text style={styles.methodText}>{nonListening.method}</Text>
+                <Text style={styles.methodText}>
+                  Tor and I2P peers arrive anonymously, so they are counted as
+                  connections, not nodes.
+                </Text>
+              </View>
+            )}
           </View>
         )}
 
@@ -549,6 +607,49 @@ const makeStyles = (theme) =>
       ...theme.typography.label,
       color: theme.colors.ink2,
       marginTop: theme.spacing.sm,
+    },
+    knownHint: {
+      ...theme.typography.label,
+      color: theme.colors.ink2,
+      marginTop: theme.spacing.xs,
+    },
+    nonListening: {
+      marginTop: theme.spacing.lg,
+    },
+    nonListeningTitle: {
+      ...theme.typography.section,
+      color: theme.colors.ink,
+      marginBottom: theme.spacing.sm,
+    },
+    nonListeningSeen: {
+      ...theme.typography.body,
+      color: theme.colors.ink2,
+      marginBottom: theme.spacing.xs,
+    },
+    nonListeningEstimate: {
+      ...theme.typography.figure,
+      color: theme.colors.ink,
+    },
+    sparkline: {
+      marginTop: theme.spacing.sm,
+    },
+    methodButton: {
+      alignSelf: 'flex-start',
+      minHeight: 44,
+      justifyContent: 'center',
+      marginTop: theme.spacing.xs,
+    },
+    methodButtonText: {
+      ...theme.typography.label,
+      color: theme.colors.signalText,
+    },
+    methodBody: {
+      marginTop: theme.spacing.sm,
+    },
+    methodText: {
+      ...theme.typography.body,
+      color: theme.colors.ink2,
+      marginBottom: theme.spacing.sm,
     },
     split: {
       marginTop: theme.spacing.lg,

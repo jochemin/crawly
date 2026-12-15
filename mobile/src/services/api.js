@@ -149,6 +149,15 @@ export const fetchDecentralization = async () => {
   }
 };
 
+export const fetchNonListening = async () => {
+  try {
+    return await request('/api/v2/nonlistening');
+  } catch (error) {
+    console.error('Error fetching non-listening estimate:', error);
+    throw error;
+  }
+};
+
 export const fetchClusters = async () => {
   try {
     return await request('/api/v2/clusters');

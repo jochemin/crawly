@@ -189,6 +189,7 @@ const LineChart = ({
   formatValue,
   formatDate,
   share = false,
+  guides = true,
 }) => {
   const theme = useTheme();
   const [width, setWidth] = useState(0);
@@ -436,17 +437,18 @@ const LineChart = ({
           </Defs>
         )}
 
-        {scale.ticks.map((tick, i) => (
-          <Line
-            key={`guide-${i}`}
-            x1={PAD.left}
-            y1={yFor(tick)}
-            x2={PAD.left + plotW}
-            y2={yFor(tick)}
-            stroke={theme.colors.line}
-            strokeWidth={1}
-          />
-        ))}
+        {guides &&
+          scale.ticks.map((tick, i) => (
+            <Line
+              key={`guide-${i}`}
+              x1={PAD.left}
+              y1={yFor(tick)}
+              x2={PAD.left + plotW}
+              y2={yFor(tick)}
+              stroke={theme.colors.line}
+              strokeWidth={1}
+            />
+          ))}
 
         {drawn.map((s, si) =>
           s.areas.map((d, ai) => (
@@ -493,22 +495,23 @@ const LineChart = ({
         )}
       </Svg>
 
-      {scale.ticks.map((tick, i) => (
-        <Text
-          key={`guide-label-${i}`}
-          style={[
-            styles.guideLabel,
-            {
-              top: yFor(tick) - 9,
-              color: theme.colors.ink2,
-              fontFamily: theme.fonts.regular,
-            },
-          ]}
-          numberOfLines={1}
-        >
-          {fmtValue(tick)}
-        </Text>
-      ))}
+      {guides &&
+        scale.ticks.map((tick, i) => (
+          <Text
+            key={`guide-label-${i}`}
+            style={[
+              styles.guideLabel,
+              {
+                top: yFor(tick) - 9,
+                color: theme.colors.ink2,
+                fontFamily: theme.fonts.regular,
+              },
+            ]}
+            numberOfLines={1}
+          >
+            {fmtValue(tick)}
+          </Text>
+        ))}
 
       {dateLabels.map(({ x, text }) => (
         <Text
