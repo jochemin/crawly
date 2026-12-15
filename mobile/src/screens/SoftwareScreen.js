@@ -12,6 +12,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import LineChart from '../components/LineChart';
 import { fetchSoftwareV2, fetchHistoryV2 } from '../services/api';
 import { useTheme } from '../theme';
+import { formatNumber, formatPct } from '../utils/format';
 
 const TOP_VERSIONS = 10;
 const CHART_HEIGHT = 180;
@@ -41,9 +42,6 @@ const HISTORY_SERIES = [
     colorIndex: 0,
   },
 ];
-
-const formatShare = (value) =>
-  Number(value || 0).toLocaleString(undefined, { maximumFractionDigits: 1 });
 
 // Agrupa los conteos por cliente en Bitcoin Core, Bitcoin Knots y el resto.
 const buildClientRows = (clients, palette) => {
@@ -212,7 +210,7 @@ const SoftwareScreen = () => {
             </Text>
           </View>
           <Text style={styles.rowValue}>
-            {row.nodes.toLocaleString()} · {formatShare(share)}%
+            {formatNumber(row.nodes)} · {formatPct(share)}
           </Text>
         </View>
         {renderBar(share, maxClientShare, row.color)}
@@ -237,7 +235,7 @@ const SoftwareScreen = () => {
             )}
           </View>
           <Text style={styles.rowValue}>
-            {(item.nodes || 0).toLocaleString()} · {formatShare(item.share)}%
+            {formatNumber(item.nodes)} · {formatPct(item.share)}
           </Text>
         </View>
         {renderBar(
@@ -258,7 +256,7 @@ const SoftwareScreen = () => {
             {title}
           </Text>
           <Text style={styles.rowValue}>
-            {(item.nodes || 0).toLocaleString()} · {formatShare(item.share)}%
+            {formatNumber(item.nodes)} · {formatPct(item.share)}
           </Text>
         </View>
         {renderBar(item.share, maxVersionShare, theme.colors.net.ipv4)}
@@ -327,7 +325,7 @@ const SoftwareScreen = () => {
                 <View style={styles.warningWrap}>
                   <View style={styles.warningCallout}>
                     <Text style={styles.warningCalloutText}>
-                      {formatShare(coreEolShare)}% of reachable nodes run a Bitcoin
+                      {formatPct(coreEolShare)} of reachable nodes run a Bitcoin
                       Core version that no longer gets security fixes
                     </Text>
                   </View>
@@ -365,7 +363,7 @@ const SoftwareScreen = () => {
                   <Text style={styles.toggleText}>
                     {showAllVersions
                       ? 'Show less'
-                      : `Show all (${versions.length.toLocaleString()})`}
+                      : `Show all (${formatNumber(versions.length)})`}
                   </Text>
                 </TouchableOpacity>
               )}
@@ -454,7 +452,7 @@ const SoftwareScreen = () => {
               timestamps={historyPoints.map((point) => point.t)}
               height={CHART_HEIGHT}
               range={range}
-              formatValue={(value) => `${formatShare(value)}%`}
+              formatValue={(value) => formatPct(value)}
             />
           )}
         </View>

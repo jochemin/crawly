@@ -2,6 +2,7 @@ import React, { useId, useMemo, useRef, useState } from 'react';
 import { View, Text, StyleSheet, PanResponder } from 'react-native';
 import Svg, { Path, Line, Circle, Defs, LinearGradient, Stop } from 'react-native-svg';
 import { useTheme } from '../theme';
+import { formatNumber, formatPct } from '../utils/format';
 
 const MAX_POINTS = 120;
 const GUIDE_COUNT = 3;
@@ -199,7 +200,7 @@ const LineChart = ({
 
   const fmtValue =
     formatValue ||
-    ((value) => `${Number(value).toLocaleString()}${share ? '%' : ''}`);
+    ((value) => (share ? formatPct(value) : formatNumber(value)));
   const fmtDate =
     formatDate ||
     ((date) => date.toLocaleDateString([], { day: 'numeric', month: 'short' }));

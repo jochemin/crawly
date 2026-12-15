@@ -5,6 +5,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { checkNode } from '../services/api';
 import { useFavorites } from '../services/FavoritesContext';
 import { useTheme } from '../theme';
+import { formatNumber } from '../utils/format';
 
 // Splits user input into a clean address and an optional embedded port:
 // "ipv4:port", "[ipv6]:port", ".onion:port" or ".b32.i2p:port"
@@ -61,7 +62,7 @@ const ReachableResult = ({ result, theme, styles }) => (
             <View style={styles.factRow}>
                 <Text style={styles.rowLabel}>Latency</Text>
                 <Text style={styles.rowValue}>
-                    {typeof result.latency_ms === 'number' ? `${result.latency_ms.toLocaleString()} ms` : 'Unknown'}
+                    {typeof result.latency_ms === 'number' ? `${formatNumber(result.latency_ms)} ms` : 'Unknown'}
                 </Text>
             </View>
             {result.user_agent ? (
@@ -87,7 +88,7 @@ const ReachableResult = ({ result, theme, styles }) => (
                     <View style={styles.separator} />
                     <View style={styles.factRow}>
                         <Text style={styles.rowLabel}>Height</Text>
-                        <Text style={styles.rowValue}>{result.start_height.toLocaleString()}</Text>
+                        <Text style={styles.rowValue}>{formatNumber(result.start_height)}</Text>
                     </View>
                 </>
             ) : null}

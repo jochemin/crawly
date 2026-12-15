@@ -20,8 +20,6 @@ import { formatNumber, formatPct, formatDelta } from '../utils/format';
 const CHART_HEIGHT = 200;
 const HERO_ANIM_MS = 600;
 
-const CHANGE_RANGES = ['24h', '7d', '30d'];
-
 // History metrics accepted by /api/v2/history (metric + share flag)
 const METRICS = [
   { key: 'reachable', label: 'Reachable', metric: 'reachable', share: false },
@@ -85,6 +83,7 @@ const DashboardScreen = ({ navigation }) => {
   const [historyError, setHistoryError] = useState(null);
 
   const [heroDisplay, setHeroDisplay] = useState(0);
+  const [legendShowCounts, setLegendShowCounts] = useState(false);
   const reduceMotionRef = useRef(false);
   const heroAnimatedRef = useRef(false);
 
@@ -241,22 +240,58 @@ const DashboardScreen = ({ navigation }) => {
 
   const estimate = (nonListening && nonListening.estimate) || null;
 
+  const change24h =
+    summary && summary.change && summary.change['24h'] != null
+      ? Number(summary.change['24h'])
+      : null;
+
   const churn = summary ? summary.churn_24h : null;
   const tiles = [];
   if (churn && Number.isFinite(churn.joined) && Number.isFinite(churn.left)) {
     tiles.push({
       key: 'churn',
-      label: 'Churn 24h',
-      a11y: `Churn 24h ${formatDelta(churn.joined)} joined, ${formatDelta(-churn.left)} left`,
+      label: 'Last 24 h',
+      a11y: `Last 24 h ${formatDelta(churn.joined)} joined, ${formatDelta(-churn.left)} left`,
+      value: (
+        <View>
+          <Text
+            style={[
+              styles.tileValue,
+              { color: churn.joined > 0 ? theme.colors.up : theme.colors.ink2 },
+            ]}
+          >
+            {`${formatDelta(churn.joined)} joined`}
+          </Text>
+          <Text
+            style={[
+              styles.tileValue,
+              { color: churn.left > 0 ? theme.colors.down : theme.colors.ink2 },
+            ]}
+          >
+            {`${formatDelta(-churn.left)} left`}
+          </Text>
+        </View>
+      ),
+    });
+  }
+  if (features) {
+    const sync = features.sync || {};
+    let syncedPct = Number(sync.synced_pct);
+    if (!Number.isFinite(syncedPct)) {
+      const measured = Number(sync.measured);
+      const synced = Number(sync.synced);
+      syncedPct =
+        Number.isFinite(synced) && Number.isFinite(measured) && measured > 0
+          ? (synced / measured) * 100
+          : NaN;
+    }
+    tiles.push({
+      key: 'synced',
+      label: 'At chain tip',
+      a11y: `At chain tip ${Number.isFinite(syncedPct) ? formatPct(syncedPct) : '—'}`,
       value: (
         <Text style={styles.tileValue}>
-          <Text style={{ color: churn.joined > 0 ? theme.colors.up : theme.colors.ink2 }}>
-            {formatDelta(churn.joined)}
-          </Text>
-          <Text style={{ color: theme.colors.ink2 }}> / </Text>
-          <Text style={{ color: churn.left > 0 ? theme.colors.down : theme.colors.ink2 }}>
-            {formatDelta(-churn.left)}
-          </Text>
+          {Number.isFinite(syncedPct) ? formatPct(syncedPct) : '—'}
         </Text>
       ),
     });
@@ -269,27 +304,14 @@ const DashboardScreen = ({ navigation }) => {
       value: <Text style={styles.tileValue}>#{formatNumber(summary.tip_height)}</Text>,
     });
   }
-  if (features) {
-    const listening = features.listening_nodes;
-    const synced = features.sync ? features.sync.synced : null;
-    const pct =
-      Number.isFinite(listening) && listening > 0 && Number.isFinite(synced)
-        ? formatPct((synced / listening) * 100)
-        : '—';
-    tiles.push({
-      key: 'synced',
-      label: 'Synced',
-      a11y: `Synced ${pct}`,
-      value: <Text style={styles.tileValue}>{pct}</Text>,
-    });
-  }
 
   const networks = summary ? summary.networks || {} : {};
   const netCounts = NETWORKS.map((n) => ({ ...n, count: Number(networks[n.key]) || 0 }));
   const netTotal = netCounts.reduce((sum, n) => sum + n.count, 0);
+  const visibleNetworks = netCounts.filter((n) => n.count > 0);
 
   const formatHistoryValue = (v) =>
-    activeMetric.share ? `${Number(v).toLocaleString()}%` : Number(v).toLocaleString();
+    activeMetric.share ? formatPct(Number(v)) : formatNumber(v);
 
   return (
     <SafeAreaView style={styles.container}>
@@ -310,15 +332,13 @@ const DashboardScreen = ({ navigation }) => {
           />
           <View>
             <Text style={styles.logo}>Crawly</Text>
-            <Text style={styles.subtitle}>Bitcoin network monitor</Text>
+            <Text style={styles.subtitle}>
+              {lastUpdated
+                ? `Bitcoin network monitor · Updated ${lastUpdated.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })}`
+                : 'Bitcoin network monitor'}
+            </Text>
           </View>
         </View>
-
-        {summary && lastUpdated && (
-          <Text style={styles.updatedText}>
-            Updated {lastUpdated.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })}
-          </Text>
-        )}
 
         {partialFailure && (
           <Text style={styles.warningText}>Some sections failed to load. Pull down to retry.</Text>
@@ -328,63 +348,76 @@ const DashboardScreen = ({ navigation }) => {
           <View style={styles.hero}>
             <Text style={styles.heroLabel}>Reachable nodes</Text>
             <Text style={styles.heroValue}>{formatNumber(heroDisplay)}</Text>
-            <View style={styles.changeRow}>
-              {CHANGE_RANGES.map((key) => {
-                const value = summary.change ? summary.change[key] : null;
-                const color =
-                  value == null
-                    ? theme.colors.ink2
-                    : value > 0
-                      ? theme.colors.up
-                      : value < 0
-                        ? theme.colors.down
-                        : theme.colors.ink2;
-                return (
-                  <View key={key} style={styles.changeItem}>
-                    <Text style={[styles.changeValue, { color }]}>{formatDelta(value)}</Text>
-                    <Text style={styles.changeRange}>{key}</Text>
-                  </View>
-                );
-              })}
-            </View>
+            {change24h != null && Number.isFinite(change24h) && (
+              <Text
+                style={[
+                  styles.heroChange,
+                  {
+                    color:
+                      change24h > 0
+                        ? theme.colors.up
+                        : change24h < 0
+                          ? theme.colors.down
+                          : theme.colors.ink2,
+                  },
+                ]}
+              >
+                {change24h === 0
+                  ? 'No change in 24 h'
+                  : `${formatNumber(Math.abs(change24h))} ${change24h > 0 ? 'more' : 'fewer'} than 24 h ago`}
+              </Text>
+            )}
             <Text style={styles.knownText}>
               {formatNumber(summary.total_known)} known addresses
-            </Text>
-            <Text style={styles.knownHint}>
-              Addresses heard on the network, including stale and duplicate ones.
             </Text>
           </View>
         )}
 
         {summary && (
           <View style={styles.split}>
-            <View style={styles.bar}>
-              {netTotal > 0 &&
-                netCounts.map(
-                  (n) =>
-                    n.count > 0 && (
+            <TouchableOpacity
+              activeOpacity={0.7}
+              onPress={() => setLegendShowCounts((v) => !v)}
+              accessibilityRole="button"
+              accessibilityLabel={
+                legendShowCounts
+                  ? 'Share of nodes per network, showing counts. Tap to show percentages instead.'
+                  : 'Share of nodes per network, showing percentages. Tap to show counts instead.'
+              }
+            >
+              <View style={styles.bar}>
+                {netTotal > 0 &&
+                  visibleNetworks.map((n) => (
+                    <View
+                      key={n.key}
+                      style={{
+                        height: '100%',
+                        width: `${(n.count / netTotal) * 100}%`,
+                        backgroundColor: theme.colors.net[n.key],
+                      }}
+                    />
+                  ))}
+              </View>
+              <View style={styles.legend}>
+                {visibleNetworks.map((n) => {
+                  const pct = netTotal > 0 ? formatPct((n.count / netTotal) * 100) : '—';
+                  return (
+                    <View
+                      key={n.key}
+                      style={styles.legendItem}
+                      accessibilityLabel={`${n.label}: ${formatNumber(n.count)} nodes, ${pct}`}
+                    >
                       <View
-                        key={n.key}
-                        style={{
-                          height: '100%',
-                          width: `${(n.count / netTotal) * 100}%`,
-                          backgroundColor: theme.colors.net[n.key],
-                        }}
+                        style={[styles.legendDot, { backgroundColor: theme.colors.net[n.key] }]}
                       />
-                    )
-                )}
-            </View>
-            <View style={styles.legend}>
-              {netCounts.map((n) => (
-                <View key={n.key} style={styles.legendItem}>
-                  <View style={[styles.legendDot, { backgroundColor: theme.colors.net[n.key] }]} />
-                  <Text style={styles.legendText}>
-                    {n.label} {formatNumber(n.count)}
-                    {netTotal > 0 ? ` (${formatPct((n.count / netTotal) * 100)})` : ''}
-                  </Text>
-                </View>
-              ))}
-            </View>
+                      <Text style={styles.legendText} numberOfLines={1}>
+                        {n.label} {legendShowCounts ? formatNumber(n.count) : pct}
+                      </Text>
+                    </View>
+                  );
+                })}
+              </View>
+            </TouchableOpacity>
           </View>
         )}
 
@@ -535,19 +568,19 @@ const makeStyles = (theme) =>
     header: {
       flexDirection: 'row',
       alignItems: 'center',
-      paddingTop: theme.spacing.xl,
-      paddingBottom: theme.spacing.md,
+      paddingTop: theme.spacing.lg,
+      paddingBottom: theme.spacing.sm,
       gap: theme.spacing.md,
     },
     logoImage: {
-      width: 50,
-      height: 50,
+      width: 44,
+      height: 44,
       borderRadius: theme.radius.tile,
     },
     logo: {
       fontFamily: theme.fonts.hero,
-      fontSize: 28,
-      lineHeight: 32,
+      fontSize: 24,
+      lineHeight: 28,
       color: theme.colors.ink,
     },
     subtitle: {
@@ -555,18 +588,13 @@ const makeStyles = (theme) =>
       color: theme.colors.ink2,
       marginTop: 2,
     },
-    updatedText: {
-      ...theme.typography.label,
-      color: theme.colors.ink2,
-      marginBottom: theme.spacing.sm,
-    },
     warningText: {
       ...theme.typography.label,
       color: theme.colors.warn,
       marginBottom: theme.spacing.sm,
     },
     hero: {
-      marginTop: theme.spacing.md,
+      marginTop: theme.spacing.xs,
     },
     heroLabel: {
       ...theme.typography.label,
@@ -577,30 +605,12 @@ const makeStyles = (theme) =>
       ...theme.typography.hero,
       color: theme.colors.ink,
     },
-    changeRow: {
-      flexDirection: 'row',
-      gap: theme.spacing.lg,
-      marginTop: theme.spacing.sm,
-    },
-    changeItem: {
-      flexDirection: 'row',
-      alignItems: 'baseline',
-      gap: theme.spacing.xs,
-    },
-    changeValue: {
-      ...theme.typography.label,
+    heroChange: {
+      ...theme.typography.body,
       fontVariant: ['tabular-nums'],
-    },
-    changeRange: {
-      ...theme.typography.label,
-      color: theme.colors.ink2,
+      marginTop: theme.spacing.sm,
     },
     knownText: {
-      ...theme.typography.label,
-      color: theme.colors.ink2,
-      marginTop: theme.spacing.sm,
-    },
-    knownHint: {
       ...theme.typography.label,
       color: theme.colors.ink2,
       marginTop: theme.spacing.xs,
@@ -626,7 +636,7 @@ const makeStyles = (theme) =>
       marginTop: theme.spacing.sm,
     },
     split: {
-      marginTop: theme.spacing.lg,
+      marginTop: theme.spacing.md,
     },
     bar: {
       flexDirection: 'row',
@@ -638,11 +648,11 @@ const makeStyles = (theme) =>
     legend: {
       flexDirection: 'row',
       flexWrap: 'wrap',
-      columnGap: theme.spacing.sm,
       rowGap: theme.spacing.xs,
       marginTop: theme.spacing.sm,
     },
     legendItem: {
+      width: '50%',
       flexDirection: 'row',
       alignItems: 'center',
       gap: theme.spacing.xs,
@@ -659,7 +669,7 @@ const makeStyles = (theme) =>
     },
     tilesRow: {
       flexDirection: 'row',
-      marginTop: theme.spacing.xl,
+      marginTop: theme.spacing.lg,
     },
     tile: {
       flex: 1,

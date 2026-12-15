@@ -1,7 +1,7 @@
 import React, { useMemo } from 'react';
 import { View, Text, StyleSheet, Share, TouchableOpacity } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import { formatPct, parseSoft } from '../utils/format';
+import { formatNumber, formatPct, parseSoft } from '../utils/format';
 import { useFavorites } from '../services/FavoritesContext';
 import { useTheme } from '../theme';
 
@@ -88,7 +88,7 @@ const buildShareText = (node) => {
     const city = node.city || countryName(node.country);
     if (city) lines.push(`Location: ${city}`);
     if (typeof node.start_height === 'number') {
-        lines.push(`Reported height: ${node.start_height.toLocaleString()}`);
+        lines.push(`Reported height: ${formatNumber(node.start_height)}`);
     }
     return lines.join('\n');
 };
@@ -190,7 +190,7 @@ const NodeCard = ({ node }) => {
                 {node.cluster && (
                     <View style={styles.badge}>
                         <Text style={styles.badgeTextNeutral}>
-                            {`Part of a cluster of ${Number(node.cluster.nodes || 0).toLocaleString()} nodes (${node.cluster.prefix || 'unknown'})`}
+                            {`Part of a cluster of ${formatNumber(node.cluster.nodes || 0)} nodes (${node.cluster.prefix || 'unknown'})`}
                         </Text>
                     </View>
                 )}
@@ -269,7 +269,7 @@ const NodeCard = ({ node }) => {
                 <View style={styles.factRow}>
                     <Text style={styles.rowLabel}>Reported height</Text>
                     <Text style={styles.rowValueText}>
-                        {typeof node.start_height === 'number' ? node.start_height.toLocaleString() : 'Unknown'}
+                        {typeof node.start_height === 'number' ? formatNumber(node.start_height) : 'Unknown'}
                     </Text>
                 </View>
                 <View style={styles.separator} />

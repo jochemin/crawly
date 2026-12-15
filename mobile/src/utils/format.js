@@ -1,18 +1,33 @@
+// Locale-aware number formatting: every user-facing number/percentage goes
+// through these so the phone's locale decides separators and grouping.
+const integerFormat = new Intl.NumberFormat(undefined, { maximumFractionDigits: 0 });
+
 export const formatNumber = (n) => {
   if (n === null || n === undefined) return '—';
-  return n.toLocaleString();
+  const num = Number(n);
+  if (!Number.isFinite(num)) return '—';
+  return integerFormat.format(num);
 };
 
 export const formatPct = (n, decimals = 1) => {
   if (n === null || n === undefined) return '—';
-  return `${n.toFixed(decimals)}%`;
+  const num = Number(n);
+  if (!Number.isFinite(num)) return '—';
+  const pctFormat = new Intl.NumberFormat(undefined, {
+    style: 'percent',
+    minimumFractionDigits: decimals,
+    maximumFractionDigits: decimals,
+  });
+  return pctFormat.format(num / 100);
 };
 
 export const formatDelta = (n) => {
   if (n === null || n === undefined) return '—';
-  const formatted = Math.abs(n).toLocaleString();
-  if (n > 0) return `+${formatted}`;
-  if (n < 0) return `−${formatted}`;
+  const num = Number(n);
+  if (!Number.isFinite(num)) return '—';
+  const formatted = formatNumber(Math.abs(num));
+  if (num > 0) return `+${formatted}`;
+  if (num < 0) return `−${formatted}`;
   return '0';
 };
 

@@ -13,7 +13,7 @@ import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
 import { useNavigation } from '@react-navigation/native';
 import { fetchNodeDetails, fetchNodeV2 } from '../services/api';
 import { useFavorites } from '../services/FavoritesContext';
-import { timeAgo } from '../utils/format';
+import { formatPct, timeAgo } from '../utils/format';
 import { useTheme } from '../theme';
 
 const SOFTWARE_NAMES = {
@@ -102,11 +102,7 @@ const MiniUptimeBars = ({ daily, theme }) => {
 
 const uptimeLabel = (uptime) => {
     if (!uptime || typeof uptime.uptime_7d !== 'number') return '7d uptime n/a';
-    const pct = uptime.uptime_7d.toLocaleString(undefined, {
-        minimumFractionDigits: 1,
-        maximumFractionDigits: 1,
-    });
-    return `7d uptime ${pct}%`;
+    return `7d uptime ${formatPct(uptime.uptime_7d)}`;
 };
 
 const clientLabel = (node) => {

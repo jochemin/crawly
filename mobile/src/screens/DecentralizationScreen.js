@@ -11,6 +11,7 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { fetchDecentralization, fetchClusters } from '../services/api';
 import { useTheme } from '../theme';
+import { formatNumber, formatPct } from '../utils/format';
 
 const TOP_COUNTRIES = 15;
 const TOP_PROVIDERS = 15;
@@ -72,11 +73,6 @@ const countryName = (code) => {
   if (typeof code !== 'string' || code.length === 0) return 'Unknown';
   return COUNTRY_NAMES[code.toUpperCase()] || code;
 };
-
-const formatShare = (value) =>
-  Number(value || 0).toLocaleString(undefined, { maximumFractionDigits: 1 });
-
-const formatNumber = (value) => Number(value || 0).toLocaleString();
 
 const DecentralizationScreen = () => {
   const theme = useTheme();
@@ -216,7 +212,7 @@ const DecentralizationScreen = () => {
     },
     {
       label: 'Anonymous networks',
-      value: `${formatShare(anonymousShare)}%`,
+      value: formatPct(anonymousShare),
       hint: 'share of onion / i2p nodes',
     },
   ];
@@ -245,11 +241,11 @@ const DecentralizationScreen = () => {
       accessibilityLabel={
         showAll
           ? `Show only the top ${limit} ${plural}`
-          : `Show all ${total.toLocaleString()} ${plural}`
+          : `Show all ${formatNumber(total)} ${plural}`
       }
     >
       <Text style={styles.toggleText}>
-        {showAll ? 'Show less' : `Show all (${total.toLocaleString()})`}
+        {showAll ? 'Show less' : `Show all (${formatNumber(total)})`}
       </Text>
     </TouchableOpacity>
   );
@@ -265,7 +261,7 @@ const DecentralizationScreen = () => {
             {countryName(item.country)}
           </Text>
           <Text style={styles.rowValue}>
-            {formatNumber(item.nodes)} · {formatShare(item.share)}%
+            {formatNumber(item.nodes)} · {formatPct(item.share)}
           </Text>
         </View>
         {renderBar(item.share, maxCountryShare, theme.colors.chart[0])}
@@ -286,7 +282,7 @@ const DecentralizationScreen = () => {
             </View>
           )}
           <Text style={styles.rowValue}>
-            {formatNumber(item.nodes)} · {formatShare(item.share)}%
+            {formatNumber(item.nodes)} · {formatPct(item.share)}
           </Text>
         </View>
         <Text style={styles.asn} numberOfLines={1}>
@@ -408,7 +404,7 @@ const DecentralizationScreen = () => {
                 style={[styles.legendDot, { backgroundColor: theme.colors.chart[0] }]}
               />
               <Text style={styles.legendText}>
-                Cloud / datacenter · {formatShare(hostingShare)}%
+                Cloud / datacenter · {formatPct(hostingShare)}
               </Text>
             </View>
             <View style={styles.legendRow}>
@@ -416,7 +412,7 @@ const DecentralizationScreen = () => {
                 style={[styles.legendDot, { backgroundColor: theme.colors.chart[1] }]}
               />
               <Text style={styles.legendText}>
-                Residential · {formatShare(residentialShare)}%
+                Residential · {formatPct(residentialShare)}
               </Text>
             </View>
             <Text style={styles.bodyText}>

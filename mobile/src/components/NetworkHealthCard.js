@@ -1,9 +1,10 @@
 import React, { useMemo } from 'react';
 import { View, Text, StyleSheet } from 'react-native';
 import { useTheme } from '../theme';
+import { formatNumber, formatPct } from '../utils/format';
 
 const toPct = (part, total) => (total > 0 ? (part / total) * 100 : 0);
-const fmtPct = (part, total) => `${toPct(part, total).toFixed(1)}%`;
+const fmtPct = (part, total) => formatPct(toPct(part, total));
 
 const MetricTile = ({ label, value, sub, isFirst }) => {
   const theme = useTheme();
@@ -27,7 +28,7 @@ const LegendItem = ({ color, label, value, pct, theme }) => {
     <View style={styles.legendItem}>
       <View style={[styles.legendDot, { backgroundColor: color }]} />
       <Text style={styles.legendText}>
-        {label} {value.toLocaleString()} ({pct})
+        {label} {formatNumber(value)} ({pct})
       </Text>
     </View>
   );
@@ -48,12 +49,22 @@ const NetworkHealthCard = ({ data }) => {
   const fullWidth = stackedTotal > 0 ? (full / stackedTotal) * 100 : 0;
   const prunedWidth = stackedTotal > 0 ? (pruned / stackedTotal) * 100 : 0;
 
+  let syncedPct = Number(sync.synced_pct);
+  if (!Number.isFinite(syncedPct)) {
+    const measured = Number(sync.measured);
+    const synced = Number(sync.synced);
+    syncedPct =
+      Number.isFinite(synced) && Number.isFinite(measured) && measured > 0
+        ? (synced / measured) * 100
+        : NaN;
+  }
+
   return (
     <View style={styles.card}>
       <Text style={styles.title} maxFontSizeMultiplier={1.4}>Network health</Text>
 
       <Text style={styles.tipText}>
-        Chain tip ≈ #{data.tip_height != null ? data.tip_height.toLocaleString() : 'n/a'}
+        Chain tip ≈ #{formatNumber(data.tip_height)}
       </Text>
 
       <View style={styles.bar}>
@@ -72,19 +83,19 @@ const NetworkHealthCard = ({ data }) => {
       <View style={styles.tilesRow}>
         <MetricTile
           label="Encrypted P2P (BIP324)"
-          value={`${(data.v2_transport_share || 0).toFixed(1)}%`}
-          sub={`${(services.p2p_v2 || 0).toLocaleString()} / ${total.toLocaleString()}`}
+          value={formatPct(data.v2_transport_share || 0)}
+          sub={`${formatNumber(services.p2p_v2 || 0)} / ${formatNumber(total)}`}
           isFirst
         />
         <MetricTile
           label="Compact filters (BIP157)"
           value={fmtPct(services.compact_filters || 0, total)}
-          sub={`${(services.compact_filters || 0).toLocaleString()} / ${total.toLocaleString()}`}
+          sub={`${formatNumber(services.compact_filters || 0)} / ${formatNumber(total)}`}
         />
         <MetricTile
-          label="Synced"
-          value={fmtPct(sync.synced || 0, total)}
-          sub={`${(sync.synced || 0).toLocaleString()} / ${total.toLocaleString()}`}
+          label="At chain tip"
+          value={Number.isFinite(syncedPct) ? formatPct(syncedPct) : '—'}
+          sub={`${formatNumber(sync.synced)} / ${formatNumber(sync.measured)}`}
         />
       </View>
 
