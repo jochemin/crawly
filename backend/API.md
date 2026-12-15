@@ -359,3 +359,24 @@ Field notes:
 - `method`: short plain-English explanation of the method.
 
 When there is no data yet (fresh `inbound_peers`), the endpoint returns zeros and a seven-day history of zeros.
+
+---
+
+## `GET /api/v2/events/stats`
+
+Counts of the availability and version-change events recorded per address (`address_events`), used to estimate unique nodes: the addresses of one node go down/up and change version at the same moments. Computed on demand; no parameters.
+
+Event kinds:
+
+- `down`: a previously reachable address failed two consecutive times (one-off blips are ignored). Its `detail` is the time of its last known success, in ISO format.
+- `up`: an address with two or more consecutive failures answered again. Its `detail` is the number of seconds it was down (time since the matching `down` event), or `null`.
+- `soft`: the stored user agent of an address changed. Its `detail` is `"old -> new"`.
+
+```json
+{
+  "last_24h": { "down": 120, "up": 98, "soft": 7 },
+  "total": 45231
+}
+```
+
+`last_24h` counts events of the previous 24 hours by kind; `total` is all events currently stored (retention: 90 days). When there is no data yet, the endpoint returns zeros.

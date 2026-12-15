@@ -452,6 +452,7 @@ async fn main() -> anyhow::Result<()> {
         .route("/api/v2/clusters", get(get_clusters_v2_api))
         .route("/api/v2/summary", get(get_summary_v2_api))
         .route("/api/v2/nonlistening", get(get_nonlistening_v2_api))
+        .route("/api/v2/events/stats", get(get_events_stats_v2_api))
         .route("/api/v2/node/{address}", get(find_node_v2_api))
         .route("/api/v2/history", get(get_history_v2_api))
         .route("/api/v2/export/nodes.csv", get(export_nodes_csv_api))
@@ -584,6 +585,12 @@ async fn run_db_cleanup_task(db: db::Database, mut shutdown_rx: broadcast::Recei
                 if let Err(e) = db.clean_inbound_peers().await {
                     tracing::error!(
                         "[Mantenimiento] Fallo al limpiar inbound_peers: {}",
+                        e
+                    );
+                }
+                if let Err(e) = db.clean_address_events().await {
+                    tracing::error!(
+                        "[Mantenimiento] Fallo al limpiar address_events: {}",
                         e
                     );
                 }
@@ -1342,6 +1349,27 @@ async fn get_nonlistening_v2_api(
         axum::http::StatusCode::OK,
         Json(cache.nonlistening_stats.load_full()),
     )
+}
+
+/// Estadísticas de eventos de direcciones para /api/v2/events/stats: se
+/// calculan bajo demanda sobre `address_events` (barato gracias al índice
+/// sobre `at`). Con la tabla vacía devuelve ceros, nunca un error.
+async fn get_events_stats_v2_api(
+    axum::Extension(db): axum::Extension<Arc<db::Database>>,
+) -> impl axum::response::IntoResponse {
+    match db.get_event_stats().await {
+        Ok(stats) => (axum::http::StatusCode::OK, Json(stats)),
+        Err(e) => {
+            tracing::error!(
+                "Fallo al obtener las estadísticas de eventos: {:?}",
+                e
+            );
+            (
+                axum::http::StatusCode::OK,
+                Json(db::EventStats::default()),
+            )
+        }
+    }
 }
 
 /// Detalle de un nodo para /api/v2/node/:address: los mismos campos que

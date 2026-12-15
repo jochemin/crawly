@@ -281,6 +281,23 @@ struct NodeUptimeDailyRow {
     fail: i64,
 }
 
+/// Conteo de eventos por tipo en una ventana (últimas 24 h en
+/// /api/v2/events/stats).
+#[derive(Serialize, Debug, Default, Clone, Copy, PartialEq)]
+pub struct EventKindCounts {
+    pub down: i64,
+    pub up: i64,
+    pub soft: i64,
+}
+
+/// Payload de /api/v2/events/stats: eventos por tipo en las últimas 24 h y
+/// total almacenado. Con la tabla vacía devuelve ceros, nunca un error.
+#[derive(Serialize, Debug, Default, Clone, Copy, PartialEq)]
+pub struct EventStats {
+    pub last_24h: EventKindCounts,
+    pub total: i64,
+}
+
 impl Database {
     pub async fn new() -> Result<Self> {
         dotenvy::dotenv().ok();
@@ -515,6 +532,57 @@ impl Database {
         Ok(())
     }
 
+    /// Retención de address_events: se conservan los eventos de los últimos
+    /// 90 días y se eliminan los más antiguos.
+    pub async fn clean_address_events(&self) -> Result<()> {
+        let result =
+            sqlx::query("DELETE FROM address_events WHERE at < NOW() - INTERVAL '90 days'")
+                .execute(&self.0)
+                .await
+                .context("Error al limpiar la BBDD (clean_address_events)")?;
+
+        tracing::info!(
+            "[Mantenimiento] Limpieza de address_events completada. Se eliminaron {} eventos antiguos.",
+            result.rows_affected()
+        );
+
+        Ok(())
+    }
+
+    /// Conteo de eventos de `address_events` para /api/v2/events/stats: los
+    /// últimos 24 h por tipo y el total almacenado. Se calcula bajo demanda
+    /// (el índice sobre `at` lo hace barato); con la tabla vacía devuelve
+    /// ceros, nunca un error.
+    pub async fn get_event_stats(&self) -> Result<EventStats> {
+        let last_24h = sqlx::query(
+            r#"
+            SELECT
+                COUNT(*) FILTER (WHERE kind = 'down') AS down,
+                COUNT(*) FILTER (WHERE kind = 'up') AS up,
+                COUNT(*) FILTER (WHERE kind = 'soft') AS soft
+            FROM address_events
+            WHERE at >= NOW() - INTERVAL '24 hours'
+            "#,
+        )
+        .fetch_one(&self.0)
+        .await
+        .context("Error al obtener las estadísticas de eventos (get_event_stats)")?;
+
+        let total: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM address_events")
+            .fetch_one(&self.0)
+            .await
+            .context("Error al contar los eventos (get_event_stats)")?;
+
+        Ok(EventStats {
+            last_24h: EventKindCounts {
+                down: last_24h.get("down"),
+                up: last_24h.get("up"),
+                soft: last_24h.get("soft"),
+            },
+            total,
+        })
+    }
+
     pub async fn ip_info_list(&self) -> Result<Vec<String>> {
         let ips = sqlx::query_scalar!(
             "SELECT address FROM bnetwork WHERE type LIKE '%ipv%' AND country IS NULL LIMIT 2000"
@@ -544,8 +612,14 @@ impl Database {
         let address_str = address.to_string();
         let address_str = address_str.trim_matches(|c| c == '[' || c == ']');
 
-        sqlx::query(
+        // La CTE lee el soft anterior en la misma sentencia (bloqueando la
+        // fila) para detectar el cambio de versión sin condiciones de
+        // carrera; PostgreSQL 16 no tiene OLD en RETURNING.
+        let old_row = sqlx::query(
             r#"
+            WITH old AS (
+                SELECT soft FROM bnetwork WHERE address = $7 FOR UPDATE
+            )
             UPDATE bnetwork
             SET
                 scanned = $1,
@@ -555,6 +629,7 @@ impl Database {
                 start_height = $5,
                 relay = $6
             WHERE address = $7
+            RETURNING (SELECT soft FROM old) AS old_soft
             "#,
         )
         .bind(now)
@@ -564,15 +639,47 @@ impl Database {
         .bind(start_height)
         .bind(relay)
         .bind(address_str)
-        .execute(&self.0)
+        .fetch_optional(&self.0)
         .await
         .context(format!(
             "Fallo al actualizar info del handshake para {}",
             address_str
         ))?;
 
+        let old_soft: Option<String> = old_row
+            .as_ref()
+            .and_then(|row| row.get::<Option<String>, _>("old_soft"));
+        if let Some(old_soft) = old_soft {
+            if old_soft != agent {
+                self.record_soft_change_event(address_str, &old_soft, agent)
+                    .await;
+            }
+        }
+
         Ok(())
     }
+
+    /// Registra el evento 'soft' (cambio de user agent) de una dirección con
+    /// el detalle "old -> new". Nunca falla la recolección: un error de
+    /// inserción se registra en debug y se ignora.
+    async fn record_soft_change_event(&self, address: &str, old_agent: &str, new_agent: &str) {
+        let detail = soft_change_detail(old_agent, new_agent);
+        if let Err(e) = sqlx::query(
+            "INSERT INTO address_events (address, kind, detail) VALUES ($1, 'soft', $2)",
+        )
+        .bind(address)
+        .bind(detail)
+        .execute(&self.0)
+        .await
+        {
+            tracing::debug!(
+                "No se pudo registrar el evento 'soft' para {}: {}",
+                address,
+                e
+            );
+        }
+    }
+
     pub async fn get_total_nodes_count(&self) -> Result<i64> {
         let count = sqlx::query_scalar!("SELECT COUNT(*) FROM bnetwork")
             .fetch_one(&self.0)
@@ -939,18 +1046,28 @@ impl Database {
             .trim_matches(|c| c == '[' || c == ']')
             .to_string();
 
-        let node_type_result =
-            sqlx::query_scalar!("SELECT type FROM bnetwork WHERE address = $1", address_str)
-                .fetch_optional(&self.0)
-                .await;
+        let node_info_result =
+            sqlx::query_as::<_, (Option<String>, Option<i32>)>(
+                "SELECT type, consecutive_failures FROM bnetwork WHERE address = $1",
+            )
+            .bind(&address_str)
+            .fetch_optional(&self.0)
+            .await;
 
-        let node_type: Option<String> = match node_type_result {
-            Ok(opt_opt_string) => opt_opt_string.flatten(),
+        let node_info: Option<(Option<String>, Option<i32>)> = match node_info_result {
+            Ok(info) => info,
             Err(e) => {
-                tracing::error!("Failed to fetch node type for {}: {}", address_str, e);
+                tracing::error!("Failed to fetch node info for {}: {}", address_str, e);
                 return Err(e.into());
             }
         };
+
+        let node_type: Option<String> = node_info.as_ref().and_then(|(t, _)| t.clone());
+        // Fallos consecutivos previos: si eran >= 2, este éxito es una
+        // recuperación y se registra como evento 'up'.
+        let previous_failures: i32 = node_info
+            .and_then(|(_, failures)| failures)
+            .unwrap_or(0);
 
         let next_attempt = match node_type.as_deref() {
             Some("onionv2") | Some("onionv3") | Some("i2p") => {
@@ -1000,6 +1117,38 @@ impl Database {
             address_str
         ))?;
 
+        if previous_failures >= 2 {
+            // Evento 'up' (recuperación tras >= 2 fallos consecutivos):
+            // detail = segundos desde el último evento 'down' de esta
+            // dirección (NULL si no existe). Un fallo de inserción no hace
+            // fallar la recolección: se registra en debug y se continúa.
+            if let Err(e) = sqlx::query(
+                r#"
+                INSERT INTO address_events (address, kind, detail)
+                SELECT $1, 'up',
+                    CASE WHEN d.down_at IS NULL THEN NULL
+                         ELSE ((EXTRACT(EPOCH FROM ($2::timestamptz - d.down_at)))::bigint)::text
+                    END
+                FROM (
+                    SELECT MAX(at) AS down_at
+                    FROM address_events
+                    WHERE address = $1 AND kind = 'down'
+                ) d
+                "#,
+            )
+            .bind(&address_str)
+            .bind(now)
+            .execute(&self.0)
+            .await
+            {
+                tracing::debug!(
+                    "No se pudo registrar el evento 'up' para {}: {}",
+                    address_str,
+                    e
+                );
+            }
+        }
+
         Ok(())
     }
 
@@ -1011,15 +1160,27 @@ impl Database {
         };
         let address = address_part.trim_matches(|c| c == '[' || c == ']');
 
-        let node_info: Option<(String, i32)> =
-            sqlx::query_as("SELECT type, consecutive_failures FROM bnetwork WHERE address = $1")
-                .bind(address)
-                .fetch_optional(&self.0)
-                .await?;
+        // `incoming` y `scanned` se leen antes del UPDATE para emitir el
+        // evento 'down': la alcanzabilidad previa al fallo y la hora del
+        // último éxito conocida (scanned se sobrescribe con cada fallo).
+        let node_info: Option<(String, i32, Option<bool>, Option<chrono::DateTime<Utc>>)> =
+            sqlx::query_as(
+                "SELECT type, consecutive_failures, incoming, scanned FROM bnetwork WHERE address = $1",
+            )
+            .bind(address)
+            .fetch_optional(&self.0)
+            .await?;
 
-        let (node_type, current_failures) =
-            if let Some((fetched_type, fetched_failures)) = node_info {
-                (fetched_type, fetched_failures)
+        let (node_type, current_failures, was_incoming, last_success) =
+            if let Some((fetched_type, fetched_failures, fetched_incoming, fetched_scanned)) =
+                node_info
+            {
+                (
+                    fetched_type,
+                    fetched_failures,
+                    fetched_incoming,
+                    fetched_scanned,
+                )
             } else {
                 tracing::debug!(
                     "Fallo registrado para un nodo no existente en la BBDD: {}",
@@ -1082,6 +1243,28 @@ impl Database {
             "Fallo al actualizar estado tras fallo para {}",
             address
         ))?;
+
+        // Evento 'down': segundo fallo consecutivo (de 1 a 2) de una
+        // dirección que era alcanzable, para ignorar avisps puntuales.
+        // detail = hora del último éxito conocida en ISO; un fallo de
+        // inserción no hace fallar la recolección (debug y se continúa).
+        if current_failures == 1 && was_incoming == Some(true) {
+            let detail = last_success.map(|scanned| scanned.to_rfc3339());
+            if let Err(e) = sqlx::query(
+                "INSERT INTO address_events (address, kind, detail) VALUES ($1, 'down', $2)",
+            )
+            .bind(address)
+            .bind(detail)
+            .execute(&self.0)
+            .await
+            {
+                tracing::debug!(
+                    "No se pudo registrar el evento 'down' para {}: {}",
+                    address,
+                    e
+                );
+            }
+        }
 
         if node_type.contains("onion") && new_failures >= 3 {
             tracing::warn!(
@@ -1506,8 +1689,13 @@ impl Database {
             .trim_matches(|c| c == '[' || c == ']')
             .to_string();
 
-        sqlx::query!(
+        // Misma técnica que update_handshake_info: la CTE lee el soft
+        // anterior en la misma sentencia para detectar el cambio de versión.
+        let old_row = sqlx::query(
             r#"
+            WITH old AS (
+                SELECT soft FROM bnetwork WHERE address = $6 FOR UPDATE
+            )
             UPDATE bnetwork
             SET
                 soft = $1,
@@ -1516,20 +1704,31 @@ impl Database {
                 start_height = $4,
                 relay = $5
             WHERE address = $6
+            RETURNING (SELECT soft FROM old) AS old_soft
             "#,
-            agent,
-            services,
-            protocol_version,
-            start_height,
-            relay,
-            address_str
         )
-        .execute(&self.0)
+        .bind(agent)
+        .bind(services)
+        .bind(protocol_version)
+        .bind(start_height)
+        .bind(relay)
+        .bind(&address_str)
+        .fetch_optional(&self.0)
         .await
         .context(format!(
             "Fallo al actualizar info (inbound) para {}",
             address_str
         ))?;
+
+        let old_soft: Option<String> = old_row
+            .as_ref()
+            .and_then(|row| row.get::<Option<String>, _>("old_soft"));
+        if let Some(old_soft) = old_soft {
+            if old_soft != agent {
+                self.record_soft_change_event(&address_str, &old_soft, agent)
+                    .await;
+            }
+        }
 
         Ok(())
     }
@@ -2479,10 +2678,17 @@ fn uptime_pct(ok: i64, total: i64) -> Option<f64> {
     Some(((ok as f64 / total as f64) * 100.0 * 10.0).round() / 10.0)
 }
 
+/// Detalle del evento 'soft' (cambio de user agent): el agent anterior y el
+/// nuevo unidos por " -> " (p. ej. "/Satoshi:30.0.0/ -> /Satoshi:31.0.0/").
+fn soft_change_detail(old_agent: &str, new_agent: &str) -> String {
+    format!("{old_agent} -> {new_agent}")
+}
+
 #[cfg(test)]
 mod tests {
     use super::{
-        cluster_key, estimate_nonlistening, parse_service_flags, share_pct, uptime_pct, Database,
+        cluster_key, estimate_nonlistening, parse_service_flags, share_pct, soft_change_detail,
+        uptime_pct, Database,
     };
 
     /// Clave del bloqueo advisory que serializa la creación de tablas de
@@ -2595,6 +2801,16 @@ mod tests {
         assert_eq!(uptime_pct(0, 0), None);
         assert_eq!(uptime_pct(5, 0), None);
         assert_eq!(uptime_pct(0, 10), Some(0.0));
+    }
+
+    #[test]
+    fn soft_change_detail_formats_old_arrow_new() {
+        assert_eq!(
+            soft_change_detail("/Satoshi:30.0.0/", "/Satoshi:31.0.0/"),
+            "/Satoshi:30.0.0/ -> /Satoshi:31.0.0/"
+        );
+        // El formato no depende del contenido: cualquier par se une con " -> ".
+        assert_eq!(soft_change_detail("old", "new"), "old -> new");
     }
 
     #[tokio::test]
