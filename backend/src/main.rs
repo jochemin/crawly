@@ -1749,17 +1749,29 @@ async fn check_node_api(
     )
 }
 
-/// IP cliente para el limitador de abuso: el primer valor de
-/// `X-Forwarded-For` si existe y es una IP válida; si no, el peer del socket.
+/// IP cliente para el limitador de abuso. `X-Forwarded-For` solo se acepta si la conexion viene
+/// de un proxy local (loopback, p. ej. `tailscale serve` en pruebas): en produccion la API esta
+/// expuesta directamente y cualquiera podria poner la cabecera para saltarse el limite.
+/// Las IPv6 se agrupan por /64 (un cliente suele disponer del /64 entero).
 fn check_client_ip(headers: &axum::http::HeaderMap, peer: std::net::SocketAddr) -> IpAddr {
-    if let Some(value) = headers.get("x-forwarded-for").and_then(|value| value.to_str().ok()) {
-        if let Some(first) = value.split(',').next() {
-            if let Ok(ip) = first.trim().parse::<IpAddr>() {
-                return ip;
-            }
+    let mut ip = peer.ip();
+    if ip.is_loopback() {
+        if let Some(first) = headers
+            .get("x-forwarded-for")
+            .and_then(|value| value.to_str().ok())
+            .and_then(|value| value.split(',').next())
+            .and_then(|first| first.trim().parse::<IpAddr>().ok())
+        {
+            ip = first;
         }
     }
-    peer.ip()
+    match ip {
+        IpAddr::V6(v6) => {
+            let s = v6.segments();
+            IpAddr::V6(std::net::Ipv6Addr::new(s[0], s[1], s[2], s[3], 0, 0, 0, 0))
+        }
+        v4 => v4,
+    }
 }
 
 #[cfg(test)]
