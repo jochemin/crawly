@@ -1,59 +1,158 @@
 import React, { useState } from 'react';
 import { View, Text, TextInput, TouchableOpacity, StyleSheet, ScrollView, ActivityIndicator } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { fetchNodeDetails } from '../services/api';
-import { colors, spacing, radius, typography } from '../theme';
-import NodeCard from '../components/NodeCard';
+import { Ionicons } from '@expo/vector-icons';
+import { checkNode } from '../services/api';
+import { useFavorites } from '../services/FavoritesContext';
+import { colors, spacing, radius, typography, card } from '../theme';
 
+// Splits user input into a clean address and an optional embedded port:
+// "ipv4:port", "[ipv6]:port", ".onion:port" or ".b32.i2p:port"
 const normalizeAddress = (input) => {
     const trimmed = input.trim();
+    let port = null;
 
     // Bracketed IPv6: "[ipv6]" or "[ipv6]:port"
     if (trimmed.startsWith('[')) {
         const closing = trimmed.indexOf(']');
         if (closing !== -1) {
-            return trimmed.slice(1, closing);
+            const rest = trimmed.slice(closing + 1);
+            if (rest.startsWith(':')) {
+                const parsed = Number.parseInt(rest.slice(1), 10);
+                if (Number.isInteger(parsed)) port = parsed;
+            }
+            return { address: trimmed.slice(1, closing), port };
         }
     }
 
-    // Exactly one colon: IPv4, .onion, .i2p or hostname with port -> drop ":port"
+    // Exactly one colon: IPv4, .onion, .i2p or hostname with port -> split off ":port"
     let address = trimmed;
     if ((address.match(/:/g) || []).length === 1) {
-        address = address.slice(0, address.indexOf(':'));
+        const colonAt = address.indexOf(':');
+        const parsed = Number.parseInt(address.slice(colonAt + 1), 10);
+        if (Number.isInteger(parsed)) port = parsed;
+        address = address.slice(0, colonAt);
     }
 
     // Lowercase .onion/.i2p addresses
     const lowerCased = address.toLowerCase();
     if (lowerCased.endsWith('.onion') || lowerCased.endsWith('.i2p')) {
-        return lowerCased;
+        return { address: lowerCased, port };
     }
 
-    return address;
+    return { address, port };
 };
 
-const CheckNodeScreen = () => {
+const validPort = (value) => Number.isInteger(value) && value >= 1 && value <= 65535;
+
+const TROUBLESHOOTING_TIPS = [
+    'Open/forward TCP port 8333 on your router',
+    'Check listen=1 in bitcoin.conf',
+    'For Tor, check your onion service',
+];
+
+const ReachableResult = ({ result }) => (
+    <View style={styles.card}>
+        <View style={styles.verdictRow}>
+            <Ionicons name="checkmark-circle" size={32} color={colors.success} accessibilityLabel="Success" />
+            <Text style={[styles.verdictText, { color: colors.success }]}>Reachable</Text>
+        </View>
+        <View style={styles.row}>
+            <Text style={styles.rowLabel}>Latency</Text>
+            <Text style={styles.rowValue}>
+                {typeof result.latency_ms === 'number' ? `${result.latency_ms.toLocaleString()} ms` : 'Unknown'}
+            </Text>
+        </View>
+        {result.user_agent ? (
+            <View style={styles.row}>
+                <Text style={styles.rowLabel}>User agent</Text>
+                <Text style={styles.rowValue}>{result.user_agent}</Text>
+            </View>
+        ) : null}
+        {typeof result.protocol_version === 'number' ? (
+            <View style={styles.row}>
+                <Text style={styles.rowLabel}>Protocol version</Text>
+                <Text style={styles.rowValue}>v{result.protocol_version}</Text>
+            </View>
+        ) : null}
+        {typeof result.start_height === 'number' ? (
+            <View style={styles.row}>
+                <Text style={styles.rowLabel}>Height</Text>
+                <Text style={styles.rowValue}>{result.start_height.toLocaleString()}</Text>
+            </View>
+        ) : null}
+        {Array.isArray(result.services) && result.services.length > 0 ? (
+            <>
+                <Text style={styles.sectionTitle}>Services</Text>
+                <View style={styles.chipRow}>
+                    {result.services.map((service) => (
+                        <View key={service} style={styles.chip}>
+                            <Text style={styles.chipText}>{service}</Text>
+                        </View>
+                    ))}
+                </View>
+            </>
+        ) : null}
+    </View>
+);
+
+const UnreachableResult = ({ result }) => (
+    <View style={styles.card}>
+        <View style={styles.verdictRow}>
+            <Ionicons name="close-circle" size={32} color={colors.danger} accessibilityLabel="Error" />
+            <Text style={[styles.verdictText, { color: colors.danger }]}>Not reachable</Text>
+        </View>
+        {result.error ? (
+            <Text style={styles.reasonText}>Reason: {result.error}</Text>
+        ) : null}
+        <Text style={styles.sectionTitle}>Troubleshooting tips</Text>
+        {TROUBLESHOOTING_TIPS.map((tip) => (
+            <View key={tip} style={styles.tipRow}>
+                <Text style={styles.tipBullet}>•</Text>
+                <Text style={styles.tipText}>{tip}</Text>
+            </View>
+        ))}
+    </View>
+);
+
+const CheckNodeScreen = ({ navigation }) => {
     const [address, setAddress] = useState('');
-    const [node, setNode] = useState(null);
+    const [port, setPort] = useState('8333');
     const [loading, setLoading] = useState(false);
+    const [result, setResult] = useState(null);
     const [error, setError] = useState('');
+    const { isFavorite, addFavorite } = useFavorites();
 
     const handleCheck = async () => {
-        if (!address.trim()) return;
+        if (!address.trim()) {
+            setError('Enter an address to check.');
+            return;
+        }
+
+        const { address: normalized, port: embeddedPort } = normalizeAddress(address);
+        let targetPort = embeddedPort;
+        if (!validPort(targetPort)) {
+            const rawPort = port.trim();
+            targetPort = rawPort === '' ? 8333 : Number.parseInt(rawPort, 10);
+            if (!validPort(targetPort)) {
+                setError('Enter a valid port (1-65535).');
+                return;
+            }
+        }
+
         setLoading(true);
         setError('');
-        setNode(null);
+        setResult(null);
         try {
-            const data = await fetchNodeDetails(normalizeAddress(address));
-            if (data) {
-                setNode(data);
-            } else {
-                setError('Node not found');
-            }
+            const data = await checkNode(normalized, targetPort);
+            setResult(data);
         } catch (err) {
-            if (err.status === 404) {
-                setError('Node not found. It may not have been discovered yet, or it has been offline for more than 2 days.');
+            if (err.status === 429) {
+                setError('Too many checks, try again later.');
             } else if (err.timeout) {
                 setError('The server did not respond. Please try again.');
+            } else if (err.status === 400) {
+                setError('Invalid address or port.');
             } else {
                 setError('Could not check the node. Check your connection and try again.');
             }
@@ -63,37 +162,107 @@ const CheckNodeScreen = () => {
         }
     };
 
+    const handleAddFavorite = async () => {
+        if (!result) return;
+        try {
+            await addFavorite(result.address);
+        } catch (err) {
+            console.warn('Could not add favorite:', err);
+        }
+    };
+
+    const isFav = result ? isFavorite(result.address) : false;
+
     return (
         <SafeAreaView style={styles.container} edges={['bottom', 'left', 'right']}>
-            <View style={styles.inputContainer}>
+            <ScrollView
+                style={styles.scrollView}
+                contentContainerStyle={styles.content}
+                keyboardShouldPersistTaps="handled"
+            >
+                <Text style={styles.label}>Address</Text>
                 <TextInput
                     style={styles.input}
-                    placeholder="IP, [IPv6], .onion or .i2p (port optional)"
+                    placeholder="IPv4, IPv6, .onion or .b32.i2p (port optional)"
                     placeholderTextColor={colors.textMuted}
                     value={address}
                     onChangeText={setAddress}
                     autoCapitalize="none"
                     autoCorrect={false}
+                    accessibilityLabel="Node address"
                 />
+
+                <Text style={styles.label}>Port</Text>
+                <TextInput
+                    style={styles.input}
+                    placeholder="8333"
+                    placeholderTextColor={colors.textMuted}
+                    value={port}
+                    onChangeText={setPort}
+                    keyboardType="number-pad"
+                    maxLength={5}
+                    accessibilityLabel="Node port"
+                />
+
                 <TouchableOpacity
-                    style={styles.button}
+                    style={[styles.primaryButton, loading && styles.primaryButtonDisabled]}
                     onPress={handleCheck}
                     disabled={loading}
                     accessibilityRole="button"
-                    accessibilityLabel="Check node"
+                    accessibilityLabel="Check now"
                 >
                     {loading ? (
-                        <ActivityIndicator color={colors.accentText} size="small" />
+                        <ActivityIndicator color={colors.accentText} />
                     ) : (
-                        <Text style={styles.buttonText}>Check</Text>
+                        <Text style={styles.primaryButtonText}>Check now</Text>
                     )}
                 </TouchableOpacity>
-            </View>
 
-            <ScrollView style={styles.resultContainer}>
-                {error ? <Text style={styles.errorText}>{error}</Text> : null}
+                {loading ? (
+                    <View style={styles.loadingBox} accessibilityLiveRegion="polite">
+                        <ActivityIndicator size="large" color={colors.accent} />
+                        <Text style={styles.loadingText}>
+                            Connecting to your node… (Tor/I2P can take up to 30 s)
+                        </Text>
+                    </View>
+                ) : null}
 
-                {node && <NodeCard node={node} />}
+                {error ? (
+                    <Text style={styles.errorText} accessibilityLiveRegion="polite">{error}</Text>
+                ) : null}
+
+                {result && result.reachable ? <ReachableResult result={result} /> : null}
+                {result && !result.reachable ? <UnreachableResult result={result} /> : null}
+
+                {result ? (
+                    <View style={styles.actions}>
+                        <TouchableOpacity
+                            style={styles.secondaryButton}
+                            onPress={() => navigation.navigate('NodeDetail', { address: result.address })}
+                            accessibilityRole="button"
+                            accessibilityLabel="View node in Crawly database"
+                        >
+                            <Ionicons name="database-outline" size={18} color={colors.info} />
+                            <Text style={styles.secondaryButtonText}>View in Crawly database</Text>
+                        </TouchableOpacity>
+                        <TouchableOpacity
+                            style={[styles.secondaryButton, isFav && styles.secondaryButtonDisabled]}
+                            onPress={handleAddFavorite}
+                            disabled={isFav}
+                            accessibilityRole="button"
+                            accessibilityLabel={isFav ? 'Already in My Nodes' : 'Add to My Nodes'}
+                        >
+                            <Ionicons
+                                name={isFav ? 'star' : 'star-outline'}
+                                size={18}
+                                color={isFav ? colors.accent : colors.textSecondary}
+                            />
+                            <Text style={styles.secondaryButtonText}>
+                                {isFav ? 'In My Nodes' : 'Add to My Nodes'}
+                            </Text>
+                        </TouchableOpacity>
+                    </View>
+                ) : null}
             </ScrollView>
         </SafeAreaView>
     );
@@ -103,41 +272,161 @@ const styles = StyleSheet.create({
     container: {
         flex: 1,
         backgroundColor: colors.bg,
-        padding: spacing.lg,
     },
-    inputContainer: {
-        flexDirection: 'row',
-        marginBottom: spacing.xl,
+    scrollView: {
+        flex: 1,
+    },
+    content: {
+        padding: spacing.lg,
+        paddingBottom: spacing.xxl,
+    },
+    label: {
+        ...typography.caption,
+        color: colors.textSecondary,
+        fontWeight: '700',
+        textTransform: 'uppercase',
+        letterSpacing: 0.5,
+        marginBottom: spacing.xs,
+        marginTop: spacing.lg,
     },
     input: {
-        flex: 1,
         backgroundColor: colors.surfaceAlt,
         borderRadius: radius.md,
         padding: spacing.lg,
-        marginRight: spacing.md,
         borderWidth: 1,
         borderColor: colors.border,
         ...typography.body,
         color: colors.text,
+        minHeight: 48,
     },
-    button: {
+    primaryButton: {
+        minHeight: 48,
         backgroundColor: colors.accent,
-        paddingHorizontal: spacing.xl,
-        justifyContent: 'center',
         borderRadius: radius.md,
+        justifyContent: 'center',
+        alignItems: 'center',
+        marginTop: spacing.xl,
     },
-    buttonText: {
+    primaryButtonDisabled: {
+        opacity: 0.6,
+    },
+    primaryButtonText: {
         ...typography.h3,
         color: colors.accentText,
     },
-    resultContainer: {
-        flex: 1,
+    loadingBox: {
+        alignItems: 'center',
+        gap: spacing.md,
+        marginTop: spacing.xl,
+    },
+    loadingText: {
+        ...typography.body,
+        color: colors.textSecondary,
+        textAlign: 'center',
     },
     errorText: {
         ...typography.body,
         color: colors.danger,
-        marginBottom: spacing.lg,
+        marginTop: spacing.lg,
         textAlign: 'center',
+    },
+    card: {
+        ...card,
+        marginTop: spacing.xl,
+    },
+    verdictRow: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: spacing.sm,
+        marginBottom: spacing.md,
+    },
+    verdictText: {
+        ...typography.h1,
+    },
+    sectionTitle: {
+        ...typography.caption,
+        color: colors.textMuted,
+        fontWeight: '700',
+        textTransform: 'uppercase',
+        letterSpacing: 0.5,
+        marginTop: spacing.lg,
+        marginBottom: spacing.sm,
+    },
+    row: {
+        flexDirection: 'row',
+        justifyContent: 'space-between',
+        alignItems: 'flex-start',
+        paddingVertical: spacing.sm,
+    },
+    rowLabel: {
+        ...typography.body,
+        color: colors.textSecondary,
+        flex: 1,
+        marginRight: spacing.md,
+    },
+    rowValue: {
+        ...typography.body,
+        color: colors.text,
+        flex: 1.5,
+        textAlign: 'right',
+    },
+    chipRow: {
+        flexDirection: 'row',
+        flexWrap: 'wrap',
+        gap: spacing.sm,
+    },
+    chip: {
+        backgroundColor: colors.surfaceAlt,
+        borderWidth: 1,
+        borderColor: colors.border,
+        borderRadius: radius.pill,
+        paddingHorizontal: spacing.md,
+        paddingVertical: spacing.xs,
+    },
+    chipText: {
+        ...typography.caption,
+        color: colors.textSecondary,
+    },
+    reasonText: {
+        ...typography.body,
+        color: colors.text,
+    },
+    tipRow: {
+        flexDirection: 'row',
+        alignItems: 'flex-start',
+        marginBottom: spacing.sm,
+    },
+    tipBullet: {
+        ...typography.body,
+        color: colors.textMuted,
+        marginRight: spacing.sm,
+    },
+    tipText: {
+        ...typography.body,
+        color: colors.textSecondary,
+        flex: 1,
+    },
+    actions: {
+        gap: spacing.md,
+        marginTop: spacing.xl,
+    },
+    secondaryButton: {
+        minHeight: 44,
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'center',
+        gap: spacing.sm,
+        backgroundColor: colors.surfaceAlt,
+        borderWidth: 1,
+        borderColor: colors.border,
+        borderRadius: radius.md,
+    },
+    secondaryButtonDisabled: {
+        opacity: 0.7,
+    },
+    secondaryButtonText: {
+        ...typography.h3,
+        color: colors.text,
     },
 });
 
