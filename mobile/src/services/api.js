@@ -121,3 +121,82 @@ export const searchNodes = async (query) => {
     throw error;
   }
 };
+
+export const fetchSummary = async () => {
+  try {
+    return await request('/api/v2/summary');
+  } catch (error) {
+    console.error('Error fetching summary:', error);
+    throw error;
+  }
+};
+
+export const fetchSoftwareV2 = async () => {
+  try {
+    return await request('/api/v2/software');
+  } catch (error) {
+    console.error('Error fetching software stats:', error);
+    throw error;
+  }
+};
+
+export const fetchDecentralization = async () => {
+  try {
+    return await request('/api/v2/decentralization');
+  } catch (error) {
+    console.error('Error fetching decentralization:', error);
+    throw error;
+  }
+};
+
+export const fetchClusters = async () => {
+  try {
+    return await request('/api/v2/clusters');
+  } catch (error) {
+    console.error('Error fetching clusters:', error);
+    throw error;
+  }
+};
+
+export const fetchFeatures = async () => {
+  try {
+    return await request('/api/v2/features');
+  } catch (error) {
+    console.error('Error fetching features:', error);
+    throw error;
+  }
+};
+
+export const fetchHistoryV2 = async (metric, range, share = false) => {
+  try {
+    let path = `/api/v2/history?metric=${encodeURIComponent(metric)}&range=${range}`;
+    if (share) {
+      path += '&share=true';
+    }
+    return await request(path);
+  } catch (error) {
+    console.error('Error fetching history:', error);
+    throw error;
+  }
+};
+
+export const fetchNodeV2 = async (address) => {
+  try {
+    return await request(`/api/v2/node/${encodeURIComponent(address)}`);
+  } catch (error) {
+    console.error('Error fetching node details:', error);
+    throw error;
+  }
+};
+
+export const checkNode = async (address, port) => {
+  try {
+    return await request(
+      `/api/v2/check?address=${encodeURIComponent(address)}&port=${encodeURIComponent(port)}`,
+      { timeoutMs: 40000 }
+    );
+  } catch (error) {
+    console.error('Error checking node:', error);
+    throw error;
+  }
+};

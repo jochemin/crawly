@@ -13,6 +13,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { useNavigation } from '@react-navigation/native';
 import { fetchNodeDetails } from '../services/api';
 import { useFavorites } from '../services/FavoritesContext';
+import { timeAgo } from '../utils/format';
 import { colors, spacing, radius, typography, card } from '../theme';
 
 const SOFTWARE_NAMES = {
@@ -28,21 +29,6 @@ const softwareLabel = (soft) => {
     const name = SOFTWARE_NAMES[match[1].toLowerCase()] || match[1];
     const version = (match[2] || '').trim();
     return version ? `${name} ${version}` : name;
-};
-
-const timeAgo = (dateString) => {
-    if (!dateString) return 'Unknown';
-    const date = new Date(dateString);
-    if (Number.isNaN(date.getTime())) return 'Unknown';
-    const seconds = Math.max(0, Math.floor((Date.now() - date.getTime()) / 1000));
-    if (seconds < 60) return 'just now';
-    const minutes = Math.floor(seconds / 60);
-    if (minutes < 60) return `${minutes} min ago`;
-    const hours = Math.floor(minutes / 60);
-    if (hours < 24) return `${hours} h ago`;
-    const days = Math.floor(hours / 24);
-    if (days < 30) return `${days} d ago`;
-    return `${Math.floor(days / 30)} mo ago`;
 };
 
 const STATUS = {
