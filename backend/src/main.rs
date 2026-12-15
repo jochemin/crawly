@@ -11,7 +11,7 @@ use std::env;
 use std::fs::File;
 use std::net::IpAddr;
 use std::sync::{Arc, OnceLock};
-use std::time::SystemTime;
+use std::time::{Instant, SystemTime};
 use tar::Archive;
 use tokio::sync::broadcast;
 use tokio::sync::Semaphore;
@@ -126,6 +126,20 @@ impl Default for StatsCache {
                 "estimated_operators": 0,
                 "updated_at": chrono::Utc::now().to_rfc3339()
             }))),
+        }
+    }
+}
+
+/// Caché del export CSV público: el cuerpo generado se conserva durante
+/// 10 minutos para que las descargas repetidas no golpeen la BBDD.
+struct ExportCache {
+    nodes_csv: ArcSwap<Option<(Instant, axum::body::Bytes)>>,
+}
+
+impl Default for ExportCache {
+    fn default() -> Self {
+        Self {
+            nodes_csv: ArcSwap::from(Arc::new(None)),
         }
     }
 }
@@ -338,6 +352,7 @@ async fn main() -> anyhow::Result<()> {
     }
 
     let stats_cache = Arc::new(StatsCache::default());
+    let export_cache = Arc::new(ExportCache::default());
     tracing::info!("Calculando las estadísticas iniciales para la caché...");
     refresh_stats_cache(&db, &stats_cache).await;
 
@@ -360,11 +375,17 @@ async fn main() -> anyhow::Result<()> {
         .route("/api/v2/clusters", get(get_clusters_v2_api))
         .route("/api/v2/node/{address}", get(find_node_v2_api))
         .route("/api/v2/history", get(get_history_v2_api))
+        .route("/api/v2/export/nodes.csv", get(export_nodes_csv_api))
+        .route(
+            "/api/v2/export/snapshots.json",
+            get(export_snapshots_json_api),
+        )
         .route("/api/v2/check", get(check_node_api))
         .route("/api/nodes/search", get(search_nodes_api))
         .layer(CorsLayer::permissive())
         .layer(axum::Extension(app_state))
         .layer(axum::Extension(stats_cache.clone()))
+        .layer(axum::Extension(export_cache))
         .fallback_service(ServeDir::new("public"));
 
     let server_host = env::var("SERVER_HOST").unwrap_or_else(|_| "0.0.0.0".to_string());
@@ -1339,6 +1360,151 @@ async fn get_history_v2_api(
     )
 }
 
+/// Escapa un campo CSV según la RFC 4180: los campos con comas, comillas o
+/// saltos de línea se entrecomillan y las comillas internas se duplican.
+fn escape_csv_field(field: &str) -> String {
+    if field.contains([',', '"', '\n', '\r']) {
+        format!("\"{}\"", field.replace('"', "\"\""))
+    } else {
+        field.to_string()
+    }
+}
+
+/// Respuesta de descarga con las cabeceras comunes de un CSV adjunto.
+fn csv_download_response(body: axum::body::Bytes) -> impl axum::response::IntoResponse {
+    let filename = format!(
+        "crawly-nodes-{}.csv",
+        chrono::Utc::now().format("%Y%m%d")
+    );
+    (
+        [
+            (
+                axum::http::header::CONTENT_TYPE,
+                "text/csv; charset=utf-8".to_string(),
+            ),
+            (
+                axum::http::header::CONTENT_DISPOSITION,
+                format!("attachment; filename=\"{}\"", filename),
+            ),
+        ],
+        body,
+    )
+}
+
+/// Export CSV público de los nodos alcanzables (`incoming = TRUE`) en
+/// /api/v2/export/nodes.csv. El cuerpo generado se cachea durante 10
+/// minutos; si la BBDD falla se devuelve un CSV solo con la cabecera.
+async fn export_nodes_csv_api(
+    axum::Extension(db): axum::Extension<Arc<db::Database>>,
+    axum::Extension(export_cache): axum::Extension<Arc<ExportCache>>,
+) -> impl axum::response::IntoResponse {
+    if let Some((generated_at, cached)) = export_cache.nodes_csv.load_full().as_ref() {
+        if generated_at.elapsed() < Duration::from_secs(10 * 60) {
+            return csv_download_response(cached.clone());
+        }
+    }
+
+    let nodes = match db.get_export_nodes().await {
+        Ok(nodes) => nodes,
+        Err(e) => {
+            tracing::error!("Fallo al obtener los nodos para el export CSV: {:?}", e);
+            Vec::new()
+        }
+    };
+
+    let mut csv = String::with_capacity(128 + nodes.len() * 128);
+    csv.push_str("address,port,network,client,version,protocol_version,services,start_height,country,asn,isp,first_seen,last_seen\n");
+
+    for node in &nodes {
+        let parsed = common::parse_user_agent(node.soft.as_deref().unwrap_or(""));
+        let services = db::parse_service_flags(node.services.as_deref()).join("|");
+        let fields = [
+            node.address.clone(),
+            node.port.map(|port| port.to_string()).unwrap_or_default(),
+            node.node_type.clone().unwrap_or_default(),
+            parsed.client,
+            parsed.version,
+            node.protocol_version
+                .map(|version| version.to_string())
+                .unwrap_or_default(),
+            services,
+            node.start_height
+                .map(|height| height.to_string())
+                .unwrap_or_default(),
+            node.country.clone().unwrap_or_default(),
+            node.asn.clone().unwrap_or_default(),
+            node.isp.clone().unwrap_or_default(),
+            node.added
+                .map(|added| added.to_rfc3339())
+                .unwrap_or_default(),
+            node.detected
+                .map(|detected| detected.to_rfc3339())
+                .unwrap_or_default(),
+        ];
+        csv.push_str(
+            &fields
+                .iter()
+                .map(|field| escape_csv_field(field))
+                .collect::<Vec<_>>()
+                .join(","),
+        );
+        csv.push('\n');
+    }
+
+    let body = axum::body::Bytes::from(csv);
+    export_cache
+        .nodes_csv
+        .store(Arc::new(Some((Instant::now(), body.clone()))));
+
+    csv_download_response(body)
+}
+
+/// Export JSON de los snapshots de red en /api/v2/export/snapshots.json:
+/// los mismos rangos que /api/v2/history (máximo 1 año) pero sin
+/// submuestrear, como `[{"t": .., "data": {..}}, ..]`.
+async fn export_snapshots_json_api(
+    Query(params): Query<ExportSnapshotsParams>,
+    axum::Extension(db): axum::Extension<Arc<db::Database>>,
+) -> impl axum::response::IntoResponse {
+    let requested = params.range.as_deref().unwrap_or("30d");
+    let range = match requested {
+        "24h" | "7d" | "30d" | "90d" | "1y" => requested.to_string(),
+        _ => "30d".to_string(),
+    };
+
+    let now = chrono::Utc::now();
+    let since = match range.as_str() {
+        "24h" => now - chrono::Duration::hours(24),
+        "30d" => now - chrono::Duration::days(30),
+        "90d" => now - chrono::Duration::days(90),
+        "1y" => now - chrono::Duration::days(365),
+        _ => now - chrono::Duration::days(7),
+    };
+
+    let snapshots = match db.get_snapshots(since).await {
+        Ok(snapshots) => snapshots,
+        Err(e) => {
+            tracing::error!(
+                "Fallo al obtener los snapshots para el export JSON: {:?}",
+                e
+            );
+            return Json(json!([]));
+        }
+    };
+
+    let points: Vec<serde_json::Value> = snapshots
+        .iter()
+        .map(|(time, data)| json!({ "t": time.to_rfc3339(), "data": data }))
+        .collect();
+
+    Json(serde_json::Value::Array(points))
+}
+
+#[derive(Deserialize)]
+struct ExportSnapshotsParams {
+    range: Option<String>,
+}
+
 #[derive(Deserialize)]
 struct HistoryParams {
     range: Option<String>,
@@ -1475,7 +1641,9 @@ fn check_client_ip(headers: &axum::http::HeaderMap, peer: std::net::SocketAddr) 
 
 #[cfg(test)]
 mod tests {
-    use super::{find_mmdb_file, node_cluster_from_cache, normalize_node_address};
+    use super::{
+        escape_csv_field, find_mmdb_file, node_cluster_from_cache, normalize_node_address,
+    };
     use std::path::PathBuf;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -1611,5 +1779,34 @@ mod tests {
             node_cluster_from_cache(&serde_json::json!({ "clusters": [] }), "1.2.3.4"),
             serde_json::Value::Null
         );
+    }
+
+    #[test]
+    fn csv_escape_leaves_plain_values_untouched() {
+        assert_eq!(escape_csv_field("8.8.8.8"), "8.8.8.8");
+        assert_eq!(escape_csv_field("Bitcoin Core"), "Bitcoin Core");
+        assert_eq!(escape_csv_field(""), "");
+        assert_eq!(escape_csv_field("2026-12-15T10:00:00+00:00"), "2026-12-15T10:00:00+00:00");
+    }
+
+    #[test]
+    fn csv_escape_quotes_commas() {
+        assert_eq!(escape_csv_field("a,b"), "\"a,b\"");
+    }
+
+    #[test]
+    fn csv_escape_doubles_inner_quotes() {
+        assert_eq!(escape_csv_field("say \"hi\""), "\"say \"\"hi\"\"\"");
+    }
+
+    #[test]
+    fn csv_escape_quotes_newlines_and_carriage_returns() {
+        assert_eq!(escape_csv_field("a\nb"), "\"a\nb\"");
+        assert_eq!(escape_csv_field("a\rb"), "\"a\rb\"");
+    }
+
+    #[test]
+    fn csv_escape_quotes_combined_separators() {
+        assert_eq!(escape_csv_field("x,y\n\"z\""), "\"x,y\n\"\"z\"\"\"");
     }
 }

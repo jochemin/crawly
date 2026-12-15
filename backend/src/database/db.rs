@@ -47,6 +47,23 @@ pub struct NodeDetail {
     pub next_attempt_time: Option<chrono::DateTime<chrono::Utc>>,
 }
 
+/// Fila del export CSV público: los datos de un nodo alcanzable tal y como
+/// se vuelcan en /api/v2/export/nodes.csv.
+pub struct ExportNode {
+    pub address: String,
+    pub port: Option<i32>,
+    pub node_type: Option<String>,
+    pub soft: Option<String>,
+    pub protocol_version: Option<i32>,
+    pub services: Option<String>,
+    pub start_height: Option<i32>,
+    pub country: Option<String>,
+    pub asn: Option<String>,
+    pub isp: Option<String>,
+    pub added: Option<chrono::DateTime<chrono::Utc>>,
+    pub detected: Option<chrono::DateTime<chrono::Utc>>,
+}
+
 /// Convierte el texto "ServiceFlags(A|B|C)" de la columna `services` en una
 /// lista de nombres de flags. Devuelve una lista vacía si el valor es nulo,
 /// "ServiceFlags(NONE)" o no tiene el formato esperado.
@@ -1287,6 +1304,41 @@ impl Database {
                     row.get::<chrono::DateTime<Utc>, _>("snapshot_time"),
                     row.get::<serde_json::Value, _>("data"),
                 )
+            })
+            .collect())
+    }
+
+    /// Nodos alcanzables (`incoming = TRUE`) para el export CSV público,
+    /// ordenados por dirección. Devuelve una lista vacía si aún no hay datos.
+    pub async fn get_export_nodes(&self) -> Result<Vec<ExportNode>> {
+        let rows = sqlx::query(
+            r#"
+            SELECT address, port, type, soft, protocol_version, services,
+                   start_height, country, asn, isp, added, detected
+            FROM bnetwork
+            WHERE incoming = TRUE
+            ORDER BY address
+            "#,
+        )
+        .fetch_all(&self.0)
+        .await
+        .context("Fallo al obtener los nodos para el export CSV")?;
+
+        Ok(rows
+            .iter()
+            .map(|row| ExportNode {
+                address: row.get("address"),
+                port: row.get("port"),
+                node_type: row.get("type"),
+                soft: row.get("soft"),
+                protocol_version: row.get("protocol_version"),
+                services: row.get("services"),
+                start_height: row.get("start_height"),
+                country: row.get("country"),
+                asn: row.get("asn"),
+                isp: row.get("isp"),
+                added: row.get("added"),
+                detected: row.get("detected"),
             })
             .collect())
     }
