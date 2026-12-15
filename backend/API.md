@@ -317,3 +317,45 @@ Errors:
 - `400 {"error": "invalid address"}` — missing/empty/malformed address or invalid port.
 - `429 {"error": "rate limit exceeded"}` — hourly per-IP limit reached.
 - `429 {"error": "busy, retry"}` — all probe slots busy; retry later.
+
+---
+
+## `GET /api/v2/nonlistening`
+
+Estimate of the non-listening node population (nodes behind NAT that only make outbound connections), derived from the inbound peers observed by the server's passive listener.
+
+No parameters. The window is the last complete UTC day: `window_end` is its closing midnight UTC, and `history` covers that day plus the 6 previous days (oldest first) for a sparkline.
+
+```json
+{
+  "window_end": "2026-12-15T00:00:00+00:00",
+  "seen_clearnet": 4210,
+  "seen_unknown": 310,
+  "crawlers": 55,
+  "tor_i2p_connections": 128,
+  "reachable_nodes": 12345,
+  "estimate": { "low": 4210, "mid": 2078898, "high": 5197245 },
+  "history": [
+    { "day": "2026-12-08", "seen_clearnet": 3980 },
+    { "day": "2026-12-09", "seen_clearnet": 4012 },
+    { "day": "2026-12-10", "seen_clearnet": 4155 },
+    { "day": "2026-12-11", "seen_clearnet": 4102 },
+    { "day": "2026-12-12", "seen_clearnet": 4301 },
+    { "day": "2026-12-13", "seen_clearnet": 4188 },
+    { "day": "2026-12-14", "seen_clearnet": 4210 }
+  ],
+  "method": "Counts the non-listening peers seen in the last complete 24 h (same IP, software and height band = one node behind a NAT) and scales them by the reachable nodes currently known, assuming each one contacts about 10 reachable peers per day (high) or 25 (mid). Rough estimate: capture-recapture with a second listening node would be more accurate."
+}
+```
+
+Field notes:
+
+- `seen_clearnet`: distinct peers in the window with `reachable = false`, `crawler = false` and IPv4/IPv6 net. A `(peer_hash, soft, start_height rounded down to a multiple of 144 blocks)` triple counts as one node: the same IP with different software or height is a different node behind one NAT.
+- `seen_unknown`: same criteria but reachability still pending (`reachable IS NULL`).
+- `crawlers`: distinct `peer_hash` values flagged as crawler in the window.
+- `tor_i2p_connections`: total connection count of `local` peers (loopback, i.e. Tor/I2P hidden-service relays).
+- `reachable_nodes`: current reachable listening nodes (the same number as `reachable` in `/api/v2/summary`).
+- `estimate`: `low` is the observed count; `high` = round(seen_clearnet × reachable_nodes / 10); `mid` = round(seen_clearnet × reachable_nodes / 25), clamped to `[low, high]`. The 10/25 divisor is the assumed average number of distinct reachable peers a non-listening node contacts per day (10 outbound slots + feelers); it is uncertain and will be replaced by capture-recapture with a second listening node.
+- `method`: short plain-English explanation of the method.
+
+When there is no data yet (fresh `inbound_peers`), the endpoint returns zeros and a seven-day history of zeros.

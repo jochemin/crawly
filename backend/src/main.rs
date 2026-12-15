@@ -57,6 +57,7 @@ struct StatsCache {
     decentralization_stats: ArcSwap<serde_json::Value>,
     cluster_stats: ArcSwap<serde_json::Value>,
     summary_stats: ArcSwap<serde_json::Value>,
+    nonlistening_stats: ArcSwap<serde_json::Value>,
 }
 
 impl Default for StatsCache {
@@ -150,6 +151,7 @@ impl Default for StatsCache {
                 "tip_height": null,
                 "updated_at": chrono::Utc::now().to_rfc3339()
             }))),
+            nonlistening_stats: ArcSwap::from(Arc::new(db::zero_nonlistening_payload())),
         }
     }
 }
@@ -195,6 +197,7 @@ async fn refresh_stats_cache(db: &db::Database, cache: &StatsCache) {
         decentralization_res,
         cluster_res,
         summary_res,
+        nonlistening_res,
     ) = tokio::join!(
         db.get_combined_stats(),
         db.get_incoming_stats_by_protocol(),
@@ -205,7 +208,8 @@ async fn refresh_stats_cache(db: &db::Database, cache: &StatsCache) {
         db.get_incoming_soft_counts(),
         db.get_decentralization_stats(),
         db.get_cluster_stats(),
-        db.get_summary_payload()
+        db.get_summary_payload(),
+        db.get_nonlistening_stats()
     );
 
     match stats_res {
@@ -348,6 +352,16 @@ async fn refresh_stats_cache(db: &db::Database, cache: &StatsCache) {
             );
         }
     }
+
+    match nonlistening_res {
+        Ok(payload) => cache.nonlistening_stats.store(Arc::new(payload)),
+        Err(e) => {
+            tracing::warn!(
+                "[Stats] Fallo al calcular nonlistening_stats; se mantiene el último valor: {}",
+                e
+            );
+        }
+    }
 }
 
 async fn run_stats_cache_task(db: db::Database, cache: Arc<StatsCache>) {
@@ -437,6 +451,7 @@ async fn main() -> anyhow::Result<()> {
         .route("/api/v2/decentralization", get(get_decentralization_v2_api))
         .route("/api/v2/clusters", get(get_clusters_v2_api))
         .route("/api/v2/summary", get(get_summary_v2_api))
+        .route("/api/v2/nonlistening", get(get_nonlistening_v2_api))
         .route("/api/v2/node/{address}", get(find_node_v2_api))
         .route("/api/v2/history", get(get_history_v2_api))
         .route("/api/v2/export/nodes.csv", get(export_nodes_csv_api))
@@ -1314,6 +1329,18 @@ async fn get_summary_v2_api(
     (
         axum::http::StatusCode::OK,
         Json(cache.summary_stats.load_full()),
+    )
+}
+
+/// Estimación de nodos no escuchantes para /api/v2/nonlistening: sirve el
+/// valor cacheado (StatsCache, refrescado cada 60 s). Con datos insuficientes
+/// devuelve ceros, nunca un error.
+async fn get_nonlistening_v2_api(
+    axum::Extension(cache): axum::Extension<Arc<StatsCache>>,
+) -> impl axum::response::IntoResponse {
+    (
+        axum::http::StatusCode::OK,
+        Json(cache.nonlistening_stats.load_full()),
     )
 }
 

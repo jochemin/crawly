@@ -2271,6 +2271,194 @@ impl Database {
             "churn_24h": churn_24h
         }))
     }
+
+    /// Payload de `/api/v2/nonlistening`: estimación de la población de nodos
+    /// que no escuchan, derivada de los pares entrantes de `inbound_peers`.
+    /// La ventana es el último día UTC completo (`window_end` es su medianoche
+    /// UTC) y `history` cubre ese día más los 6 anteriores (más antiguo
+    /// primero). Con las tablas vacías devuelve ceros.
+    pub async fn get_nonlistening_stats(&self) -> Result<serde_json::Value> {
+        let window_day = Utc::now().date_naive() - chrono::Duration::days(1);
+        let history_start = window_day - chrono::Duration::days(6);
+
+        // Bandas claras del día: mismo par, mismo software y altura
+        // redondeada hacia abajo a un múltiplo de 144 bloques = mismo nodo
+        // tras un NAT; distintos software o franjas de altura son nodos
+        // distintos (la PK de la tabla impide valores NULL en ellos).
+        let bands = sqlx::query(
+            r#"
+            SELECT
+                COUNT(*) FILTER (WHERE is_clearnet) AS seen_clearnet,
+                COUNT(*) FILTER (WHERE is_unknown) AS seen_unknown
+            FROM (
+                SELECT
+                    BOOL_OR(net IN ('ipv4', 'ipv6') AND reachable = FALSE AND crawler = FALSE) AS is_clearnet,
+                    BOOL_OR(net IN ('ipv4', 'ipv6') AND reachable IS NULL AND crawler = FALSE) AS is_unknown
+                FROM inbound_peers
+                WHERE day = $1
+                GROUP BY peer_hash, soft, (start_height / 144) * 144
+            ) bands
+            "#,
+        )
+        .bind(window_day)
+        .fetch_one(&self.0)
+        .await
+        .context("Fallo al contar las bandas de pares entrantes no escuchantes")?;
+
+        let seen_clearnet: i64 = bands
+            .try_get("seen_clearnet")
+            .with_context(|| "Fallo al leer 'seen_clearnet'")?;
+        let seen_unknown: i64 = bands
+            .try_get("seen_unknown")
+            .with_context(|| "Fallo al leer 'seen_unknown'")?;
+
+        // Crawlers del día (peer_hash distinto) y suma de conexiones de los
+        // pares 'local' (loopback, por donde llegan los servicios ocultos de
+        // Tor/I2P).
+        let extra = sqlx::query(
+            r#"
+            SELECT
+                COUNT(DISTINCT peer_hash) FILTER (WHERE crawler = TRUE) AS crawlers,
+                COALESCE(SUM(connections) FILTER (WHERE net = 'local'), 0) AS tor_i2p_connections
+            FROM inbound_peers
+            WHERE day = $1
+            "#,
+        )
+        .bind(window_day)
+        .fetch_one(&self.0)
+        .await
+        .context("Fallo al contar los crawlers y las conexiones Tor/I2P")?;
+
+        let crawlers: i64 = extra
+            .try_get("crawlers")
+            .with_context(|| "Fallo al leer 'crawlers'")?;
+        let tor_i2p_connections: i64 = extra
+            .try_get("tor_i2p_connections")
+            .with_context(|| "Fallo al leer 'tor_i2p_connections'")?;
+
+        // Nodos alcanzables: el mismo número que usa /api/v2/summary.
+        let reachable_nodes: i64 =
+            sqlx::query_scalar("SELECT COUNT(*) FROM bnetwork WHERE incoming = TRUE")
+                .fetch_one(&self.0)
+                .await
+                .context("Fallo al contar los nodos alcanzables")?;
+
+        // Sparkline: bandas claras por día de la ventana y los 6 días
+        // anteriores; los días sin datos se reportan como cero.
+        let history_rows = sqlx::query(
+            r#"
+            SELECT day, COUNT(*) AS seen_clearnet
+            FROM (
+                SELECT day,
+                    BOOL_OR(net IN ('ipv4', 'ipv6') AND reachable = FALSE AND crawler = FALSE) AS is_clearnet
+                FROM inbound_peers
+                WHERE day BETWEEN $1 AND $2
+                GROUP BY day, peer_hash, soft, (start_height / 144) * 144
+            ) bands
+            WHERE is_clearnet
+            GROUP BY day
+            "#,
+        )
+        .bind(history_start)
+        .bind(window_day)
+        .fetch_all(&self.0)
+        .await
+        .context("Fallo al calcular el historial de pares no escuchantes")?;
+
+        let mut per_day: HashMap<chrono::NaiveDate, i64> = HashMap::new();
+        for row in history_rows {
+            let day: chrono::NaiveDate = row
+                .try_get("day")
+                .with_context(|| "Fallo al leer 'day' del historial")?;
+            let seen: i64 = row
+                .try_get("seen_clearnet")
+                .with_context(|| "Fallo al leer 'seen_clearnet' del historial")?;
+            per_day.insert(day, seen);
+        }
+
+        let window_end = (window_day + chrono::Duration::days(1))
+            .and_hms_opt(0, 0, 0)
+            .expect("la medianoche UTC es una hora válida")
+            .and_utc();
+        let (low, mid, high) = estimate_nonlistening(seen_clearnet, reachable_nodes);
+
+        Ok(serde_json::json!({
+            "window_end": window_end.to_rfc3339(),
+            "seen_clearnet": seen_clearnet,
+            "seen_unknown": seen_unknown,
+            "crawlers": crawlers,
+            "tor_i2p_connections": tor_i2p_connections,
+            "reachable_nodes": reachable_nodes,
+            "estimate": { "low": low, "mid": mid, "high": high },
+            "history": nonlistening_history(window_day, &per_day),
+            "method": NONLISTENING_METHOD
+        }))
+    }
+}
+
+/// K = promedio de pares alcanzables distintos que un nodo que no escucha
+/// contacta por día (10 slots de salida + feelers). Es incierto: se
+/// sustituirá por captura-recaptura con un segundo nodo que escucha.
+/// `K_LOW` (10) da la cota alta; `K_MID` (25), la estimación media.
+const K_LOW: i64 = 10;
+const K_MID: i64 = 25;
+
+/// Explicación breve del método, incluida en el payload de
+/// `/api/v2/nonlistening`.
+const NONLISTENING_METHOD: &str = "Cuenta los pares no escuchantes vistos en las últimas 24 h completas (mismo IP, software y franja de altura = un mismo nodo tras un NAT) y los escala por los nodos alcanzables que hay ahora, suponiendo que cada uno contacta por día con unos 10 nodos alcanzables (cota alta) o 25 (media). Estimación gruesa: la captura-recaptura con un segundo nodo que escucha sería más precisa.";
+
+/// Estimación de la población de nodos que no escuchan a partir de los pares
+/// observados (`seen_clearnet`) y de los nodos alcanzables que hay ahora
+/// (`reachable_nodes`): `low` es lo observado; `high` supone que cada par
+/// observado representa un nodo que contacta con K_LOW nodos alcanzables por
+/// día; `mid`, con K_MID. `high` se acota para que sea >= `low` y `mid`
+/// queda en [low, high].
+fn estimate_nonlistening(seen_clearnet: i64, reachable_nodes: i64) -> (i64, i64, i64) {
+    let low = seen_clearnet;
+    let scaled = |k: i64| {
+        ((seen_clearnet as f64 * reachable_nodes as f64) / k as f64).round() as i64
+    };
+    let high = scaled(K_LOW).max(low);
+    let mid = scaled(K_MID).clamp(low, high);
+    (low, mid, high)
+}
+
+/// Historial de 7 días (la ventana y los 6 anteriores, más antiguo primero)
+/// con el `seen_clearnet` de cada día; los días sin datos valen cero.
+fn nonlistening_history(
+    window_day: chrono::NaiveDate,
+    per_day: &HashMap<chrono::NaiveDate, i64>,
+) -> Vec<serde_json::Value> {
+    (0..7)
+        .map(|offset| {
+            let day = window_day - chrono::Duration::days(6 - offset as i64);
+            serde_json::json!({
+                "day": day.format("%Y-%m-%d").to_string(),
+                "seen_clearnet": per_day.get(&day).copied().unwrap_or(0)
+            })
+        })
+        .collect()
+}
+
+/// Payload inicial de `/api/v2/nonlistening` (valor por defecto de la
+/// caché): la forma completa con todos los contadores a cero.
+pub fn zero_nonlistening_payload() -> serde_json::Value {
+    let window_day = Utc::now().date_naive() - chrono::Duration::days(1);
+    let window_end = (window_day + chrono::Duration::days(1))
+        .and_hms_opt(0, 0, 0)
+        .expect("la medianoche UTC es una hora válida")
+        .and_utc();
+    serde_json::json!({
+        "window_end": window_end.to_rfc3339(),
+        "seen_clearnet": 0,
+        "seen_unknown": 0,
+        "crawlers": 0,
+        "tor_i2p_connections": 0,
+        "reachable_nodes": 0,
+        "estimate": { "low": 0, "mid": 0, "high": 0 },
+        "history": nonlistening_history(window_day, &HashMap::new()),
+        "method": NONLISTENING_METHOD
+    })
 }
 
 /// Porcentaje de `part` sobre `total`, redondeado a un decimal. Devuelve 0.0
@@ -2293,7 +2481,9 @@ fn uptime_pct(ok: i64, total: i64) -> Option<f64> {
 
 #[cfg(test)]
 mod tests {
-    use super::{cluster_key, parse_service_flags, share_pct, uptime_pct, Database};
+    use super::{
+        cluster_key, estimate_nonlistening, parse_service_flags, share_pct, uptime_pct, Database,
+    };
 
     /// Clave del bloqueo advisory que serializa la creación de tablas de
     /// prueba entre las distintas pruebas del módulo.
@@ -3050,5 +3240,119 @@ mod tests {
             .execute(&db.0)
             .await
             .unwrap();
+    }
+
+    #[test]
+    fn estimate_nonlistening_scales_with_reachable_nodes() {
+        // 100 pares observados y 2500 nodos alcanzables: high = 100*2500/10
+        // y mid = 100*2500/25.
+        assert_eq!(estimate_nonlistening(100, 2500), (100, 10_000, 25_000));
+    }
+
+    #[test]
+    fn estimate_nonlistening_without_data_is_zero() {
+        assert_eq!(estimate_nonlistening(0, 0), (0, 0, 0));
+        assert_eq!(estimate_nonlistening(0, 1000), (0, 0, 0));
+        // Sin nodos alcanzables, high y mid se acotan hasta low.
+        assert_eq!(estimate_nonlistening(500, 0), (500, 500, 500));
+    }
+
+    #[test]
+    fn estimate_nonlistening_clamps_and_rounds() {
+        // Con pocos alcanzables el valor escalado queda por debajo de lo
+        // observado y todo se acota a low = mid = high.
+        assert_eq!(estimate_nonlistening(100, 10), (100, 100, 100));
+        // high >= low siempre y mid queda en [low, high].
+        let (low, mid, high) = estimate_nonlistening(7, 3);
+        assert_eq!(low, 7);
+        assert!(mid >= low && mid <= high);
+        assert!(high >= low);
+        // Redondeo al entero más cercano: 1*15/10 = 1.5 -> 2.
+        assert_eq!(estimate_nonlistening(1, 15), (1, 1, 2));
+    }
+
+    #[tokio::test]
+    async fn nonlistening_smoke_temp() {
+        let db = Database::new().await.expect("DB disponible");
+
+        // Ventana = ayer; una fila de historial se siembra 4 días antes.
+        // Las peer_hash llevan el prefijo 'smoke-nl-' y se borran al final.
+        let today = chrono::Utc::now().date_naive();
+        let window_day = today - chrono::Duration::days(1);
+        let history_day = window_day - chrono::Duration::days(4);
+
+        sqlx::query(
+            r#"
+            INSERT INTO inbound_peers (
+                day, peer_hash, net, soft, services, start_height, relay,
+                connections, first_seen, last_seen, reachable, crawler,
+                sent_getaddr, sent_inv, duration_s
+            ) VALUES
+                ($1, 'smoke-nl-a', 'ipv4', '/Satoshi:30.0.0/', '', 870000, TRUE, 1, now(), now(), FALSE, FALSE, FALSE, FALSE, 60),
+                ($1, 'smoke-nl-a', 'ipv4', '/Satoshi:30.0.0/', '', 870040, TRUE, 2, now(), now(), FALSE, FALSE, FALSE, FALSE, 60),
+                ($1, 'smoke-nl-a', 'ipv4', '/Satoshi:29.0.0/', '', 870000, TRUE, 1, now(), now(), FALSE, FALSE, FALSE, FALSE, 60),
+                ($1, 'smoke-nl-b', 'ipv4', '/Satoshi:30.0.0/', '', 870000, TRUE, 1, now(), now(), NULL, FALSE, FALSE, FALSE, 60),
+                ($1, 'smoke-nl-c', 'ipv4', '/Satoshi:30.0.0/', '', 870000, TRUE, 1, now(), now(), TRUE, FALSE, FALSE, FALSE, 60),
+                ($1, 'smoke-nl-d', 'ipv4', '/Satoshi:30.0.0/', '', 870000, TRUE, 1, now(), now(), FALSE, TRUE, FALSE, FALSE, 60),
+                ($1, 'smoke-nl-tor', 'local', '/Satoshi:30.0.0/', '', 870000, TRUE, 7, now(), now(), NULL, FALSE, FALSE, FALSE, 60),
+                ($1, 'smoke-nl-e', 'ipv6', '/Satoshi:30.0.0/', '', 870000, TRUE, 1, now(), now(), FALSE, FALSE, FALSE, FALSE, 60),
+                ($2, 'smoke-nl-a', 'ipv4', '/Satoshi:30.0.0/', '', 870000, TRUE, 1, now(), now(), FALSE, FALSE, FALSE, FALSE, 60)
+            "#,
+        )
+        .bind(window_day)
+        .bind(history_day)
+        .execute(&db.0)
+        .await
+        .expect("siembra de prueba de nonlistening");
+
+        let payload = db.get_nonlistening_stats().await.expect("payload de nonlistening");
+
+        // smoke-nl-a con alturas 870000 y 870040 cae en la misma franja de
+        // 144 bloques (mismo nodo); el soft distinto y la franja ipv6 son
+        // nodos nuevos; la alcanzable y la crawler no cuentan.
+        assert_eq!(payload["seen_clearnet"].as_i64(), Some(3));
+        assert_eq!(payload["seen_unknown"].as_i64(), Some(1));
+        assert_eq!(payload["crawlers"].as_i64(), Some(1));
+        assert_eq!(payload["tor_i2p_connections"].as_i64(), Some(7));
+
+        // window_end: medianoche UTC de hoy (cierre de la ventana).
+        let expected_window_end = today
+            .and_hms_opt(0, 0, 0)
+            .expect("la medianoche UTC es una hora válida")
+            .and_utc()
+            .to_rfc3339();
+        assert_eq!(payload["window_end"].as_str(), Some(expected_window_end.as_str()));
+
+        // La estimación debe coincidir con la función pura sobre los mismos
+        // contadores.
+        let reachable = payload["reachable_nodes"].as_i64().expect("reachable_nodes");
+        let (low, mid, high) = estimate_nonlistening(3, reachable);
+        assert_eq!(payload["estimate"]["low"].as_i64(), Some(low));
+        assert_eq!(payload["estimate"]["mid"].as_i64(), Some(mid));
+        assert_eq!(payload["estimate"]["high"].as_i64(), Some(high));
+
+        // Historial de 7 días con los valores sembrados en sus días.
+        let history = payload["history"].as_array().expect("history");
+        assert_eq!(history.len(), 7);
+        let seen_on = |day: chrono::NaiveDate| -> i64 {
+            let day_str = day.format("%Y-%m-%d").to_string();
+            history
+                .iter()
+                .find(|entry| entry["day"].as_str() == Some(day_str.as_str()))
+                .and_then(|entry| entry["seen_clearnet"].as_i64())
+                .expect("día del historial")
+        };
+        assert_eq!(seen_on(window_day), 3);
+        assert_eq!(seen_on(history_day), 1);
+
+        assert_eq!(
+            payload["method"].as_str(),
+            Some(super::NONLISTENING_METHOD)
+        );
+
+        sqlx::query("DELETE FROM inbound_peers WHERE peer_hash LIKE 'smoke-nl-%'")
+            .execute(&db.0)
+            .await
+            .expect("limpieza de prueba de nonlistening");
     }
 }
