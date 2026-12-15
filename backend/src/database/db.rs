@@ -1692,6 +1692,162 @@ impl Database {
             "software": software
         }))
     }
+
+    /// Construye el payload JSON de /api/v2/decentralization. La base de
+    /// países, ASN, Nakamoto e HHI son los nodos clearnet entrantes con país
+    /// y ASN válidos; el ASN '0' se excluye porque se escribe cuando falla la
+    /// búsqueda de ASN. `reachable` y `anonymous_share` cubren todos los
+    /// nodos entrantes, incluido el tráfico onion/i2p. Con la tabla vacía
+    /// devuelve ceros y listas vacías, nunca un error.
+    pub async fn get_decentralization_stats(&self) -> Result<serde_json::Value> {
+        // Conteos generales en una pasada.
+        let counts = sqlx::query(
+            r#"
+            SELECT
+                COUNT(*) FILTER (WHERE incoming = TRUE AND type IN ('ipv4', 'ipv6')
+                                 AND country IS NOT NULL AND country <> ''
+                                 AND asn IS NOT NULL AND asn <> '' AND asn <> '0') AS geolocated,
+                COUNT(*) FILTER (WHERE incoming = TRUE) AS reachable,
+                COUNT(*) FILTER (WHERE incoming = TRUE
+                                 AND type IN ('onionv2', 'onionv3', 'i2p', 'cjdns', 'yggdrasil')) AS anonymous
+            FROM bnetwork
+            "#,
+        )
+        .fetch_one(&self.0)
+        .await
+        .context("Fallo al construir las estadísticas de descentralización (conteos)")?;
+
+        let get_count = |name: &str| -> Result<i64> {
+            counts
+                .try_get::<i64, _>(name)
+                .with_context(|| {
+                    format!("Fallo al leer '{}' en las estadísticas de descentralización", name)
+                })
+        };
+        let geolocated = get_count("geolocated")?;
+        let reachable = get_count("reachable")?;
+        let anonymous = get_count("anonymous")?;
+
+        // Países de la base geolocalizada: todos, ordenados por nº de nodos.
+        let country_rows = sqlx::query(
+            r#"
+            SELECT country, COUNT(*) AS nodes
+            FROM bnetwork
+            WHERE incoming = TRUE AND type IN ('ipv4', 'ipv6')
+              AND country IS NOT NULL AND country <> ''
+              AND asn IS NOT NULL AND asn <> '' AND asn <> '0'
+            GROUP BY country
+            ORDER BY COUNT(*) DESC, country ASC
+            "#,
+        )
+        .fetch_all(&self.0)
+        .await
+        .context("Fallo al construir las estadísticas de descentralización (países)")?;
+
+        let mut countries: Vec<(String, i64)> = Vec::new();
+        for row in country_rows {
+            let country: String = row
+                .try_get("country")
+                .context("Fallo al leer el país en las estadísticas de descentralización")?;
+            let nodes: i64 = row
+                .try_get("nodes")
+                .context("Fallo al leer los nodos por país en las estadísticas de descentralización")?;
+            countries.push((country, nodes));
+        }
+
+        // ASN con su ISP mayoritario (modo), para Nakamoto, HHI y el top 30.
+        let asn_rows = sqlx::query(
+            r#"
+            WITH grouped AS (
+                SELECT asn, COUNT(*) AS nodes
+                FROM bnetwork
+                WHERE incoming = TRUE AND type IN ('ipv4', 'ipv6')
+                  AND country IS NOT NULL AND country <> ''
+                  AND asn IS NOT NULL AND asn <> '' AND asn <> '0'
+                GROUP BY asn
+            ),
+            isp_ranked AS (
+                SELECT asn, isp,
+                    ROW_NUMBER() OVER (PARTITION BY asn ORDER BY COUNT(*) DESC, isp ASC) AS rn
+                FROM bnetwork
+                WHERE incoming = TRUE AND type IN ('ipv4', 'ipv6')
+                  AND country IS NOT NULL AND country <> ''
+                  AND asn IS NOT NULL AND asn <> '' AND asn <> '0'
+                GROUP BY asn, isp
+            )
+            SELECT g.asn, COALESCE(m.isp, '') AS isp, g.nodes
+            FROM grouped g
+            JOIN isp_ranked m ON g.asn = m.asn AND m.rn = 1
+            ORDER BY g.nodes DESC, g.asn ASC
+            "#,
+        )
+        .fetch_all(&self.0)
+        .await
+        .context("Fallo al construir las estadísticas de descentralización (ASN)")?;
+
+        let mut asns: Vec<(String, String, i64)> = Vec::new();
+        for row in asn_rows {
+            let asn: String = row
+                .try_get("asn")
+                .context("Fallo al leer el ASN en las estadísticas de descentralización")?;
+            let isp: String = row
+                .try_get("isp")
+                .context("Fallo al leer el ISP en las estadísticas de descentralización")?;
+            let nodes: i64 = row
+                .try_get("nodes")
+                .context("Fallo al leer los nodos por ASN en las estadísticas de descentralización")?;
+            asns.push((asn, isp, nodes));
+        }
+
+        let country_counts: Vec<i64> = countries.iter().map(|(_, nodes)| *nodes).collect();
+        let asn_counts: Vec<i64> = asns.iter().map(|(_, _, nodes)| *nodes).collect();
+
+        let countries_json: Vec<serde_json::Value> = countries
+            .iter()
+            .map(|(country, nodes)| {
+                serde_json::json!({
+                    "country": country,
+                    "nodes": nodes,
+                    "share": share_pct(*nodes, geolocated)
+                })
+            })
+            .collect();
+
+        let providers_json: Vec<serde_json::Value> = asns
+            .iter()
+            .take(30)
+            .map(|(asn, isp, nodes)| {
+                serde_json::json!({
+                    "asn": asn,
+                    "isp": isp,
+                    "nodes": nodes,
+                    "share": share_pct(*nodes, geolocated),
+                    "hosting": crate::common::is_hosting_asn(asn)
+                })
+            })
+            .collect();
+
+        let hosting_nodes: i64 = asns
+            .iter()
+            .filter(|(asn, _, _)| crate::common::is_hosting_asn(asn))
+            .map(|(_, _, nodes)| *nodes)
+            .sum();
+        let hosting_share = share_pct(hosting_nodes, geolocated);
+        let residential_share = ((100.0 - hosting_share) * 10.0).round() / 10.0;
+
+        Ok(serde_json::json!({
+            "geolocated": geolocated,
+            "reachable": reachable,
+            "anonymous_share": share_pct(anonymous, reachable),
+            "countries": countries_json,
+            "providers": providers_json,
+            "nakamoto_country": crate::common::nakamoto_index(&country_counts, geolocated),
+            "nakamoto_asn": crate::common::nakamoto_index(&asn_counts, geolocated),
+            "hhi_asn": crate::common::hhi_index(&asn_counts, geolocated),
+            "hosting_share": hosting_share,
+            "residential_share": residential_share
+        }))
+    }
 }
 
 /// Porcentaje de `part` sobre `total`, redondeado a un decimal. Devuelve 0.0

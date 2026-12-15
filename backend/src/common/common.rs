@@ -777,3 +777,120 @@ mod software_tests {
         assert_eq!(payload["versions"].as_array().unwrap().len(), 25);
     }
 }
+
+/// ASNs conocidos de proveedores de hosting/nube. Se usa para calcular qué
+/// parte de los nodos geolocalizados está alojada en infraestructura
+/// centralizada (frente a nodos residenciales).
+pub const HOSTING_ASNS: &[&str] = &[
+    "24940", "213230", "16276", "16509", "14618", "396982", "15169", "14061", "8075", "63949",
+    "51167", "20473", "31898", "45102", "132203", "12876", "197540", "47583", "8560", "60781",
+    "16265", "40021", "202425", "9009", "36352", "53667", "136907", "7224", "62567", "54825",
+    "19318", "211252", "210558", "29802", "46606", "26496",
+];
+
+/// `true` si el ASN (texto decimal, p. ej. "16509") pertenece a un proveedor
+/// de hosting/nube conocido.
+pub fn is_hosting_asn(asn: &str) -> bool {
+    HOSTING_ASNS.contains(&asn)
+}
+
+/// Coeficiente de Nakamoto sobre una distribución de conteos: el mínimo
+/// número de grupos cuya suma supera estrictamente el 50% de `total`. La
+/// comparación se hace con enteros (2 * suma > total) para evitar errores de
+/// coma flotante. Devuelve `None` si no hay conteos o ninguno alcanza la
+/// mayoría estricta.
+pub fn nakamoto_index(counts: &[i64], total: i64) -> Option<i64> {
+    if total <= 0 {
+        return None;
+    }
+    let mut sorted: Vec<i64> = counts.to_vec();
+    sorted.sort_unstable_by(|a, b| b.cmp(a));
+    let mut cumulative: i64 = 0;
+    for (index, count) in sorted.iter().enumerate() {
+        cumulative += count;
+        if 2 * cumulative > total {
+            return Some(index as i64 + 1);
+        }
+    }
+    None
+}
+
+/// Índice de Herfindahl-Hirschman de la distribución `counts` sobre `total`:
+/// suma de los cuadrados de las cuotas (0-1), redondeado a 3 decimales.
+/// Devuelve 0.0 si no hay base sobre la que dividir.
+pub fn hhi_index(counts: &[i64], total: i64) -> f64 {
+    if total <= 0 {
+        return 0.0;
+    }
+    let total = total as f64;
+    let sum: f64 = counts
+        .iter()
+        .map(|count| {
+            let share = *count as f64 / total;
+            share * share
+        })
+        .sum();
+    (sum * 1000.0).round() / 1000.0
+}
+
+#[cfg(test)]
+mod decentralization_tests {
+    use super::{hhi_index, is_hosting_asn, nakamoto_index, HOSTING_ASNS};
+
+    #[test]
+    fn hosting_asn_known_providers() {
+        assert!(is_hosting_asn("16509")); // AWS
+        assert!(is_hosting_asn("24940")); // Hetzner
+        assert!(is_hosting_asn("26496")); // GoDaddy
+        assert!(is_hosting_asn("396982")); // Google Cloud
+        assert!(!is_hosting_asn("3237")); // ASN residencial de ejemplo
+        assert!(!is_hosting_asn("0")); // fallo de búsqueda de ASN
+        assert!(!is_hosting_asn(""));
+        assert!(!is_hosting_asn("AS16509"));
+    }
+
+    #[test]
+    fn hosting_asn_list_is_complete() {
+        // 36 ASNs listados en la especificación de la tarea.
+        assert_eq!(HOSTING_ASNS.len(), 36);
+        let mut sorted: Vec<&str> = HOSTING_ASNS.to_vec();
+        sorted.sort_unstable();
+        sorted.dedup();
+        assert_eq!(sorted.len(), HOSTING_ASNS.len());
+    }
+
+    #[test]
+    fn nakamoto_needs_strict_majority() {
+        // El primer grupo ya supera el 50%.
+        assert_eq!(nakamoto_index(&[6, 3, 1], 10), Some(1));
+        // Exactamente el 50% no basta: hacen falta dos grupos (60%).
+        assert_eq!(nakamoto_index(&[5, 5], 10), Some(2));
+        assert_eq!(nakamoto_index(&[5, 4, 1], 10), Some(2));
+        // El orden de entrada no importa.
+        assert_eq!(nakamoto_index(&[1, 6, 3], 10), Some(1));
+        // Cinco grupos iguales de 20: 3 grupos suman 60 > 50.
+        assert_eq!(nakamoto_index(&[20; 5], 100), Some(3));
+        // Sin mayoría posible o sin datos.
+        assert_eq!(nakamoto_index(&[5], 10), None); // 50% exacto no supera
+        // La suma de los conteos no llega al 50% del total.
+        assert_eq!(nakamoto_index(&[4, 3, 2, 1], 21), None);
+        assert_eq!(nakamoto_index(&[], 10), None);
+        assert_eq!(nakamoto_index(&[1], 0), None);
+        assert_eq!(nakamoto_index(&[], 0), None);
+    }
+
+    #[test]
+    fn hhi_is_sum_of_squared_shares() {
+        // Concentración total: un único grupo con el 100%.
+        assert_eq!(hhi_index(&[100], 100), 1.0);
+        // Dos grupos iguales: 2 * 0.5^2 = 0.5.
+        assert_eq!(hhi_index(&[50, 50], 100), 0.5);
+        // Diez grupos iguales: 10 * 0.1^2 = 0.1.
+        assert_eq!(hhi_index(&[10; 10], 100), 0.1);
+        // Redondeo a 3 decimales: 3 grupos de un tercio -> 0.333.
+        assert_eq!(hhi_index(&[1, 1, 1], 3), 0.333);
+        // Sin datos o sin base.
+        assert_eq!(hhi_index(&[], 10), 0.0);
+        assert_eq!(hhi_index(&[5], 0), 0.0);
+    }
+}

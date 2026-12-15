@@ -48,6 +48,7 @@ struct StatsCache {
     provider_stats: ArcSwap<serde_json::Value>,
     health_stats: ArcSwap<serde_json::Value>,
     software_stats: ArcSwap<serde_json::Value>,
+    decentralization_stats: ArcSwap<serde_json::Value>,
 }
 
 impl Default for StatsCache {
@@ -100,6 +101,19 @@ impl Default for StatsCache {
                 "core_eol_share": 0.0,
                 "updated_at": chrono::Utc::now().to_rfc3339()
             }))),
+            decentralization_stats: ArcSwap::from(Arc::new(json!({
+                "geolocated": 0,
+                "reachable": 0,
+                "anonymous_share": 0.0,
+                "countries": [],
+                "providers": [],
+                "nakamoto_country": null,
+                "nakamoto_asn": null,
+                "hhi_asn": 0.0,
+                "hosting_share": 0.0,
+                "residential_share": 100.0,
+                "updated_at": chrono::Utc::now().to_rfc3339()
+            }))),
         }
     }
 }
@@ -120,15 +134,23 @@ fn zero_stats() -> Stats {
 }
 
 async fn refresh_stats_cache(db: &db::Database, cache: &StatsCache) {
-    let (stats_res, incoming_res, country_res, provider_res, health_res, software_res) =
-        tokio::join!(
-            db.get_combined_stats(),
-            db.get_incoming_stats_by_protocol(),
-            db.get_country_stats(),
-            db.get_provider_stats(),
-            db.get_network_health_stats(),
-            db.get_incoming_soft_counts()
-        );
+    let (
+        stats_res,
+        incoming_res,
+        country_res,
+        provider_res,
+        health_res,
+        software_res,
+        decentralization_res,
+    ) = tokio::join!(
+        db.get_combined_stats(),
+        db.get_incoming_stats_by_protocol(),
+        db.get_country_stats(),
+        db.get_provider_stats(),
+        db.get_network_health_stats(),
+        db.get_incoming_soft_counts(),
+        db.get_decentralization_stats()
+    );
 
     match stats_res {
         Ok(stats) => {
@@ -206,6 +228,19 @@ async fn refresh_stats_cache(db: &db::Database, cache: &StatsCache) {
         Err(e) => {
             tracing::warn!(
                 "[Stats] Fallo al calcular software_stats; se mantiene el último valor: {}",
+                e
+            );
+        }
+    }
+
+    match decentralization_res {
+        Ok(mut payload) => {
+            payload["updated_at"] = json!(chrono::Utc::now().to_rfc3339());
+            cache.decentralization_stats.store(Arc::new(payload));
+        }
+        Err(e) => {
+            tracing::warn!(
+                "[Stats] Fallo al calcular decentralization_stats; se mantiene el último valor: {}",
                 e
             );
         }
@@ -294,6 +329,7 @@ async fn main() -> anyhow::Result<()> {
         .route("/api/stats/providers", get(get_providers_api))
         .route("/api/stats/health", get(get_health_api))
         .route("/api/v2/software", get(get_software_v2_api))
+        .route("/api/v2/decentralization", get(get_decentralization_v2_api))
         .route("/api/nodes/search", get(search_nodes_api))
         .layer(CorsLayer::permissive())
         .layer(axum::Extension(app_state))
@@ -1072,6 +1108,15 @@ async fn get_software_v2_api(
     (
         axum::http::StatusCode::OK,
         Json(cache.software_stats.load_full()),
+    )
+}
+
+async fn get_decentralization_v2_api(
+    axum::Extension(cache): axum::Extension<Arc<StatsCache>>,
+) -> impl axum::response::IntoResponse {
+    (
+        axum::http::StatusCode::OK,
+        Json(cache.decentralization_stats.load_full()),
     )
 }
 
