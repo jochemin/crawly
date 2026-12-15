@@ -774,6 +774,35 @@ impl Database {
                 .collect::<Vec<_>>()
         }))
     }
+
+    /// Conteos extra que /api/v2/features añade al payload de
+    /// /api/stats/health sin duplicar su SQL: nodos entrantes con el flag
+    /// NETWORK_LIMITED (misma definición que network_snapshots) y nodos
+    /// entrantes que anunciaron `relay = false` (solo bloques; `NULL` es
+    /// desconocido y no cuenta). Devuelve `(network_limited, relay_false)`.
+    pub async fn get_feature_extra_counts(&self) -> Result<(i64, i64)> {
+        let counts = sqlx::query(
+            r#"
+            SELECT
+                COUNT(*) FILTER (WHERE b.services ~ 'NETWORK_LIMITED\||NETWORK_LIMITED\)') AS network_limited,
+                COUNT(*) FILTER (WHERE b.relay = FALSE) AS relay_false
+            FROM bnetwork b
+            WHERE b.incoming = TRUE
+            "#,
+        )
+        .fetch_one(&self.0)
+        .await
+        .context("Fallo al obtener los conteos extra de /api/v2/features")?;
+
+        let network_limited: i64 = counts
+            .try_get("network_limited")
+            .context("Fallo al leer 'network_limited' de los conteos extra")?;
+        let relay_false: i64 = counts
+            .try_get("relay_false")
+            .context("Fallo al leer 'relay_false' de los conteos extra")?;
+
+        Ok((network_limited, relay_false))
+    }
     pub async fn get_recent_nodes(&self, limit: i64, offset: i64) -> Result<Vec<NodeInfo>> {
         let records = sqlx::query!(
             "SELECT address, soft, country, city, isp, detected, added, incoming
@@ -2582,6 +2611,59 @@ mod tests {
             .await
             .unwrap();
         sqlx::query("DELETE FROM network_snapshots WHERE data ? 'smoke37'")
+            .execute(&db.0)
+            .await
+            .unwrap();
+    }
+
+    #[tokio::test]
+    async fn feature_extra_counts_smoke_temp() {
+        let db = Database::new().await.expect("DB disponible");
+
+        let addr_limited = "smoke-test-node-38a";
+        let addr_plain = "smoke-test-node-38b";
+        let addr_outgoing = "smoke-test-node-38c";
+        sqlx::query("DELETE FROM bnetwork WHERE address LIKE 'smoke-test-node-38%'")
+            .execute(&db.0)
+            .await
+            .unwrap();
+
+        // Entrante con NETWORK_LIMITED y relay = false: cuenta en ambos conteos.
+        sqlx::query(
+            "INSERT INTO bnetwork (address, incoming, type, services, relay)
+             VALUES ($1, TRUE, 'ipv4', 'ServiceFlags(NETWORK_LIMITED)', FALSE)",
+        )
+        .bind(addr_limited)
+        .execute(&db.0)
+        .await
+        .unwrap();
+        // Entrante sin NETWORK_LIMITED ni relay: no cuenta.
+        sqlx::query(
+            "INSERT INTO bnetwork (address, incoming, type, services)
+             VALUES ($1, TRUE, 'ipv4', 'ServiceFlags(NETWORK)')",
+        )
+        .bind(addr_plain)
+        .execute(&db.0)
+        .await
+        .unwrap();
+        // Saliente con NETWORK_LIMITED y relay = false: no cuenta (no entrante).
+        sqlx::query(
+            "INSERT INTO bnetwork (address, incoming, type, services, relay)
+             VALUES ($1, FALSE, 'ipv4', 'ServiceFlags(NETWORK_LIMITED)', FALSE)",
+        )
+        .bind(addr_outgoing)
+        .execute(&db.0)
+        .await
+        .unwrap();
+
+        let (network_limited, relay_false) = db
+            .get_feature_extra_counts()
+            .await
+            .expect("conteos extra de features");
+        assert!(network_limited >= 1);
+        assert!(relay_false >= 1);
+
+        sqlx::query("DELETE FROM bnetwork WHERE address LIKE 'smoke-test-node-38%'")
             .execute(&db.0)
             .await
             .unwrap();

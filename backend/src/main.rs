@@ -50,6 +50,7 @@ struct StatsCache {
     country_stats: ArcSwap<serde_json::Value>,
     provider_stats: ArcSwap<serde_json::Value>,
     health_stats: ArcSwap<serde_json::Value>,
+    features_extra: ArcSwap<serde_json::Value>,
     software_stats: ArcSwap<serde_json::Value>,
     decentralization_stats: ArcSwap<serde_json::Value>,
     cluster_stats: ArcSwap<serde_json::Value>,
@@ -94,6 +95,10 @@ impl Default for StatsCache {
                     "ahead_or_invalid": 0
                 },
                 "protocol_versions": []
+            }))),
+            features_extra: ArcSwap::from(Arc::new(json!({
+                "network_limited": 0,
+                "relay_false": 0
             }))),
             software_stats: ArcSwap::from(Arc::new(json!({
                 "reachable": 0,
@@ -166,6 +171,7 @@ async fn refresh_stats_cache(db: &db::Database, cache: &StatsCache) {
         country_res,
         provider_res,
         health_res,
+        features_extra_res,
         software_res,
         decentralization_res,
         cluster_res,
@@ -175,6 +181,7 @@ async fn refresh_stats_cache(db: &db::Database, cache: &StatsCache) {
         db.get_country_stats(),
         db.get_provider_stats(),
         db.get_network_health_stats(),
+        db.get_feature_extra_counts(),
         db.get_incoming_soft_counts(),
         db.get_decentralization_stats(),
         db.get_cluster_stats()
@@ -242,6 +249,19 @@ async fn refresh_stats_cache(db: &db::Database, cache: &StatsCache) {
         Err(e) => {
             tracing::warn!(
                 "[Stats] Fallo al calcular health_stats; se mantiene el último valor: {}",
+                e
+            );
+        }
+    }
+
+    match features_extra_res {
+        Ok((network_limited, relay_false)) => cache.features_extra.store(Arc::new(json!({
+            "network_limited": network_limited,
+            "relay_false": relay_false
+        }))),
+        Err(e) => {
+            tracing::warn!(
+                "[Stats] Fallo al calcular features_extra; se mantiene el último valor: {}",
                 e
             );
         }
@@ -370,6 +390,7 @@ async fn main() -> anyhow::Result<()> {
         .route("/api/stats/countries", get(get_countries_api))
         .route("/api/stats/providers", get(get_providers_api))
         .route("/api/stats/health", get(get_health_api))
+        .route("/api/v2/features", get(get_features_v2_api))
         .route("/api/v2/software", get(get_software_v2_api))
         .route("/api/v2/decentralization", get(get_decentralization_v2_api))
         .route("/api/v2/clusters", get(get_clusters_v2_api))
@@ -1159,6 +1180,55 @@ async fn get_health_api(
     )
 }
 
+/// Combina el payload cacheado de /api/stats/health con los conteos extra de
+/// /api/v2/features: añade `network_limited` dentro de `services` y un
+/// contador `relay_false` de nivel superior, sin modificar el valor de salud
+/// cacheado. Función pura: no consulta la caché ni la BBDD.
+fn merge_features_payload(
+    health: &serde_json::Value,
+    extra: &serde_json::Value,
+) -> serde_json::Value {
+    let network_limited = extra
+        .get("network_limited")
+        .and_then(serde_json::Value::as_i64)
+        .unwrap_or(0);
+    let relay_false = extra
+        .get("relay_false")
+        .and_then(serde_json::Value::as_i64)
+        .unwrap_or(0);
+
+    let mut payload = if health.is_object() {
+        health.clone()
+    } else {
+        json!({})
+    };
+    let map = payload
+        .as_object_mut()
+        .expect("el payload de features siempre es un objeto");
+    let services = map
+        .entry("services".to_string())
+        .or_insert_with(|| json!({}));
+    if let Some(services) = services.as_object_mut() {
+        services.insert("network_limited".to_string(), json!(network_limited));
+    }
+    map.insert("relay_false".to_string(), json!(relay_false));
+    payload
+}
+
+/// /api/v2/features: los mismos datos que /api/stats/health reutilizando el
+/// valor cacheado (sin duplicar el SQL de salud) más dos conteos extra:
+/// `services.network_limited` y `relay_false` (nodos entrantes que
+/// anunciaron `relay = false`, nodos solo de bloques).
+async fn get_features_v2_api(
+    axum::Extension(cache): axum::Extension<Arc<StatsCache>>,
+) -> impl axum::response::IntoResponse {
+    let payload = merge_features_payload(
+        &cache.health_stats.load_full(),
+        &cache.features_extra.load_full(),
+    );
+    (axum::http::StatusCode::OK, Json(payload))
+}
+
 async fn get_software_v2_api(
     axum::Extension(cache): axum::Extension<Arc<StatsCache>>,
 ) -> impl axum::response::IntoResponse {
@@ -1642,8 +1712,10 @@ fn check_client_ip(headers: &axum::http::HeaderMap, peer: std::net::SocketAddr) 
 #[cfg(test)]
 mod tests {
     use super::{
-        escape_csv_field, find_mmdb_file, node_cluster_from_cache, normalize_node_address,
+        escape_csv_field, find_mmdb_file, merge_features_payload, node_cluster_from_cache,
+        normalize_node_address,
     };
+    use serde_json::json;
     use std::path::PathBuf;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -1808,5 +1880,55 @@ mod tests {
     #[test]
     fn csv_escape_quotes_combined_separators() {
         assert_eq!(escape_csv_field("x,y\n\"z\""), "\"x,y\n\"\"z\"\"\"");
+    }
+
+    #[test]
+    fn features_merge_adds_counts_and_keeps_health_payload() {
+        let health = serde_json::json!({
+            "listening_nodes": 10,
+            "services": { "full_archive": 5, "pruned": 1 },
+            "tip_height": 900000
+        });
+        let extra = serde_json::json!({ "network_limited": 3, "relay_false": 2 });
+
+        let merged = merge_features_payload(&health, &extra);
+
+        assert_eq!(merged["services"]["network_limited"], json!(3));
+        assert_eq!(merged["relay_false"], json!(2));
+        // El resto del payload de salud se conserva intacto.
+        assert_eq!(merged["listening_nodes"], json!(10));
+        assert_eq!(merged["services"]["full_archive"], json!(5));
+        assert_eq!(merged["services"]["pruned"], json!(1));
+        assert_eq!(merged["tip_height"], json!(900000));
+        // El valor de salud original no se modifica.
+        assert!(health["services"].get("network_limited").is_none());
+        assert!(health.get("relay_false").is_none());
+    }
+
+    #[test]
+    fn features_merge_tolerates_missing_or_invalid_extra_values() {
+        let health = serde_json::json!({ "services": {} });
+
+        let merged = merge_features_payload(&health, &serde_json::json!({}));
+        assert_eq!(merged["services"]["network_limited"], json!(0));
+        assert_eq!(merged["relay_false"], json!(0));
+
+        let merged = merge_features_payload(
+            &health,
+            &serde_json::json!({ "network_limited": "no-es-un-numero", "relay_false": null }),
+        );
+        assert_eq!(merged["services"]["network_limited"], json!(0));
+        assert_eq!(merged["relay_false"], json!(0));
+    }
+
+    #[test]
+    fn features_merge_handles_health_without_services_object() {
+        let merged = merge_features_payload(
+            &serde_json::json!({ "listening_nodes": 0 }),
+            &serde_json::json!({ "network_limited": 1, "relay_false": 2 }),
+        );
+        assert_eq!(merged["services"], json!({ "network_limited": 1 }));
+        assert_eq!(merged["relay_false"], json!(2));
+        assert_eq!(merged["listening_nodes"], json!(0));
     }
 }
