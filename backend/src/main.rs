@@ -49,6 +49,7 @@ struct StatsCache {
     health_stats: ArcSwap<serde_json::Value>,
     software_stats: ArcSwap<serde_json::Value>,
     decentralization_stats: ArcSwap<serde_json::Value>,
+    cluster_stats: ArcSwap<serde_json::Value>,
 }
 
 impl Default for StatsCache {
@@ -114,6 +115,14 @@ impl Default for StatsCache {
                 "residential_share": 100.0,
                 "updated_at": chrono::Utc::now().to_rfc3339()
             }))),
+            cluster_stats: ArcSwap::from(Arc::new(json!({
+                "clusters": [],
+                "nodes_in_clusters": 0,
+                "cluster_count": 0,
+                "reachable": 0,
+                "estimated_operators": 0,
+                "updated_at": chrono::Utc::now().to_rfc3339()
+            }))),
         }
     }
 }
@@ -142,6 +151,7 @@ async fn refresh_stats_cache(db: &db::Database, cache: &StatsCache) {
         health_res,
         software_res,
         decentralization_res,
+        cluster_res,
     ) = tokio::join!(
         db.get_combined_stats(),
         db.get_incoming_stats_by_protocol(),
@@ -149,7 +159,8 @@ async fn refresh_stats_cache(db: &db::Database, cache: &StatsCache) {
         db.get_provider_stats(),
         db.get_network_health_stats(),
         db.get_incoming_soft_counts(),
-        db.get_decentralization_stats()
+        db.get_decentralization_stats(),
+        db.get_cluster_stats()
     );
 
     match stats_res {
@@ -245,6 +256,19 @@ async fn refresh_stats_cache(db: &db::Database, cache: &StatsCache) {
             );
         }
     }
+
+    match cluster_res {
+        Ok(mut payload) => {
+            payload["updated_at"] = json!(chrono::Utc::now().to_rfc3339());
+            cache.cluster_stats.store(Arc::new(payload));
+        }
+        Err(e) => {
+            tracing::warn!(
+                "[Stats] Fallo al calcular cluster_stats; se mantiene el último valor: {}",
+                e
+            );
+        }
+    }
 }
 
 async fn run_stats_cache_task(db: db::Database, cache: Arc<StatsCache>) {
@@ -330,6 +354,7 @@ async fn main() -> anyhow::Result<()> {
         .route("/api/stats/health", get(get_health_api))
         .route("/api/v2/software", get(get_software_v2_api))
         .route("/api/v2/decentralization", get(get_decentralization_v2_api))
+        .route("/api/v2/clusters", get(get_clusters_v2_api))
         .route("/api/nodes/search", get(search_nodes_api))
         .layer(CorsLayer::permissive())
         .layer(axum::Extension(app_state))
@@ -1117,6 +1142,15 @@ async fn get_decentralization_v2_api(
     (
         axum::http::StatusCode::OK,
         Json(cache.decentralization_stats.load_full()),
+    )
+}
+
+async fn get_clusters_v2_api(
+    axum::Extension(cache): axum::Extension<Arc<StatsCache>>,
+) -> impl axum::response::IntoResponse {
+    (
+        axum::http::StatusCode::OK,
+        Json(cache.cluster_stats.load_full()),
     )
 }
 

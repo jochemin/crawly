@@ -4,6 +4,7 @@ use rand::Rng;
 use serde::{Deserialize, Serialize};
 use sqlx::postgres::PgPoolOptions;
 use sqlx::Row;
+use std::collections::HashMap;
 use std::net::{IpAddr, SocketAddr};
 use std::time::Duration;
 
@@ -49,7 +50,7 @@ pub struct NodeDetail {
 /// Convierte el texto "ServiceFlags(A|B|C)" de la columna `services` en una
 /// lista de nombres de flags. Devuelve una lista vacía si el valor es nulo,
 /// "ServiceFlags(NONE)" o no tiene el formato esperado.
-fn parse_service_flags(services: Option<&str>) -> Vec<String> {
+pub(crate) fn parse_service_flags(services: Option<&str>) -> Vec<String> {
     let inner = services
         .and_then(|s| s.strip_prefix("ServiceFlags("))
         .and_then(|s| s.strip_suffix(')'))
@@ -62,6 +63,37 @@ fn parse_service_flags(services: Option<&str>) -> Vec<String> {
         .filter(|flag| !flag.is_empty())
         .map(|flag| flag.to_string())
         .collect()
+}
+
+/// Devuelve la clave de prefijo de red de una dirección para agrupar
+/// posibles clústeres: IPv4 /24 (tres primeros octetos) o IPv6 /48 (tres
+/// primeros hextets de la dirección expandida). Devuelve `None` si la
+/// dirección no es una IPv4/IPv6 válida.
+pub(crate) fn cluster_key(address: &str) -> Option<String> {
+    let addr: IpAddr = address.trim().parse().ok()?;
+    match addr {
+        IpAddr::V4(v4) => {
+            let octets = v4.octets();
+            Some(format!(
+                "{}.{}.{}.0/24",
+                octets[0], octets[1], octets[2]
+            ))
+        }
+        IpAddr::V6(v6) => {
+            let segments = v6.segments();
+            Some(format!("{:x}:{:x}:{:x}::/48", segments[0], segments[1], segments[2]))
+        }
+    }
+}
+
+/// Devuelve la clave más frecuente de `counts`; en caso de empate gana la
+/// que sería primero en orden alfabético, para que el resultado sea
+/// determinista. Devuelve `None` si el mapa está vacío.
+fn most_common(counts: &HashMap<String, i64>) -> Option<String> {
+    counts
+        .iter()
+        .max_by(|a, b| a.1.cmp(b.1).then_with(|| b.0.cmp(a.0)))
+        .map(|(key, _)| key.clone())
 }
 
 #[derive(Serialize, sqlx::FromRow, Debug)]
@@ -1848,6 +1880,130 @@ impl Database {
             "residential_share": residential_share
         }))
     }
+
+    /// Detecta clústeres sospechosos de Sybil (un mismo operador con muchos
+    /// nodos) agrupando los nodos entrantes ipv4/ipv6 por prefijo de red
+    /// (IPv4 /24, IPv6 /48), `soft` idéntico y servicios idénticos. Un grupo
+    /// con 5 o más nodos se considera clúster. `estimated_operators` estima
+    /// el nº de operadores reales: cada clúster de N nodos se cuenta como un
+    /// solo operador. Devuelve ceros y listas vacías si aún no hay datos,
+    /// nunca un error.
+    pub async fn get_cluster_stats(&self) -> Result<serde_json::Value> {
+        #[derive(Default)]
+        struct ClusterGroup {
+            nodes: i64,
+            asns: HashMap<String, i64>,
+            isps: HashMap<String, i64>,
+            countries: HashMap<String, i64>,
+        }
+
+        const MIN_CLUSTER_NODES: i64 = 5;
+
+        let rows = sqlx::query(
+            r#"
+            SELECT address, soft, services, asn, isp, country
+            FROM bnetwork
+            WHERE incoming = TRUE AND type IN ('ipv4', 'ipv6')
+            "#,
+        )
+        .fetch_all(&self.0)
+        .await
+        .context("Fallo al obtener los nodos para detectar clústeres")?;
+
+        let reachable = rows.len() as i64;
+
+        // Clave del grupo: (prefijo de red, soft, flags de servicio ordenados
+        // y unidos por comas). Los nombres de flags nunca contienen comas.
+        let mut groups: HashMap<(String, Option<String>, String), ClusterGroup> =
+            HashMap::new();
+
+        for row in rows {
+            let address: String = row
+                .try_get("address")
+                .context("Fallo al leer la dirección del nodo")?;
+            let Some(prefix) = cluster_key(&address) else {
+                continue;
+            };
+            let soft: Option<String> = row
+                .try_get("soft")
+                .context("Fallo al leer el soft del nodo")?;
+            let services: Option<String> = row
+                .try_get("services")
+                .context("Fallo al leer los servicios del nodo")?;
+            let mut flags = parse_service_flags(services.as_deref());
+            flags.sort();
+
+            let entry = groups
+                .entry((prefix, soft, flags.join(",")))
+                .or_default();
+            entry.nodes += 1;
+
+            let asn: Option<String> = row
+                .try_get("asn")
+                .context("Fallo al leer el ASN del nodo")?;
+            if let Some(asn) = asn.filter(|value| !value.is_empty()) {
+                *entry.asns.entry(asn).or_insert(0) += 1;
+            }
+            let isp: Option<String> = row
+                .try_get("isp")
+                .context("Fallo al leer el ISP del nodo")?;
+            if let Some(isp) = isp.filter(|value| !value.is_empty()) {
+                *entry.isps.entry(isp).or_insert(0) += 1;
+            }
+            let country: Option<String> = row
+                .try_get("country")
+                .context("Fallo al leer el país del nodo")?;
+            if let Some(country) = country.filter(|value| !value.is_empty()) {
+                *entry.countries.entry(country).or_insert(0) += 1;
+            }
+        }
+
+        // Clústeres: grupos de 5 o más nodos, ordenados por nº de nodos
+        // (desc) y, en caso de empate, por prefijo (asc).
+        let mut clusters: Vec<(String, Option<String>, String, i64, ClusterGroup)> = groups
+            .into_iter()
+            .filter(|(_, group)| group.nodes >= MIN_CLUSTER_NODES)
+            .map(|((prefix, soft, flags_key), group)| {
+                (prefix, soft, flags_key, group.nodes, group)
+            })
+            .collect();
+
+        clusters.sort_by(|a, b| b.3.cmp(&a.3).then_with(|| a.0.cmp(&b.0)));
+
+        let cluster_count = clusters.len() as i64;
+        let nodes_in_clusters: i64 = clusters.iter().map(|c| c.3).sum();
+        let collapsed_nodes: i64 = clusters.iter().map(|c| c.3 - 1).sum();
+        let estimated_operators = (reachable - collapsed_nodes).max(0);
+
+        let clusters_json: Vec<serde_json::Value> = clusters
+            .iter()
+            .take(50)
+            .map(|(prefix, soft, flags_key, nodes, group)| {
+                let services: Vec<String> = if flags_key.is_empty() {
+                    Vec::new()
+                } else {
+                    flags_key.split(',').map(|flag| flag.to_string()).collect()
+                };
+                serde_json::json!({
+                    "prefix": prefix,
+                    "soft": soft,
+                    "services": services,
+                    "nodes": nodes,
+                    "asn": most_common(&group.asns),
+                    "isp": most_common(&group.isps),
+                    "country": most_common(&group.countries)
+                })
+            })
+            .collect();
+
+        Ok(serde_json::json!({
+            "clusters": clusters_json,
+            "nodes_in_clusters": nodes_in_clusters,
+            "cluster_count": cluster_count,
+            "reachable": reachable,
+            "estimated_operators": estimated_operators
+        }))
+    }
 }
 
 /// Porcentaje de `part` sobre `total`, redondeado a un decimal. Devuelve 0.0
@@ -1870,7 +2026,50 @@ fn uptime_pct(ok: i64, total: i64) -> Option<f64> {
 
 #[cfg(test)]
 mod tests {
-    use super::{parse_service_flags, share_pct, uptime_pct, Database};
+    use super::{cluster_key, parse_service_flags, share_pct, uptime_pct, Database};
+
+    #[test]
+    fn cluster_key_groups_ipv4_by_24() {
+        assert_eq!(cluster_key("1.2.3.4"), Some("1.2.3.0/24".to_string()));
+        assert_eq!(
+            cluster_key("255.255.255.255"),
+            Some("255.255.255.0/24".to_string())
+        );
+        // Mismo /24 => misma clave; /24 distinto => clave distinta.
+        assert_eq!(cluster_key("1.2.3.4"), cluster_key("1.2.3.200"));
+        assert_ne!(cluster_key("1.2.3.4"), cluster_key("1.2.4.4"));
+    }
+
+    #[test]
+    fn cluster_key_handles_ipv6_compressed_forms() {
+        // Las formas comprimida y expandida de la misma dirección producen
+        // la misma clave: los tres primeros hextets expandidos.
+        assert_eq!(
+            cluster_key("2001:db8:1234::1"),
+            Some("2001:db8:1234::/48".to_string())
+        );
+        assert_eq!(
+            cluster_key("2001:0db8:1234:0000:0000:0000:0000:0001"),
+            cluster_key("2001:db8:1234::1")
+        );
+        assert_eq!(
+            cluster_key("2001:db8:0:1::"),
+            Some("2001:db8:0::/48".to_string())
+        );
+        // Distintos /48 => claves distintas.
+        assert_ne!(cluster_key("2001:db8:1234::1"), cluster_key("2001:db8:5678::1"));
+    }
+
+    #[test]
+    fn cluster_key_rejects_invalid_addresses() {
+        assert_eq!(cluster_key("no-es-una-ip"), None);
+        assert_eq!(cluster_key(""), None);
+        assert_eq!(cluster_key("1.2.3"), None);
+        assert_eq!(cluster_key("1.2.3.4.5"), None);
+        // Direcciones que no son IPv4/IPv6 (Tor, I2P, nombres).
+        assert_eq!(cluster_key("example.onion"), None);
+        assert_eq!(cluster_key("example.i2p"), None);
+    }
 
     #[test]
     fn parse_service_flags_extracts_flag_names() {
