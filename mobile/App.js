@@ -1,16 +1,20 @@
 import React from 'react';
-import { View, Text, Image } from 'react-native';
 import { NavigationContainer, DarkTheme } from '@react-navigation/native';
+import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 import { createStackNavigator } from '@react-navigation/stack';
-import DashboardScreen from './src/screens/DashboardScreen';
+import { Ionicons } from '@expo/vector-icons';
 import { StatusBar } from 'expo-status-bar';
 
+import DashboardScreen from './src/screens/DashboardScreen';
 import NodeListScreen from './src/screens/NodeListScreen';
 import NodeDetailScreen from './src/screens/NodeDetailScreen';
 import CheckNodeScreen from './src/screens/CheckNodeScreen';
+import GeographyScreen from './src/screens/GeographyScreen';
+import MyNodesScreen from './src/screens/MyNodesScreen';
 import { colors, typography } from './src/theme';
 
 const Stack = createStackNavigator();
+const Tab = createBottomTabNavigator();
 
 const navTheme = {
   ...DarkTheme,
@@ -24,33 +28,129 @@ const navTheme = {
   },
 };
 
+const stackScreenOptions = {
+  headerStyle: {
+    backgroundColor: colors.surface,
+  },
+  headerTintColor: colors.text,
+  headerTitleStyle: {
+    ...typography.h3,
+  },
+};
+
+function NetworkStack() {
+  return (
+    <Stack.Navigator
+      initialRouteName="Dashboard"
+      screenOptions={stackScreenOptions}
+    >
+      <Stack.Screen
+        name="Dashboard"
+        component={DashboardScreen}
+        options={{
+          headerShown: false
+        }}
+      />
+      <Stack.Screen name="CheckNode" component={CheckNodeScreen} options={{ title: 'Check Node' }} />
+      <Stack.Screen name="NodeDetail" component={NodeDetailScreen} options={{ title: 'Node Details' }} />
+    </Stack.Navigator>
+  );
+}
+
+function ExploreStack() {
+  return (
+    <Stack.Navigator
+      initialRouteName="NodeList"
+      screenOptions={stackScreenOptions}
+    >
+      <Stack.Screen name="NodeList" component={NodeListScreen} options={{ title: 'Nodes' }} />
+      <Stack.Screen name="NodeDetail" component={NodeDetailScreen} options={{ title: 'Node Details' }} />
+    </Stack.Navigator>
+  );
+}
+
+function GeographyStack() {
+  return (
+    <Stack.Navigator
+      initialRouteName="Geography"
+      screenOptions={stackScreenOptions}
+    >
+      <Stack.Screen name="Geography" component={GeographyScreen} options={{ title: 'Geography' }} />
+    </Stack.Navigator>
+  );
+}
+
+function MyNodesStack() {
+  return (
+    <Stack.Navigator
+      initialRouteName="MyNodes"
+      screenOptions={stackScreenOptions}
+    >
+      <Stack.Screen name="MyNodes" component={MyNodesScreen} options={{ title: 'My Nodes' }} />
+    </Stack.Navigator>
+  );
+}
+
 export default function App() {
   return (
     <NavigationContainer theme={navTheme}>
       <StatusBar style="light" />
-      <Stack.Navigator
-        initialRouteName="Dashboard"
+      <Tab.Navigator
         screenOptions={{
-          headerStyle: {
+          tabBarStyle: {
             backgroundColor: colors.surface,
+            borderTopWidth: 1,
+            borderTopColor: colors.border,
           },
-          headerTintColor: colors.text,
-          headerTitleStyle: {
-            ...typography.h3,
+          tabBarActiveTintColor: colors.accent,
+          tabBarInactiveTintColor: colors.textMuted,
+          tabBarLabelStyle: {
+            ...typography.caption,
           },
+          tabBarShowLabel: true,
         }}
       >
-        <Stack.Screen
-          name="Dashboard"
-          component={DashboardScreen}
+        <Tab.Screen
+          name="Network"
+          component={NetworkStack}
           options={{
-            headerShown: false
+            title: 'Network',
+            tabBarIcon: ({ focused, color, size }) => (
+              <Ionicons name={focused ? 'pulse' : 'pulse-outline'} size={size} color={color} />
+            ),
           }}
         />
-        <Stack.Screen name="NodeList" component={NodeListScreen} options={{ title: 'Nodes' }} />
-        <Stack.Screen name="NodeDetail" component={NodeDetailScreen} options={{ title: 'Node Details' }} />
-        <Stack.Screen name="CheckNode" component={CheckNodeScreen} options={{ title: 'Check Node' }} />
-      </Stack.Navigator>
+        <Tab.Screen
+          name="Explore"
+          component={ExploreStack}
+          options={{
+            title: 'Explore',
+            tabBarIcon: ({ focused, color, size }) => (
+              <Ionicons name={focused ? 'search' : 'search-outline'} size={size} color={color} />
+            ),
+          }}
+        />
+        <Tab.Screen
+          name="Geography"
+          component={GeographyStack}
+          options={{
+            title: 'Geography',
+            tabBarIcon: ({ focused, color, size }) => (
+              <Ionicons name={focused ? 'earth' : 'earth-outline'} size={size} color={color} />
+            ),
+          }}
+        />
+        <Tab.Screen
+          name="My Nodes"
+          component={MyNodesStack}
+          options={{
+            title: 'My Nodes',
+            tabBarIcon: ({ focused, color, size }) => (
+              <Ionicons name={focused ? 'star' : 'star-outline'} size={size} color={color} />
+            ),
+          }}
+        />
+      </Tab.Navigator>
     </NavigationContainer>
   );
 }

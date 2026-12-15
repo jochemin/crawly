@@ -180,16 +180,6 @@ const DashboardScreen = ({ navigation }) => {
           <Text style={styles.checkNodeButtonText}>🔍 Check Node by Address</Text>
         </TouchableOpacity>
 
-        {/* Botón Browse Nodes */}
-        <TouchableOpacity
-          style={styles.browseNodesButton}
-          onPress={() => navigation.navigate('NodeList')}
-          accessibilityRole="button"
-          accessibilityLabel="Browse Nodes"
-        >
-          <Text style={styles.browseNodesButtonText}>📋 Browse Nodes</Text>
-        </TouchableOpacity>
-
         <ProtocolDistribution data={protocolData} />
 
         <SoftwareClients data={softwareData} />
@@ -322,20 +312,6 @@ const styles = StyleSheet.create({
   checkNodeButtonText: {
     ...typography.h3,
     color: colors.accentText,
-  },
-  browseNodesButton: {
-    backgroundColor: 'transparent',
-    borderWidth: 1,
-    borderColor: colors.accent,
-    borderRadius: radius.lg,
-    padding: spacing.lg,
-    marginHorizontal: spacing.lg,
-    marginVertical: spacing.sm,
-    alignItems: 'center',
-  },
-  browseNodesButtonText: {
-    ...typography.h3,
-    color: colors.accent,
   },
 });
 
