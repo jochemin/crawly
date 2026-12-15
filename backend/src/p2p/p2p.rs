@@ -27,13 +27,13 @@ use std::sync::{Arc, OnceLock};
 static TOR_PROXY_ADDR: OnceLock<String> = OnceLock::new();
 static I2P_PROXY_ADDR: OnceLock<String> = OnceLock::new();
 
-fn tor_proxy_addr() -> &'static str {
+pub(crate) fn tor_proxy_addr() -> &'static str {
     TOR_PROXY_ADDR.get_or_init(|| {
         std::env::var("TOR_PROXY").unwrap_or_else(|_| "127.0.0.1:9050".to_string())
     })
 }
 
-fn i2p_proxy_addr() -> &'static str {
+pub(crate) fn i2p_proxy_addr() -> &'static str {
     I2P_PROXY_ADDR.get_or_init(|| {
         std::env::var("I2P_PROXY").unwrap_or_else(|_| "127.0.0.1:4446".to_string())
     })
@@ -648,7 +648,7 @@ pub async fn handle_connection(
     Ok(())
 }
 
-fn build_version_message(address: SocketAddr) -> Result<message::NetworkMessage> {
+pub(crate) fn build_version_message(address: SocketAddr) -> Result<message::NetworkMessage> {
     let my_address = SocketAddr::new(IpAddr::V4(Ipv4Addr::new(170, 75, 173, 236)), 8333);
     let services = ServiceFlags::NETWORK | ServiceFlags::WITNESS;
 

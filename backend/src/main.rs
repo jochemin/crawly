@@ -1,6 +1,6 @@
 use anyhow::{Context, Result};
 use arc_swap::ArcSwap;
-use axum::extract::{Path, Query};
+use axum::extract::{ConnectInfo, Path, Query};
 use axum::{routing::get, Json, Router};
 use flate2::read::GzDecoder;
 use futures::future::join_all;
@@ -10,7 +10,8 @@ use sqlx::postgres::PgPoolOptions;
 use std::env;
 use std::fs::File;
 use std::net::IpAddr;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
+use std::time::SystemTime;
 use tar::Archive;
 use tokio::sync::broadcast;
 use tokio::sync::Semaphore;
@@ -25,6 +26,8 @@ pub mod common;
 pub mod db;
 #[path = "p2p/p2p.rs"]
 pub mod p2p;
+#[path = "p2p/probe.rs"]
+pub mod probe;
 use crate::db::NodeToScan;
 
 #[derive(Serialize)]
@@ -357,6 +360,7 @@ async fn main() -> anyhow::Result<()> {
         .route("/api/v2/clusters", get(get_clusters_v2_api))
         .route("/api/v2/node/{address}", get(find_node_v2_api))
         .route("/api/v2/history", get(get_history_v2_api))
+        .route("/api/v2/check", get(check_node_api))
         .route("/api/nodes/search", get(search_nodes_api))
         .layer(CorsLayer::permissive())
         .layer(axum::Extension(app_state))
@@ -380,7 +384,12 @@ async fn main() -> anyhow::Result<()> {
     tracing::info!("Servidor web escuchando en {}", addr);
 
     tokio::spawn(async move {
-        if let Err(e) = axum::serve(listener, app).await {
+        if let Err(e) = axum::serve(
+            listener,
+            app.into_make_service_with_connect_info::<std::net::SocketAddr>(),
+        )
+        .await
+        {
             tracing::error!("Fallo en el servidor web: {}", e);
         }
     });
@@ -1364,6 +1373,104 @@ async fn get_software_history(
             })))
         }
     }
+}
+
+/// Limitador de /api/v2/check: `probe::CHECKS_PER_HOUR` comprobaciones por
+/// hora y por IP cliente.
+static CHECK_RATE_LIMITER: OnceLock<probe::RateLimiter> = OnceLock::new();
+
+fn check_rate_limiter() -> &'static probe::RateLimiter {
+    CHECK_RATE_LIMITER.get_or_init(|| {
+        probe::RateLimiter::new(probe::CHECKS_PER_HOUR, Duration::from_secs(3600))
+    })
+}
+
+#[derive(Deserialize)]
+struct CheckParams {
+    address: Option<String>,
+    port: Option<String>,
+}
+
+/// Comprobación de alcanzabilidad en vivo ("check your node"), al estilo del
+/// viejo Bitnodes. No toca la base de datos: sondea el nodo directamente por
+/// P2P y reporta si contestó el handshake 'version'.
+async fn check_node_api(
+    ConnectInfo(peer): ConnectInfo<std::net::SocketAddr>,
+    headers: axum::http::HeaderMap,
+    Query(params): Query<CheckParams>,
+) -> impl axum::response::IntoResponse {
+    let invalid_address = || {
+        (
+            axum::http::StatusCode::BAD_REQUEST,
+            Json(json!({ "error": "invalid address" })),
+        )
+    };
+
+    let Some(address) = params
+        .address
+        .as_deref()
+        .map(str::trim)
+        .filter(|address| !address.is_empty())
+    else {
+        return invalid_address();
+    };
+    let port = match params.port.as_deref() {
+        None => 8333,
+        Some(raw) => match raw.trim().parse::<u16>() {
+            Ok(parsed) if parsed >= 1 => parsed,
+            _ => return invalid_address(),
+        },
+    };
+    let Some(target) = probe::parse_probe_target(address, port) else {
+        return invalid_address();
+    };
+
+    let client_ip = check_client_ip(&headers, peer);
+    if !check_rate_limiter().allow(client_ip, SystemTime::now()) {
+        return (
+            axum::http::StatusCode::TOO_MANY_REQUESTS,
+            Json(json!({ "error": "rate limit exceeded" })),
+        );
+    }
+
+    let Some(_permit) = probe::try_acquire_probe_slot() else {
+        return (
+            axum::http::StatusCode::TOO_MANY_REQUESTS,
+            Json(json!({ "error": "busy, retry" })),
+        );
+    };
+
+    let probe_timeout = target.timeout();
+    let result = probe::probe(target, probe_timeout).await;
+
+    (
+        axum::http::StatusCode::OK,
+        Json(json!({
+            "address": address,
+            "port": port,
+            "reachable": result.reachable,
+            "latency_ms": result.latency_ms,
+            "user_agent": result.user_agent,
+            "protocol_version": result.protocol_version,
+            "services": result.services,
+            "start_height": result.start_height,
+            "error": result.error,
+            "checked_at": chrono::Utc::now().to_rfc3339(),
+        })),
+    )
+}
+
+/// IP cliente para el limitador de abuso: el primer valor de
+/// `X-Forwarded-For` si existe y es una IP válida; si no, el peer del socket.
+fn check_client_ip(headers: &axum::http::HeaderMap, peer: std::net::SocketAddr) -> IpAddr {
+    if let Some(value) = headers.get("x-forwarded-for").and_then(|value| value.to_str().ok()) {
+        if let Some(first) = value.split(',').next() {
+            if let Ok(ip) = first.trim().parse::<IpAddr>() {
+                return ip;
+            }
+        }
+    }
+    peer.ip()
 }
 
 #[cfg(test)]
