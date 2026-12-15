@@ -27,12 +27,12 @@ const SoftwareClients = ({ data }) => {
   
   return (
     <View style={styles.card}>
-      <Text style={styles.title} numberOfLines={1} adjustsFontSizeToFit={true}>Top 10 Clients</Text>
-      
+      <Text style={styles.title} maxFontSizeMultiplier={1.4}>Top 10 Clients</Text>
+
       {data.slice(0, 10).map((item, index) => {
         const percentage = (item.node_count / maxCount) * 100;
         return (
-          <View key={index} style={styles.row}>
+          <View key={item.soft || `client-${index}`} style={styles.row}>
             <View style={styles.rankContainer}>
               <Text style={styles.rank}>#{index + 1}</Text>
             </View>
@@ -127,4 +127,4 @@ const styles = StyleSheet.create({
   },
 });
 
-export default SoftwareClients;
+export default React.memo(SoftwareClients);

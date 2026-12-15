@@ -11,17 +11,17 @@ const BigStatCard = ({ title, value, change, changeLabel, color = colors.accent 
 
   return (
     <View style={[styles.card, { borderLeftColor: color }]}>
-      <Text style={styles.title} numberOfLines={1} adjustsFontSizeToFit={true}>{title}</Text>
-      <Text style={styles.value} numberOfLines={1} adjustsFontSizeToFit={true}>{formattedValue}</Text>
+      <Text style={styles.title}>{title}</Text>
+      <Text style={styles.value} maxFontSizeMultiplier={1.4}>{formattedValue}</Text>
       {hasChange && (
         <View style={styles.changeContainer}>
           <Text style={[
             styles.change,
             isZero ? styles.zeroChange : (isNegative ? styles.negative : styles.positive)
-          ]} numberOfLines={1} adjustsFontSizeToFit={true}>
+          ]}>
             {isZero ? '0' : `${isNegative ? '↓' : '↑'} ${Math.abs(change).toLocaleString()}`}
           </Text>
-          <Text style={styles.changeLabel} numberOfLines={1} adjustsFontSizeToFit={true}>{changeLabel}</Text>
+          <Text style={styles.changeLabel}>{changeLabel}</Text>
         </View>
       )}
     </View>
@@ -84,4 +84,4 @@ const styles = StyleSheet.create({
   },
 });
 
-export default BigStatCard;
+export default React.memo(BigStatCard);

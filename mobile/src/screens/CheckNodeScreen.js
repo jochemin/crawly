@@ -75,7 +75,13 @@ const CheckNodeScreen = () => {
                     autoCapitalize="none"
                     autoCorrect={false}
                 />
-                <TouchableOpacity style={styles.button} onPress={handleCheck} disabled={loading}>
+                <TouchableOpacity
+                    style={styles.button}
+                    onPress={handleCheck}
+                    disabled={loading}
+                    accessibilityRole="button"
+                    accessibilityLabel="Check node"
+                >
                     {loading ? (
                         <ActivityIndicator color={colors.accentText} size="small" />
                     ) : (

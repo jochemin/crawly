@@ -8,8 +8,8 @@ const ProtocolBar = ({ label, value, total, color }) => {
   return (
     <View style={styles.container}>
       <View style={styles.header}>
-        <Text style={styles.label} numberOfLines={1} adjustsFontSizeToFit={true}>{label}</Text>
-        <Text style={styles.value} numberOfLines={1} adjustsFontSizeToFit={true}>{value.toLocaleString()}</Text>
+        <Text style={styles.label}>{label}</Text>
+        <Text style={styles.value} maxFontSizeMultiplier={1.4}>{value.toLocaleString()}</Text>
       </View>
       <View style={styles.barBackground}>
         <View 
@@ -83,4 +83,4 @@ const styles = StyleSheet.create({
   },
 });
 
-export default ProtocolDistribution;
+export default React.memo(ProtocolDistribution);

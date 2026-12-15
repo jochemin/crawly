@@ -375,4 +375,4 @@ const styles = StyleSheet.create({
     },
 });
 
-export default NodeCard;
+export default React.memo(NodeCard);

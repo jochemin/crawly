@@ -16,7 +16,7 @@ const MetricTile = ({ label, value, sub }) => (
 const LegendItem = ({ color, label, value, pct }) => (
   <View style={styles.legendItem}>
     <View style={[styles.legendDot, { backgroundColor: color }]} />
-    <Text style={styles.legendText} numberOfLines={1} adjustsFontSizeToFit={true}>
+    <Text style={styles.legendText}>
       {label} {value.toLocaleString()} ({pct})
     </Text>
   </View>

@@ -164,13 +164,13 @@ const DashboardScreen = ({ navigation }) => {
 
         <View style={styles.rowCards}>
           <View style={[styles.smallCard, { flex: 1 }]}>
-            <Text style={styles.smallCardTitle} numberOfLines={1} adjustsFontSizeToFit={true}>Archive Nodes</Text>
-            <Text style={styles.smallCardValue} numberOfLines={1} adjustsFontSizeToFit={true}>{stats?.archive_nodes?.toLocaleString() || 0}</Text>
+            <Text style={styles.smallCardTitle}>Archive Nodes</Text>
+            <Text style={styles.smallCardValue} maxFontSizeMultiplier={1.4}>{stats?.archive_nodes?.toLocaleString() || 0}</Text>
           </View>
-          
+
           <View style={[styles.smallCard, { flex: 1, backgroundColor: colors.accent }]}>
-            <Text style={[styles.smallCardTitle, { color: colors.accentText }]} numberOfLines={1} adjustsFontSizeToFit={true}>BIP110</Text>
-            <Text style={[styles.smallCardValue, { color: colors.accentText }]} numberOfLines={1} adjustsFontSizeToFit={true}>{stats?.bip110_nodes?.toLocaleString() || 0}</Text>
+            <Text style={[styles.smallCardTitle, { color: colors.accentText }]}>BIP110</Text>
+            <Text style={[styles.smallCardValue, { color: colors.accentText }]} maxFontSizeMultiplier={1.4}>{stats?.bip110_nodes?.toLocaleString() || 0}</Text>
           </View>
         </View>
 
