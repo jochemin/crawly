@@ -1,58 +1,136 @@
-import React, { useId, useState } from 'react';
-import { View, Text, StyleSheet } from 'react-native';
+import React, { useId, useMemo, useRef, useState } from 'react';
+import { View, Text, StyleSheet, PanResponder } from 'react-native';
 import Svg, { Path, Line, Circle, Defs, LinearGradient, Stop } from 'react-native-svg';
-import { colors, spacing, radius, typography } from '../theme';
+import { useTheme } from '../theme';
 
-const MAX_POINTS = 90;
-const GRID_LINE_COUNT = 4;
-const X_LABEL_COUNT = 4;
-const TOOLTIP_WIDTH = 170;
-
-const PADDING = { top: 10, right: 12, bottom: 26, left: 46 };
+const MAX_POINTS = 120;
+const GUIDE_COUNT = 3;
+const PAD = { top: 14, right: 52, bottom: 28, left: 12 };
+const BUBBLE_WIDTH = 140;
 
 const clamp = (value, min, max) => Math.min(Math.max(value, min), max);
 
-// Compact axis labels: 27800 -> "27.8k", 2800000 -> "2.8M"
-const formatCompact = (value) => {
-  const abs = Math.abs(value);
-  if (abs >= 1e9) return `${(value / 1e9).toFixed(1)}B`;
-  if (abs >= 1e6) return `${(value / 1e6).toFixed(1)}M`;
-  if (abs >= 1e3) return `${(value / 1e3).toFixed(1)}k`;
-  if (Number.isInteger(value)) return String(value);
-  return value.toFixed(1);
+const fmt = (value) => Number(value).toFixed(2);
+
+export const parseTime = (t) => {
+  if (typeof t === 'number') return t;
+  if (t instanceof Date) return t.getTime();
+  const ms = Date.parse(t);
+  return Number.isNaN(ms) ? NaN : ms;
 };
 
-const formatXLabel = (date, range) => {
-  switch (range) {
-    case '24h':
-      return date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-    case '1w':
-      return date.toLocaleDateString([], { weekday: 'short' });
-    case '1m':
-    case '30d':
-    case '90d':
-      return date.toLocaleDateString([], { day: 'numeric', month: 'short' });
-    case '1y':
-    case 'all':
-    default:
-      return date.toLocaleDateString([], { month: 'short', year: '2-digit' });
+// Fritsch-Carlson monotone cubic interpolation: the curve never overshoots
+// between neighbouring points. Points are { x, y } sorted by x.
+export function monotonePath(points) {
+  const n = points.length;
+  if (n === 0) return '';
+  if (n === 1) return `M ${fmt(points[0].x)} ${fmt(points[0].y)}`;
+
+  const dx = [];
+  const slope = [];
+  for (let i = 0; i < n - 1; i++) {
+    const h = points[i + 1].x - points[i].x;
+    dx.push(h);
+    slope.push(h !== 0 ? (points[i + 1].y - points[i].y) / h : 0);
   }
-};
 
-const formatTooltipDate = (date, range) => {
-  if (range === '1y' || range === 'all') {
-    return date.toLocaleDateString([], { day: 'numeric', month: 'short', year: 'numeric' });
+  const tangent = new Array(n);
+  tangent[0] = slope[0];
+  tangent[n - 1] = slope[n - 2];
+  for (let i = 1; i < n - 1; i++) {
+    if (slope[i - 1] * slope[i] <= 0) {
+      tangent[i] = 0;
+    } else {
+      const w1 = 2 * dx[i] + dx[i - 1];
+      const w2 = dx[i] + 2 * dx[i - 1];
+      tangent[i] = (w1 + w2) / (w1 / slope[i - 1] + w2 / slope[i]);
+    }
   }
-  return date.toLocaleString([], {
-    weekday: 'short',
-    day: 'numeric',
-    month: 'short',
-    hour: '2-digit',
-    minute: '2-digit',
-  });
+
+  // Limit tangents so each segment stays monotone (|t| <= 3 * |slope|)
+  for (let i = 0; i < n - 1; i++) {
+    if (slope[i] === 0) {
+      tangent[i] = 0;
+      tangent[i + 1] = 0;
+      continue;
+    }
+    const a = tangent[i] / slope[i];
+    const b = tangent[i + 1] / slope[i];
+    const s = a * a + b * b;
+    if (s > 9) {
+      const tau = 3 / Math.sqrt(s);
+      tangent[i] = tau * a * slope[i];
+      tangent[i + 1] = tau * b * slope[i];
+    }
+  }
+
+  let d = `M ${fmt(points[0].x)} ${fmt(points[0].y)}`;
+  for (let i = 0; i < n - 1; i++) {
+    const h = dx[i];
+    const c1x = points[i].x + h / 3;
+    const c1y = points[i].y + (tangent[i] * h) / 3;
+    const c2x = points[i + 1].x - h / 3;
+    const c2y = points[i + 1].y - (tangent[i + 1] * h) / 3;
+    d += ` C ${fmt(c1x)} ${fmt(c1y)} ${fmt(c2x)} ${fmt(c2y)} ${fmt(points[i + 1].x)} ${fmt(points[i + 1].y)}`;
+  }
+  return d;
+}
+
+const niceNum = (range, round) => {
+  const exponent = Math.floor(Math.log10(range));
+  const fraction = range / 10 ** exponent;
+  let nice;
+  if (round) {
+    nice = fraction < 1.5 ? 1 : fraction < 3 ? 2 : fraction < 7 ? 5 : 10;
+  } else {
+    nice = fraction <= 1 ? 1 : fraction <= 2 ? 2 : fraction <= 5 ? 5 : 10;
+  }
+  return nice * 10 ** exponent;
 };
 
-// Evenly spaced sample of the WHOLE range (keeps first and last point)
+// Nice rounded axis ticks covering [min, max]; returns at most `count` ticks
+// plus the scale bounds they define.
+export function niceTicks(min, max, count = GUIDE_COUNT) {
+  if (!Number.isFinite(min) || !Number.isFinite(max)) return { ticks: [], lo: 0, hi: 1 };
+  if (max === min) {
+    min = min - 1;
+    max = max + 1;
+  }
+  let step = niceNum((max - min) / Math.max(1, count - 1), true);
+  let lo = Math.floor(min / step) * step;
+  let hi = Math.ceil(max / step) * step;
+  let ticks = [];
+  for (let v = lo; v <= hi + step / 2; v += step) {
+    ticks.push(Math.round(v / step) * step);
+  }
+  while (ticks.length > count) {
+    step = niceNum(step * 2, true);
+    lo = Math.floor(min / step) * step;
+    hi = Math.ceil(max / step) * step;
+    ticks = [];
+    for (let v = lo; v <= hi + step / 2; v += step) {
+      ticks.push(Math.round(v / step) * step);
+    }
+  }
+  return { ticks, lo, hi };
+}
+
+// Contiguous runs of finite values, as [start, end] index pairs
+const splitRuns = (values) => {
+  const runs = [];
+  let start = -1;
+  for (let i = 0; i <= values.length; i++) {
+    const ok = i < values.length && Number.isFinite(values[i]);
+    if (ok && start === -1) start = i;
+    if (!ok && start !== -1) {
+      runs.push([start, i - 1]);
+      start = -1;
+    }
+  }
+  return runs;
+};
+
+// Evenly spaced sample of the whole range (keeps first and last point)
 const sampleIndices = (length, maxPoints) => {
   if (length <= maxPoints) return null;
   const last = length - 1;
@@ -63,218 +141,427 @@ const sampleIndices = (length, maxPoints) => {
   return indices;
 };
 
-// Catmull-Rom spline converted to cubic beziers; control points are clamped
-// to the plot area so the curve never overshoots into the labels
-const buildSmoothPath = (points, top, bottom) => {
-  if (points.length === 0) return '';
-  if (points.length === 1) return `M ${points[0].x.toFixed(2)} ${points[0].y.toFixed(2)}`;
-  let d = `M ${points[0].x.toFixed(2)} ${points[0].y.toFixed(2)}`;
-  for (let i = 0; i < points.length - 1; i++) {
-    const p0 = points[Math.max(0, i - 1)];
-    const p1 = points[i];
-    const p2 = points[i + 1];
-    const p3 = points[Math.min(points.length - 1, i + 2)];
-    const cp1x = p1.x + (p2.x - p0.x) / 6;
-    const cp1y = clamp(p1.y + (p2.y - p0.y) / 6, top, bottom);
-    const cp2x = p2.x - (p3.x - p1.x) / 6;
-    const cp2y = clamp(p2.y - (p3.y - p1.y) / 6, top, bottom);
-    d += ` C ${cp1x.toFixed(2)} ${cp1y.toFixed(2)} ${cp2x.toFixed(2)} ${cp2y.toFixed(2)} ${p2.x.toFixed(2)} ${p2.y.toFixed(2)}`;
+// Accepts both APIs:
+//  - new: data = [{ t, v }] or series = [{ label, color, data: [{ t, v }] }]
+//  - legacy: series = [{ name, color, values }] + parallel timestamps
+const normalizeSeries = ({ data, series, timestamps }) => {
+  if (Array.isArray(series) && series.length > 0) {
+    return series
+      .filter((s) => s && (Array.isArray(s.values) || Array.isArray(s.data)))
+      .map((s) => {
+        const label = s.label != null ? s.label : s.name != null ? s.name : '';
+        let points;
+        if (Array.isArray(s.data)) {
+          points = s.data.map((d) => ({
+            t: parseTime(d && d.t),
+            v: d && Number.isFinite(Number(d.v)) ? Number(d.v) : null,
+          }));
+        } else {
+          const times = Array.isArray(timestamps) ? timestamps : [];
+          points = s.values.map((v, i) => ({
+            t: parseTime(times[i]),
+            v: Number.isFinite(Number(v)) ? Number(v) : null,
+          }));
+        }
+        return { label, color: s.color, points };
+      });
   }
-  return d;
+  if (Array.isArray(data) && data.length > 0) {
+    return [
+      {
+        label: '',
+        color: undefined,
+        points: data.map((d) => ({
+          t: parseTime(d && d.t),
+          v: d && Number.isFinite(Number(d.v)) ? Number(d.v) : null,
+        })),
+      },
+    ];
+  }
+  return [];
 };
 
 const LineChart = ({
-  series = [],
-  timestamps = [],
+  data,
+  series,
+  timestamps,
   height = 200,
-  range = '24h',
-  formatValue = formatCompact,
+  formatValue,
+  formatDate,
+  share = false,
 }) => {
+  const theme = useTheme();
   const [width, setWidth] = useState(0);
   const [activeIndex, setActiveIndex] = useState(null);
   const gradientId = `chartArea${useId().replace(/[^a-zA-Z0-9]/g, '')}`;
+  const baseX = useRef(0);
 
-  const count = timestamps.length;
+  const fmtValue =
+    formatValue ||
+    ((value) => `${Number(value).toLocaleString()}${share ? '%' : ''}`);
+  const fmtDate =
+    formatDate ||
+    ((date) => date.toLocaleDateString([], { day: 'numeric', month: 'short' }));
 
-  // Downsample timestamps and every series with the same indices so they stay aligned
-  const indices = sampleIndices(count, MAX_POINTS);
-  const sampledTimestamps = indices ? indices.map((i) => timestamps[i]) : timestamps;
-  const sampledSeries = series.map((s) => ({
-    ...s,
-    values: indices ? indices.map((i) => s.values[i]) : s.values,
-  }));
+  const seriesList = useMemo(() => {
+    const normalized = normalizeSeries({ data, series, timestamps });
+    if (normalized.length === 0) return [];
+    const length = normalized[0].points.length;
+    const indices = sampleIndices(length, MAX_POINTS);
+    if (!indices) return normalized;
+    // Downsample every series with the same indices so they stay aligned
+    return normalized.map((s) => ({
+      ...s,
+      points: indices.map((i) => s.points[i]),
+    }));
+  }, [data, series, timestamps]);
 
-  if (count === 0 || sampledSeries.length === 0 || width <= 0) {
-    // Parent components render their own loading/empty/error states
-    return <View style={{ height }} onLayout={(e) => setWidth(e.nativeEvent.layout.width)} />;
+  const n = seriesList.length > 0 ? seriesList[0].points.length : 0;
+
+  // Stats over all non-null values: first/last point, min, max, total count
+  const stats = useMemo(() => {
+    let first = null;
+    let last = null;
+    let min = Infinity;
+    let max = -Infinity;
+    let nonNullCount = 0;
+    for (const s of seriesList) {
+      s.points.forEach((p) => {
+        if (!Number.isFinite(p.v)) return;
+        nonNullCount += 1;
+        if (!first) first = p;
+        last = p;
+        if (p.v < min) min = p.v;
+        if (p.v > max) max = p.v;
+      });
+    }
+    return { first, last, min, max, nonNullCount };
+  }, [seriesList]);
+
+  const plotW = Math.max(0, width - PAD.left - PAD.right);
+  const plotH = Math.max(0, height - PAD.top - PAD.bottom);
+
+  const panResponder = useMemo(() => {
+    const hasAnyValue = (i) =>
+      seriesList.some((s) => Number.isFinite(s.points[i] && s.points[i].v));
+
+    const updateActive = (x) => {
+      if (n === 0 || plotW <= 0) return;
+      const ratio = clamp((x - PAD.left) / plotW, 0, 1);
+      const center = Math.round(ratio * (n - 1));
+      // Nearest index that actually has a value, scanning outwards
+      for (let off = 0; off < n; off++) {
+        const a = center - off;
+        const b = center + off;
+        if (a >= 0 && hasAnyValue(a)) {
+          setActiveIndex(a);
+          return;
+        }
+        if (b < n && hasAnyValue(b)) {
+          setActiveIndex(b);
+          return;
+        }
+      }
+    };
+
+    return PanResponder.create({
+      onStartShouldSetPanResponder: () => true,
+      onMoveShouldSetPanResponder: () => true,
+      onPanResponderGrant: (evt, gestureState) => {
+        const locationX = evt && evt.nativeEvent ? evt.nativeEvent.locationX : null;
+        baseX.current =
+          typeof locationX === 'number'
+            ? locationX
+            : typeof gestureState.x0 === 'number'
+              ? gestureState.x0
+              : 0;
+        updateActive(baseX.current);
+      },
+      onPanResponderMove: (_evt, gestureState) => {
+        updateActive(baseX.current + gestureState.dx);
+      },
+      onPanResponderRelease: () => setActiveIndex(null),
+      onPanResponderTerminate: () => setActiveIndex(null),
+      onPanResponderTerminationRequest: () => false,
+    });
+  }, [seriesList, n, plotW]);
+
+  const layoutReady = width > 0 && plotW > 0 && plotH > 0;
+
+  if (!layoutReady) {
+    // Wait for layout; the parent handles loading/empty/error states around us
+    return (
+      <View style={{ height }} onLayout={(e) => setWidth(e.nativeEvent.layout.width)} />
+    );
   }
 
-  const plotW = Math.max(0, width - PADDING.left - PADDING.right);
-  const plotH = Math.max(0, height - PADDING.top - PADDING.bottom);
-  if (plotW <= 0 || plotH <= 0) {
-    return <View style={{ height }} onLayout={(e) => setWidth(e.nativeEvent.layout.width)} />;
+  if (stats.nonNullCount < 2) {
+    return (
+      <View
+        style={[styles.container, { width, height }]}
+        onLayout={(e) => setWidth(e.nativeEvent.layout.width)}
+      >
+        <Text
+          style={[
+            styles.emptyText,
+            theme.typography.body,
+            { color: theme.colors.ink2 },
+          ]}
+        >
+          Not enough history yet - the chart fills in as Crawly collects hourly
+          snapshots.
+        </Text>
+      </View>
+    );
   }
 
-  // Y domain with 5% padding; start at 0 only when the data is near 0
-  let minValue = Infinity;
-  let maxValue = -Infinity;
-  for (const s of sampledSeries) {
-    for (const v of s.values) {
-      if (!Number.isFinite(v)) continue;
-      if (v < minValue) minValue = v;
-      if (v > maxValue) maxValue = v;
+  const xFor = (i) =>
+    n > 1 ? PAD.left + (i / (n - 1)) * plotW : PAD.left + plotW / 2;
+
+  const scale = niceTicks(stats.min, stats.max, GUIDE_COUNT);
+  const yFor = (v) =>
+    PAD.top + (1 - (v - scale.lo) / (scale.hi - scale.lo)) * plotH;
+
+  const bottom = PAD.top + plotH;
+
+  // Lines per series; null values break the curve into separate runs.
+  // Single series also gets the gradient area under the curve.
+  const drawn = seriesList.map((s) => {
+    const color = s.color || theme.colors.signal;
+    const runs = splitRuns(s.points.map((p) => p.v));
+    const paths = [];
+    const areas = [];
+    for (const [a, b] of runs) {
+      if (b <= a) continue;
+      const pts = [];
+      for (let i = a; i <= b; i++) {
+        pts.push({ x: xFor(i), y: yFor(s.points[i].v) });
+      }
+      const d = monotonePath(pts);
+      paths.push(d);
+      if (seriesList.length === 1) {
+        areas.push(
+          `${d} L ${fmt(pts[pts.length - 1].x)} ${fmt(bottom)} L ${fmt(pts[0].x)} ${fmt(bottom)} Z`
+        );
+      }
+    }
+    return { color, paths, areas };
+  });
+
+  // Date labels: first, middle, last
+  const dateLabels = [];
+  const labelIndices =
+    n > 2 ? [0, Math.floor((n - 1) / 2), n - 1] : [0, n - 1];
+  for (const i of labelIndices) {
+    if (dateLabels.some((l) => l.index === i)) continue;
+    const p = seriesList[0].points[i];
+    const date = new Date(p.t);
+    if (Number.isNaN(date.getTime())) continue;
+    dateLabels.push({ index: i, x: xFor(i), text: fmtDate(date) });
+  }
+
+  // Active point: hairline + dot per series + bubble with value and date
+  let active = null;
+  if (activeIndex != null && activeIndex >= 0 && activeIndex < n) {
+    const rows = seriesList
+      .map((s) => ({
+        color: s.color || theme.colors.signal,
+        label: s.label,
+        value: s.points[activeIndex].v,
+      }))
+      .filter((r) => Number.isFinite(r.value));
+    if (rows.length > 0) {
+      const point = seriesList[0].points[activeIndex];
+      const date = new Date(point.t);
+      active = {
+        x: xFor(activeIndex),
+        rows,
+        dateText: Number.isNaN(date.getTime()) ? '' : fmtDate(date),
+      };
     }
   }
-  if (!Number.isFinite(minValue) || !Number.isFinite(maxValue)) {
-    return null;
-  }
-  if (maxValue === minValue) maxValue = minValue + 1;
-  const ySpan = maxValue - minValue;
-  const yPadding = ySpan * 0.05;
-  const yMin = minValue <= 0 ? 0 : Math.max(0, minValue - yPadding);
-  const yMax = maxValue + yPadding;
 
-  const xFor = (i) => (count > 1 ? PADDING.left + (i / (count - 1)) * plotW : PADDING.left + plotW / 2);
-  const yFor = (v) => PADDING.top + (1 - (v - yMin) / (yMax - yMin)) * plotH;
+  const bubbleRows = active ? active.rows.length : 0;
+  const bubbleHeight = 56 + bubbleRows * 22;
+  const bubbleTop = active
+    ? clamp(
+        Math.min(...active.rows.map((r) => yFor(r.value))) - bubbleHeight - 10,
+        4,
+        Math.max(4, height - bubbleHeight - 4)
+      )
+    : 0;
+  const bubbleLeft = active
+    ? clamp(active.x - BUBBLE_WIDTH / 2, 4, Math.max(4, width - BUBBLE_WIDTH - 4))
+    : 0;
 
-  // Horizontal grid lines and their Y labels
-  const gridLines = [];
-  const yLabels = [];
-  for (let i = 0; i < GRID_LINE_COUNT; i++) {
-    const t = i / (GRID_LINE_COUNT - 1);
-    gridLines.push(PADDING.top + (1 - t) * plotH);
-    yLabels.push({ y: PADDING.top + (1 - t) * plotH, value: yMin + t * (yMax - yMin) });
-  }
-
-  // X labels evenly spread over the (downsampled) range
-  const xLabels = [];
-  const labelCount = Math.min(X_LABEL_COUNT, count);
-  for (let i = 0; i < labelCount; i++) {
-    const idx = count > 1 ? Math.round((i * (count - 1)) / (labelCount - 1)) : 0;
-    if (xLabels.some((l) => l.index === idx)) continue;
-    const date = new Date(sampledTimestamps[idx]);
-    if (Number.isNaN(date.getTime())) continue;
-    xLabels.push({ index: idx, x: xFor(idx), text: formatXLabel(date, range) });
-  }
-
-  // Lines: smooth curve per series + subtle gradient area under the first series
-  const pointsFor = (values) => values.map((v, i) => ({ x: xFor(i), y: yFor(v) }));
-  const firstPoints = pointsFor(sampledSeries[0].values);
-  const linePath = buildSmoothPath(firstPoints, PADDING.top, PADDING.top + plotH);
-  const areaPath = firstPoints.length > 1
-    ? `${linePath} L ${firstPoints[firstPoints.length - 1].x.toFixed(2)} ${(PADDING.top + plotH).toFixed(2)} L ${firstPoints[0].x.toFixed(2)} ${(PADDING.top + plotH).toFixed(2)} Z`
-    : '';
-
-  const handleTouch = (event) => {
-    const { locationX } = event.nativeEvent;
-    const ratio = clamp((locationX - PADDING.left) / plotW, 0, 1);
-    setActiveIndex(Math.round(ratio * (count - 1)));
-  };
-
-  const hideCursor = () => setActiveIndex(null);
-
-  const activeDate = activeIndex != null ? new Date(sampledTimestamps[activeIndex]) : null;
-  const activeValid = activeIndex != null && activeDate && !Number.isNaN(activeDate.getTime());
-  const cursorX = activeValid ? xFor(activeIndex) : 0;
-  const tooltipLeft = activeValid ? clamp(cursorX - TOOLTIP_WIDTH / 2, 4, Math.max(4, width - TOOLTIP_WIDTH - 4)) : 0;
+  const { first, last, min, max } = stats;
+  const firstDate = first ? new Date(first.t) : null;
+  const lastDate = last ? new Date(last.t) : null;
+  const accessibilityLabel = [
+    'Line chart',
+    first && firstDate && !Number.isNaN(firstDate.getTime())
+      ? `from ${fmtValue(first.v)} on ${fmtDate(firstDate)}`
+      : null,
+    last && lastDate && !Number.isNaN(lastDate.getTime())
+      ? `to ${fmtValue(last.v)} on ${fmtDate(lastDate)}`
+      : null,
+    `minimum ${fmtValue(min)}`,
+    `maximum ${fmtValue(max)}`,
+  ]
+    .filter(Boolean)
+    .join(', ');
 
   return (
     <View
-      style={[styles.container, { width: width || undefined, height }]}
-      onLayout={(event) => setWidth(event.nativeEvent.layout.width)}
-      onStartShouldSetResponder={() => true}
-      onResponderGrant={handleTouch}
-      onResponderMove={handleTouch}
-      onResponderRelease={hideCursor}
-      onResponderTerminate={hideCursor}
-      onResponderTerminationRequest={() => false}
+      style={[styles.container, { width, height }]}
+      onLayout={(e) => setWidth(e.nativeEvent.layout.width)}
+      accessible
+      accessibilityRole="image"
+      accessibilityLabel={accessibilityLabel}
+      {...panResponder.panHandlers}
     >
       <Svg width={width} height={height}>
-        <Defs>
-          <LinearGradient id={gradientId} x1="0%" y1="0%" x2="0%" y2="100%">
-            <Stop offset="0%" stopColor={sampledSeries[0].color} stopOpacity={0.3} />
-            <Stop offset="100%" stopColor={sampledSeries[0].color} stopOpacity={0} />
-          </LinearGradient>
-        </Defs>
+        {seriesList.length === 1 && (
+          <Defs>
+            <LinearGradient
+              id={gradientId}
+              x1="0%"
+              y1="0%"
+              x2="0%"
+              y2="100%"
+            >
+              <Stop offset="0%" stopColor={drawn[0].color} stopOpacity={0.22} />
+              <Stop offset="100%" stopColor={drawn[0].color} stopOpacity={0} />
+            </LinearGradient>
+          </Defs>
+        )}
 
-        {gridLines.map((y, i) => (
+        {scale.ticks.map((tick, i) => (
           <Line
-            key={`grid-${i}`}
-            x1={PADDING.left}
-            y1={y}
-            x2={PADDING.left + plotW}
-            y2={y}
-            stroke={colors.border}
+            key={`guide-${i}`}
+            x1={PAD.left}
+            y1={yFor(tick)}
+            x2={PAD.left + plotW}
+            y2={yFor(tick)}
+            stroke={theme.colors.line}
             strokeWidth={1}
           />
         ))}
 
-        {areaPath ? <Path d={areaPath} fill={`url(#${gradientId})`} stroke="none" /> : null}
+        {drawn.map((s, si) =>
+          s.areas.map((d, ai) => (
+            <Path key={`area-${si}-${ai}`} d={d} fill={`url(#${gradientId})`} stroke="none" />
+          ))
+        )}
 
-        {sampledSeries.map((s) => (
-          <Path
-            key={s.name}
-            d={buildSmoothPath(pointsFor(s.values), PADDING.top, PADDING.top + plotH)}
-            stroke={s.color}
-            strokeWidth={2}
-            fill="none"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-          />
-        ))}
+        {drawn.map((s, si) =>
+          s.paths.map((d, pi) => (
+            <Path
+              key={`line-${si}-${pi}`}
+              d={d}
+              stroke={s.color}
+              strokeWidth={2}
+              fill="none"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            />
+          ))
+        )}
 
-        {activeValid && (
+        {active && (
           <>
             <Line
-              x1={cursorX}
-              y1={PADDING.top}
-              x2={cursorX}
-              y2={PADDING.top + plotH}
-              stroke={colors.textSecondary}
+              x1={active.x}
+              y1={PAD.top}
+              x2={active.x}
+              y2={bottom}
+              stroke={theme.colors.line}
               strokeWidth={1}
-              strokeDasharray="4 3"
             />
-            {sampledSeries.map((s) => {
-              const v = s.values[activeIndex];
-              if (!Number.isFinite(v)) return null;
-              return (
-                <Circle
-                  key={`dot-${s.name}`}
-                  cx={cursorX}
-                  cy={yFor(v)}
-                  r={4.5}
-                  fill={s.color}
-                  stroke={colors.surface}
-                  strokeWidth={2}
-                />
-              );
-            })}
+            {active.rows.map((r, ri) => (
+              <Circle
+                key={`dot-${ri}`}
+                cx={active.x}
+                cy={yFor(r.value)}
+                r={5}
+                fill={r.color}
+                stroke={theme.colors.surface}
+                strokeWidth={2}
+              />
+            ))}
           </>
         )}
       </Svg>
 
-      {yLabels.map(({ y, value }, i) => (
-        <Text key={`y-${i}`} style={[styles.yLabel, { top: y - 7 }]} numberOfLines={1}>
-          {formatValue(value)}
+      {scale.ticks.map((tick, i) => (
+        <Text
+          key={`guide-label-${i}`}
+          style={[
+            styles.guideLabel,
+            {
+              top: yFor(tick) - 9,
+              color: theme.colors.ink2,
+              fontFamily: theme.fonts.regular,
+            },
+          ]}
+          numberOfLines={1}
+        >
+          {fmtValue(tick)}
         </Text>
       ))}
 
-      {xLabels.map(({ x, text }, i) => (
-        <Text key={`x-${i}`} style={[styles.xLabel, { left: clamp(x - 24, 2, Math.max(2, width - 50)) }]} numberOfLines={1}>
+      {dateLabels.map(({ x, text }) => (
+        <Text
+          key={`date-${x}`}
+          style={[
+            styles.dateLabel,
+            {
+              left: clamp(x - 30, 2, Math.max(2, width - 62)),
+              color: theme.colors.ink2,
+              fontFamily: theme.fonts.regular,
+            },
+          ]}
+          numberOfLines={1}
+        >
           {text}
         </Text>
       ))}
 
-      {activeValid && (
-        <View style={[styles.tooltip, { left: tooltipLeft }]} pointerEvents="none">
-          <Text style={styles.tooltipDate} numberOfLines={1}>
-            {formatTooltipDate(activeDate, range)}
+      {active && (
+        <View
+          style={[
+            styles.bubble,
+            {
+              left: bubbleLeft,
+              top: bubbleTop,
+              backgroundColor: theme.colors.surface,
+              borderColor: theme.colors.line,
+            },
+          ]}
+          pointerEvents="none"
+        >
+          <Text
+            style={[
+              styles.bubbleDate,
+              { color: theme.colors.ink2, fontFamily: theme.fonts.regular },
+            ]}
+            numberOfLines={1}
+          >
+            {active.dateText}
           </Text>
-          {sampledSeries.map((s) => (
-            <View key={`tt-${s.name}`} style={styles.tooltipRow}>
-              <View style={[styles.tooltipDot, { backgroundColor: s.color }]} />
-              <Text style={styles.tooltipName} numberOfLines={1}>{s.name}</Text>
-              <Text style={styles.tooltipValue}>{formatValue(s.values[activeIndex])}</Text>
+          {active.rows.map((r, ri) => (
+            <View key={`bubble-row-${ri}`} style={styles.bubbleRow}>
+              {r.label ? <View style={[styles.bubbleDot, { backgroundColor: r.color }]} /> : null}
+              <Text
+                style={[
+                  styles.bubbleValue,
+                  { color: theme.colors.ink, fontFamily: theme.fonts.figure },
+                ]}
+                numberOfLines={1}
+              >
+                {r.label ? `${r.label}: ` : ''}
+                {fmtValue(r.value)}
+              </Text>
             </View>
           ))}
         </View>
@@ -287,64 +574,54 @@ const styles = StyleSheet.create({
   container: {
     justifyContent: 'center',
   },
-  yLabel: {
+  emptyText: {
+    textAlign: 'center',
+    paddingHorizontal: 20,
+  },
+  guideLabel: {
     position: 'absolute',
-    left: 0,
-    width: PADDING.left - 8,
+    right: 2,
+    width: 46,
     textAlign: 'right',
-    fontSize: 10,
-    color: colors.textMuted,
+    fontSize: 12,
     fontVariant: ['tabular-nums'],
   },
-  xLabel: {
+  dateLabel: {
     position: 'absolute',
     bottom: 4,
-    width: 48,
+    width: 60,
     textAlign: 'center',
-    fontSize: 10,
-    color: colors.textMuted,
+    fontSize: 12,
   },
-  tooltip: {
+  bubble: {
     position: 'absolute',
-    top: 6,
-    minWidth: 120,
-    maxWidth: TOOLTIP_WIDTH,
-    backgroundColor: colors.surfaceAlt,
-    borderRadius: radius.sm,
+    minWidth: 110,
+    maxWidth: BUBBLE_WIDTH,
+    borderRadius: 10,
     borderWidth: 1,
-    borderColor: colors.border,
-    padding: spacing.sm,
+    paddingHorizontal: 10,
+    paddingVertical: 8,
     pointerEvents: 'none',
-    elevation: 6,
   },
-  tooltipDate: {
-    ...typography.caption,
-    color: colors.textSecondary,
-    fontWeight: '600',
+  bubbleDate: {
+    fontSize: 12,
     marginBottom: 2,
   },
-  tooltipRow: {
+  bubbleRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    marginTop: 2,
   },
-  tooltipDot: {
+  bubbleDot: {
     width: 8,
     height: 8,
     borderRadius: 4,
-    marginRight: spacing.xs,
+    marginRight: 6,
   },
-  tooltipName: {
-    ...typography.caption,
-    color: colors.textSecondary,
-    flexShrink: 1,
-    marginRight: spacing.sm,
-  },
-  tooltipValue: {
-    ...typography.caption,
-    color: colors.text,
-    fontWeight: '700',
+  bubbleValue: {
+    fontSize: 17,
+    lineHeight: 22,
     fontVariant: ['tabular-nums'],
+    flexShrink: 1,
   },
 });
 
