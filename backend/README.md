@@ -68,6 +68,7 @@ Aggregated hourly statistics:
 ### Statistics
 - `GET /api/stats` - Current network statistics
 - `GET /api/stats/history?range=48h` - Historical data (24h, 48h, 7d, 30d)
+- `GET /api/stats/health` - Network health: listening nodes, service flags breakdown, P2P v2 transport share, tip height (0.9 percentile), sync buckets and protocol versions
 
 ### Nodes
 - `GET /api/nodes` - List all nodes (paginated)

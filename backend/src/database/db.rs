@@ -131,6 +131,29 @@ pub struct ProviderStats {
     pub top10_share: f64,
 }
 
+#[derive(Serialize, sqlx::FromRow, Debug)]
+pub struct HealthRow {
+    pub listening_nodes: i64,
+    pub full_archive: i64,
+    pub pruned: i64,
+    pub witness: i64,
+    pub compact_filters: i64,
+    pub bloom: i64,
+    pub p2p_v2: i64,
+    pub tip_height: Option<i32>,
+    pub synced: i64,
+    pub behind_1_144: i64,
+    pub behind_145_1008: i64,
+    pub far_behind: i64,
+    pub ahead_or_invalid: i64,
+}
+
+#[derive(Serialize, sqlx::FromRow, Debug)]
+pub struct ProtocolVersionRow {
+    pub version: i32,
+    pub nodes: i64,
+}
+
 impl Database {
     pub async fn new() -> Result<Self> {
         dotenvy::dotenv().ok();
@@ -498,6 +521,88 @@ impl Database {
             top5_share: share_pct(top5_nodes, geolocated_nodes),
             top10_share: share_pct(top10_nodes, geolocated_nodes),
         })
+    }
+
+    pub async fn get_network_health_stats(&self) -> Result<serde_json::Value> {
+        let row = sqlx::query_as!(
+            HealthRow,
+            r#"
+            WITH tip AS (
+                SELECT percentile_disc(0.9) WITHIN GROUP (ORDER BY start_height) AS h
+                FROM bnetwork
+                WHERE incoming = TRUE AND start_height > 0
+            )
+            SELECT
+                COUNT(*) AS "listening_nodes!",
+                COUNT(*) FILTER (WHERE b.services ~ '(NETWORK\||NETWORK\))') AS "full_archive!",
+                COUNT(*) FILTER (WHERE b.services ~ 'NETWORK_LIMITED\||NETWORK_LIMITED\)'
+                                 AND b.services !~ '(NETWORK\||NETWORK\))') AS "pruned!",
+                COUNT(*) FILTER (WHERE b.services ~ '(WITNESS\||WITNESS\))') AS "witness!",
+                COUNT(*) FILTER (WHERE b.services ~ '(COMPACT_FILTERS\||COMPACT_FILTERS\))') AS "compact_filters!",
+                COUNT(*) FILTER (WHERE b.services ~ '(BLOOM\||BLOOM\))') AS "bloom!",
+                COUNT(*) FILTER (WHERE b.services ~ '(P2P_V2\||P2P_V2\))') AS "p2p_v2!",
+                MAX(t.h) AS tip_height,
+                COUNT(*) FILTER (WHERE t.h IS NOT NULL AND b.start_height > 0
+                                 AND b.start_height BETWEEN t.h - 6 AND t.h + 6) AS "synced!",
+                COUNT(*) FILTER (WHERE t.h IS NOT NULL AND b.start_height > 0
+                                 AND b.start_height BETWEEN t.h - 144 AND t.h - 7) AS "behind_1_144!",
+                COUNT(*) FILTER (WHERE t.h IS NOT NULL AND b.start_height > 0
+                                 AND b.start_height BETWEEN t.h - 1008 AND t.h - 145) AS "behind_145_1008!",
+                COUNT(*) FILTER (WHERE t.h IS NOT NULL AND b.start_height > 0
+                                 AND b.start_height < t.h - 1008) AS "far_behind!",
+                COUNT(*) FILTER (WHERE b.start_height IS NULL OR b.start_height <= 0
+                                 OR (t.h IS NOT NULL AND b.start_height > t.h + 6)) AS "ahead_or_invalid!"
+            FROM bnetwork b
+            CROSS JOIN tip t
+            WHERE b.incoming = TRUE
+            "#
+        )
+        .fetch_one(&self.0)
+        .await
+        .context("Fallo al obtener las métricas de salud de la red")?;
+
+        let version_rows = sqlx::query_as!(
+            ProtocolVersionRow,
+            r#"
+            SELECT protocol_version AS "version!", COUNT(*) AS "nodes!"
+            FROM bnetwork
+            WHERE incoming = TRUE AND protocol_version IS NOT NULL
+            GROUP BY protocol_version
+            ORDER BY COUNT(*) DESC, protocol_version DESC
+            LIMIT 8
+            "#
+        )
+        .fetch_all(&self.0)
+        .await
+        .context("Fallo al obtener las versiones de protocolo")?;
+
+        Ok(serde_json::json!({
+            "listening_nodes": row.listening_nodes,
+            "services": {
+                "full_archive": row.full_archive,
+                "pruned": row.pruned,
+                "witness": row.witness,
+                "compact_filters": row.compact_filters,
+                "bloom": row.bloom,
+                "p2p_v2": row.p2p_v2
+            },
+            "v2_transport_share": share_pct(row.p2p_v2, row.listening_nodes),
+            "tip_height": row.tip_height,
+            "sync": {
+                "synced": row.synced,
+                "behind_1_144": row.behind_1_144,
+                "behind_145_1008": row.behind_145_1008,
+                "far_behind": row.far_behind,
+                "ahead_or_invalid": row.ahead_or_invalid
+            },
+            "protocol_versions": version_rows
+                .iter()
+                .map(|r| serde_json::json!({
+                    "version": r.version,
+                    "nodes": r.nodes
+                }))
+                .collect::<Vec<_>>()
+        }))
     }
     pub async fn get_recent_nodes(&self, limit: i64, offset: i64) -> Result<Vec<NodeInfo>> {
         let records = sqlx::query!(
