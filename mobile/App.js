@@ -9,7 +9,7 @@ import DashboardScreen from './src/screens/DashboardScreen';
 import NodeListScreen from './src/screens/NodeListScreen';
 import NodeDetailScreen from './src/screens/NodeDetailScreen';
 import CheckNodeScreen from './src/screens/CheckNodeScreen';
-import GeographyScreen from './src/screens/GeographyScreen';
+import DecentralizationScreen from './src/screens/DecentralizationScreen';
 import SoftwareScreen from './src/screens/SoftwareScreen';
 import MyNodesScreen from './src/screens/MyNodesScreen';
 import { FavoritesProvider } from './src/services/FavoritesContext';
@@ -82,13 +82,13 @@ function SoftwareStack() {
   );
 }
 
-function GeographyStack() {
+function DecentralizationStack() {
   return (
     <Stack.Navigator
-      initialRouteName="Geography"
+      initialRouteName="Decentralization"
       screenOptions={stackScreenOptions}
     >
-      <Stack.Screen name="Geography" component={GeographyScreen} options={{ title: 'Geography' }} />
+      <Stack.Screen name="Decentralization" component={DecentralizationScreen} options={{ title: 'Decentralization' }} />
     </Stack.Navigator>
   );
 }
@@ -158,10 +158,10 @@ export default function App() {
             }}
           />
           <Tab.Screen
-            name="Geography"
-            component={GeographyStack}
+            name="Decentralization"
+            component={DecentralizationStack}
             options={{
-              title: 'Geography',
+              title: 'Map',
               tabBarIcon: ({ focused, color, size }) => (
                 <Ionicons name={focused ? 'earth' : 'earth-outline'} size={size} color={color} />
               ),
