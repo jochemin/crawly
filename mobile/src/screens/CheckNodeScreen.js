@@ -115,9 +115,11 @@ const UnreachableResult = ({ result }) => (
     </View>
 );
 
-const CheckNodeScreen = ({ navigation }) => {
-    const [address, setAddress] = useState('');
-    const [port, setPort] = useState('8333');
+const CheckNodeScreen = ({ navigation, route }) => {
+    const [address, setAddress] = useState(route?.params?.address || '');
+    const [port, setPort] = useState(
+        route?.params?.port != null ? String(route.params.port) : '8333'
+    );
     const [loading, setLoading] = useState(false);
     const [result, setResult] = useState(null);
     const [error, setError] = useState('');

@@ -11,7 +11,7 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { useNavigation } from '@react-navigation/native';
-import { fetchNodeDetails } from '../services/api';
+import { fetchNodeDetails, fetchNodeV2 } from '../services/api';
 import { useFavorites } from '../services/FavoritesContext';
 import { timeAgo } from '../utils/format';
 import { colors, spacing, radius, typography, card } from '../theme';
@@ -52,6 +52,61 @@ const computeStatus = (node) => {
     return STATUS.offline;
 };
 
+const UPTIME_BAR_COUNT = 7;
+const UPTIME_BAR_HEIGHT = 22;
+
+// Mini bar strip: one bar per day for the last 7 days, filled by success ratio.
+const MiniUptimeBars = ({ daily }) => {
+    const lastDays = Array.isArray(daily) ? daily.slice(-UPTIME_BAR_COUNT) : [];
+    return (
+        <View style={styles.barsRow} accessibilityLabel="Uptime for the last 7 days">
+            {Array.from({ length: UPTIME_BAR_COUNT }).map((_, index) => {
+                const day = lastDays[index];
+                const ok = day && typeof day.ok === 'number' ? day.ok : 0;
+                const fail = day && typeof day.fail === 'number' ? day.fail : 0;
+                const total = ok + fail;
+                const ratio = total > 0 ? ok / total : null;
+                const fillColor = ratio === null
+                    ? colors.border
+                    : ratio >= 0.99
+                        ? colors.success
+                        : ratio >= 0.5
+                            ? colors.warning
+                            : colors.danger;
+                const fillHeight = ratio === null
+                    ? 0
+                    : Math.max(3, Math.round(ratio * UPTIME_BAR_HEIGHT));
+                return (
+                    <View key={index} style={styles.barSlot}>
+                        <View
+                            style={[
+                                styles.barFill,
+                                { height: fillHeight, backgroundColor: fillColor },
+                            ]}
+                        />
+                    </View>
+                );
+            })}
+        </View>
+    );
+};
+
+const uptimeLabel = (uptime) => {
+    if (!uptime || typeof uptime.uptime_7d !== 'number') return '7d uptime n/a';
+    const pct = uptime.uptime_7d.toLocaleString(undefined, {
+        minimumFractionDigits: 1,
+        maximumFractionDigits: 1,
+    });
+    return `7d uptime ${pct}%`;
+};
+
+const clientLabel = (node) => {
+    if (node && node.client) {
+        return node.version ? `${node.client} ${node.version}` : String(node.client);
+    }
+    return softwareLabel(node && node.soft);
+};
+
 const MyNodesScreen = () => {
     const navigation = useNavigation();
     const { favorites, loaded, removeFavorite } = useFavorites();
@@ -76,13 +131,19 @@ const MyNodesScreen = () => {
         const results = await Promise.all(
             favorites.map(async (favorite) => {
                 try {
-                    const node = await fetchNodeDetails(favorite.address);
+                    const node = await fetchNodeV2(favorite.address);
                     return [favorite.address, { node }];
-                } catch (error) {
-                    if (error && error.status === 404) {
-                        return [favorite.address, { notFound: true }];
+                } catch (v2Error) {
+                    console.warn('Node v2 fetch failed, falling back to v1:', v2Error);
+                    try {
+                        const node = await fetchNodeDetails(favorite.address);
+                        return [favorite.address, { node }];
+                    } catch (error) {
+                        if (error && error.status === 404) {
+                            return [favorite.address, { notFound: true }];
+                        }
+                        return [favorite.address, { failed: true }];
                     }
-                    return [favorite.address, { failed: true }];
                 }
             })
         );
@@ -145,9 +206,29 @@ const MyNodesScreen = () => {
                     </View>
                     <Text style={styles.address} numberOfLines={1}>{item.address}</Text>
                     <Text style={styles.software} numberOfLines={1}>
-                        {softwareLabel(node && node.soft)}
+                        {clientLabel(node)}
                     </Text>
                     <Text style={styles.lastSeen}>{lastSeen}</Text>
+                    {node ? (
+                        <View style={styles.uptimeRow}>
+                            <Text style={styles.uptimeText}>
+                                {uptimeLabel(node.uptime)}
+                            </Text>
+                            <MiniUptimeBars daily={node.uptime && node.uptime.daily} />
+                        </View>
+                    ) : null}
+                </TouchableOpacity>
+                <TouchableOpacity
+                    style={styles.checkButton}
+                    onPress={() => navigation.navigate('CheckNode', {
+                        address: item.address,
+                        port: node && node.port != null ? node.port : undefined,
+                    })}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Check ${item.label || item.address} now`}
+                    hitSlop={8}
+                >
+                    <Ionicons name="pulse-outline" size={22} color={colors.info} />
                 </TouchableOpacity>
                 <TouchableOpacity
                     style={styles.trashButton}
@@ -176,7 +257,11 @@ const MyNodesScreen = () => {
                 <View style={styles.emptyContainer}>
                     <Ionicons name="star-outline" size={48} color={colors.textMuted} />
                     <Text style={styles.emptyTitle}>No nodes yet</Text>
-                    <Text style={styles.emptyText}>Star a node to follow it here</Text>
+                    <Text style={styles.emptyText}>
+                        My Nodes keeps the nodes you star in one place, so you can
+                        follow their status and uptime. Star a node from the app,
+                        or check one now by address.
+                    </Text>
                     <TouchableOpacity
                         style={styles.emptyButton}
                         onPress={() => navigation.navigate('CheckNode')}
@@ -276,6 +361,41 @@ const styles = StyleSheet.create({
     lastSeen: {
         ...typography.caption,
         color: colors.textMuted,
+    },
+    uptimeRow: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'space-between',
+        marginTop: spacing.sm,
+    },
+    uptimeText: {
+        ...typography.caption,
+        color: colors.textSecondary,
+        marginRight: spacing.sm,
+    },
+    barsRow: {
+        flexDirection: 'row',
+        alignItems: 'flex-end',
+        gap: spacing.xs,
+    },
+    barSlot: {
+        width: 6,
+        height: UPTIME_BAR_HEIGHT,
+        justifyContent: 'flex-end',
+        backgroundColor: colors.surfaceAlt,
+        borderRadius: 2,
+        overflow: 'hidden',
+    },
+    barFill: {
+        width: '100%',
+        borderRadius: 2,
+    },
+    checkButton: {
+        width: 44,
+        height: 44,
+        alignItems: 'center',
+        justifyContent: 'center',
+        marginLeft: spacing.xs,
     },
     trashButton: {
         width: 44,
