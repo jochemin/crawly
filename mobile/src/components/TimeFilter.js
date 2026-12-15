@@ -2,6 +2,9 @@ import React from 'react';
 import { View, Text, StyleSheet, TouchableOpacity } from 'react-native';
 import { colors, spacing, radius, typography } from '../theme';
 
+// minHeight 36 + 4pt hitSlop top/bottom => touch target >= 44dp
+const HIT_SLOP = { top: 4, bottom: 4, left: 2, right: 2 };
+
 const TimeFilter = ({ value, onChange }) => {
   const options = [
     { key: '24h', label: '24H' },
@@ -21,6 +24,10 @@ const TimeFilter = ({ value, onChange }) => {
             value === option.key && styles.buttonActive
           ]}
           onPress={() => onChange(option.key)}
+          hitSlop={HIT_SLOP}
+          accessibilityRole="button"
+          accessibilityLabel={option.label}
+          accessibilityState={{ selected: value === option.key }}
         >
           <Text style={[
             styles.text,
@@ -45,10 +52,12 @@ const styles = StyleSheet.create({
   },
   button: {
     flex: 1,
+    minHeight: 36,
     paddingVertical: spacing.sm,
     paddingHorizontal: spacing.md,
     borderRadius: radius.sm,
     alignItems: 'center',
+    justifyContent: 'center',
   },
   buttonActive: {
     backgroundColor: colors.accent,

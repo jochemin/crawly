@@ -1,23 +1,27 @@
 import React, { useState, useEffect } from 'react';
-import { View, Text, StyleSheet, Dimensions } from 'react-native';
-import { LineChart } from 'react-native-chart-kit';
+import { View, Text, StyleSheet, ActivityIndicator, TouchableOpacity } from 'react-native';
+import LineChart from './LineChart';
 import TimeFilter from './TimeFilter';
 import { colors, spacing, radius, typography } from '../theme';
 
-const screenWidth = Dimensions.get('window').width;
+const CHART_HEIGHT = 180;
 
 const ChartCard = ({ title, loadData, dataKey, color = colors.accent }) => {
   const [timeRange, setTimeRange] = useState('24h');
   const [data, setData] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState(null);
 
   const loadChartData = async (range) => {
     setLoading(true);
+    setError(null);
     try {
       const result = await loadData(range);
-      setData(result);
-    } catch (error) {
-      console.error('Error loading chart data:', error);
+      setData(Array.isArray(result) ? result : []);
+    } catch (err) {
+      console.error('Error loading chart data:', err);
+      setError(err);
+      setData([]);
     } finally {
       setLoading(false);
     }
@@ -31,52 +35,43 @@ const ChartCard = ({ title, loadData, dataKey, color = colors.accent }) => {
     setTimeRange(newRange);
   };
 
-  const getChartData = () => {
-    if (!data || data.length === 0) return null;
-
-    const slicedData = data.slice(-7);
-    return {
-      labels: slicedData.map((h) => {
-        const date = new Date(h.snapshot_time);
-        return `${date.getDate()}/${date.getMonth() + 1}`;
-      }),
-      datasets: [{
-        data: slicedData.map(h => h[dataKey] || 0),
-        color: () => color,
-        strokeWidth: 2
-      }]
-    };
-  };
-
-  const chartData = getChartData();
+  const hasData = data.length > 0;
+  const series = hasData
+    ? [{ name: title, color, values: data.map((h) => Number(h[dataKey]) || 0) }]
+    : [];
+  const timestamps = hasData ? data.map((h) => h.snapshot_time) : [];
 
   return (
     <View style={styles.chartCard}>
       <Text style={styles.chartTitle}>{title}</Text>
       <TimeFilter value={timeRange} onChange={handleTimeChange} />
-      {chartData ? (
-        <LineChart
-          data={chartData}
-          width={screenWidth - 64}
-          height={160}
-          chartConfig={{
-            backgroundColor: colors.surface,
-            backgroundGradientFrom: colors.surface,
-            backgroundGradientTo: colors.surface,
-            decimalPlaces: 0,
-            color: () => color,
-            labelColor: () => colors.textMuted,
-            style: { borderRadius: radius.lg },
-            propsForDots: { r: 3, strokeWidth: 2, stroke: color }
-          }}
-          bezier
-          withDots={false}
-          withShadow={false}
-          withInnerLines={false}
-          style={{ borderRadius: radius.lg, marginVertical: spacing.sm }}
-        />
+      {loading ? (
+        <View style={styles.stateContainer}>
+          <ActivityIndicator size="small" color={colors.accent} />
+        </View>
+      ) : error ? (
+        <View style={styles.stateContainer}>
+          <Text style={styles.errorText}>Could not load chart data.</Text>
+          <TouchableOpacity
+            style={styles.retryButton}
+            onPress={() => loadChartData(timeRange)}
+            accessibilityRole="button"
+            accessibilityLabel={`Retry loading ${title}`}
+          >
+            <Text style={styles.retryButtonText}>Retry</Text>
+          </TouchableOpacity>
+        </View>
+      ) : !hasData ? (
+        <View style={styles.stateContainer}>
+          <Text style={styles.noData}>No data for this period</Text>
+        </View>
       ) : (
-        <Text style={styles.noData}>No historical data</Text>
+        <LineChart
+          series={series}
+          timestamps={timestamps}
+          height={CHART_HEIGHT}
+          range={timeRange}
+        />
       )}
     </View>
   );
@@ -98,11 +93,34 @@ const styles = StyleSheet.create({
     color: colors.text,
     marginBottom: spacing.sm,
   },
+  stateContainer: {
+    height: CHART_HEIGHT,
+    alignItems: 'center',
+    justifyContent: 'center',
+    padding: spacing.md,
+  },
   noData: {
     ...typography.body,
     color: colors.textMuted,
     textAlign: 'center',
-    padding: spacing.xl,
+  },
+  errorText: {
+    ...typography.body,
+    color: colors.textSecondary,
+    textAlign: 'center',
+    marginBottom: spacing.md,
+  },
+  retryButton: {
+    backgroundColor: colors.accent,
+    borderRadius: radius.lg,
+    paddingVertical: spacing.sm,
+    paddingHorizontal: spacing.xl,
+    minHeight: 44,
+    justifyContent: 'center',
+  },
+  retryButtonText: {
+    ...typography.h3,
+    color: colors.accentText,
   },
 });
 
