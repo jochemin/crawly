@@ -38,7 +38,6 @@ struct Stats {
     i2p_nodes: i64,
     core30_nodes: i64,
     knots_nodes: i64,
-    bip110_nodes: i64,
     updated_at: String,
 }
 
@@ -105,7 +104,6 @@ fn zero_stats() -> Stats {
         i2p_nodes: 0,
         core30_nodes: 0,
         knots_nodes: 0,
-        bip110_nodes: 0,
         updated_at: chrono::Utc::now().to_rfc3339(),
     }
 }
@@ -131,7 +129,6 @@ async fn refresh_stats_cache(db: &db::Database, cache: &StatsCache) {
                 i2p_nodes: stats.i2p_nodes,
                 core30_nodes: stats.core30_nodes,
                 knots_nodes: stats.knots_nodes,
-                bip110_nodes: stats.bip110_nodes,
                 updated_at: chrono::Utc::now().to_rfc3339(),
             };
             match serde_json::to_value(payload) {

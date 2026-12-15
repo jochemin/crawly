@@ -130,7 +130,6 @@ pub struct CombinedStats {
     pub i2p_nodes: i64,
     pub core30_nodes: i64,
     pub knots_nodes: i64,
-    pub bip110_nodes: i64,
 }
 
 #[derive(Serialize, sqlx::FromRow, Debug)]
@@ -450,8 +449,7 @@ impl Database {
                 COUNT(*) FILTER (WHERE type IN ('onionv2', 'onionv3') AND incoming = TRUE) AS "tor_nodes!",
                 COUNT(*) FILTER (WHERE type = 'i2p' AND incoming = TRUE) AS "i2p_nodes!",
                 COUNT(*) FILTER (WHERE soft LIKE '/Satoshi:30%' AND incoming = TRUE) AS "core30_nodes!",
-                COUNT(*) FILTER (WHERE soft LIKE '%Knots%' AND incoming = TRUE) AS "knots_nodes!",
-                COUNT(*) FILTER (WHERE (soft LIKE '%+bip110%' OR soft LIKE '%UASF-BIP110%') AND incoming = TRUE) AS "bip110_nodes!"
+                COUNT(*) FILTER (WHERE soft LIKE '%Knots%' AND incoming = TRUE) AS "knots_nodes!"
             FROM bnetwork
             "#
         )

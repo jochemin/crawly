@@ -1,0 +1,5 @@
+-- Audit of duplicate idi_* indexes (expected idx_* twins).
+-- Reviewed every existing migration: no idx_* index exists for ANY of the
+-- candidate idi_* indexes (idi_bnetwork_incoming_true, idi_bnetwork_ip_country_null,
+-- idi_bnetwork_services_gin, idi_bnetwork_soft, idi_bnetwork_soft_gin, idi_bnetwork_type).
+-- Per the rule "if a twin is missing, do not drop that one", nothing is dropped here.
