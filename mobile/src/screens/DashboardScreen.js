@@ -432,7 +432,7 @@ const DashboardScreen = ({ navigation }) => {
           </View>
         )}
 
-        {nonListening && Number(nonListening.seen_clearnet) > 0 && (
+        {nonListening && estimate && Number(nonListening.seen_clearnet) > 0 && (
           <View style={styles.nonListening}>
             <Text style={styles.nonListeningTitle}>Nodes that don't accept connections</Text>
             <Text style={styles.nonListeningSeen}>
