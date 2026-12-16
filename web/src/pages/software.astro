@@ -1,11 +1,12 @@
 ---
 import Base from '../layouts/Base.astro';
+import SoftwareField from '../components/SoftwareField.astro';
 ---
 
 <Base title="Bitcoin node software: versions and clients | Crawly" description="Which Bitcoin node implementations and versions reachable nodes run, and how many run versions that no longer get security fixes.">
   <div id="error" class="error" role="alert" hidden>Couldn't reach the Crawly server. Reload to retry.</div>
 
-  <h1>Node software</h1>
+  <SoftwareField />
   <p class="lead">Bitcoin Core runs on <span class="num" id="core-share">–</span> of reachable nodes.</p>
 
   <section>

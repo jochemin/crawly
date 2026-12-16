@@ -1,0 +1,104 @@
+---
+// Toda la red como un campo de puntos (1 punto = 10 nodos), agrupados por software.
+---
+<section class="band sf" data-software-field aria-labelledby="sf-title">
+  <div class="band-inner">
+    <h1 id="sf-title" class="band-title">
+      <span class="sf-pct" data-eol-share>–</span> of reachable nodes run a Bitcoin Core version that no longer gets security fixes.
+    </h1>
+    <canvas data-field aria-hidden="true"></canvas>
+    <ul class="sf-legend" data-legend></ul>
+    <p class="band-foot">One dot is 10 nodes. Bitcoin Core gets security fixes for its three newest major versions. Updated <span data-updated>–</span>.</p>
+  </div>
+</section>
+
+<style is:global>
+  .band {
+    --sea: #0F2B40; --deep: #0A1D2C; --seen: #F2900F; --knots: #3CC7B5; --other: #8FA3B6; --text: #E8EEF3; --text2: #A9BBCB;
+    width: 100vw; margin-left: calc(50% - 50vw); margin-top: -32px; margin-bottom: 40px;
+    background: linear-gradient(180deg, var(--sea) 0%, var(--deep) 100%); color: var(--text);
+  }
+  .band-inner { max-width: 1280px; margin: 0 auto; padding: 40px 20px 28px; }
+  .band-title {
+    font: 600 clamp(26px, 3.8vw, 46px)/1.1 'Barlow Semi Condensed', Barlow, sans-serif;
+    letter-spacing: -0.01em; max-width: 28ch; margin: 0 0 28px; color: var(--text);
+  }
+  .band-foot { font-size: 14px; color: var(--text2); margin: 16px 0 0; max-width: 80ch; }
+  .sf-pct { color: var(--seen); white-space: nowrap; }
+  .sf canvas { display: block; width: 100%; }
+  .sf-legend { list-style: none; margin: 18px 0 0; padding: 0; display: flex; flex-wrap: wrap; gap: 10px 28px; }
+  .sf-legend li { display: flex; align-items: center; gap: 8px; font-size: 15px; }
+  .sf-legend .k { width: 12px; height: 12px; border-radius: 50%; flex: none; }
+  .sf-legend .n { font-family: 'Barlow Semi Condensed', Barlow, sans-serif; font-weight: 600; font-variant-numeric: tabular-nums; }
+  .sf-legend .p { color: var(--text2); }
+</style>
+
+<script>
+  import { api, formatNumber, formatPct } from '../lib/api.js';
+
+  const PER_DOT = 10;
+  const root = document.querySelector('[data-software-field]');
+  const cv = root.querySelector('[data-field]');
+  const css = getComputedStyle(root);
+  const col = (v) => css.getPropertyValue(v).trim();
+  let groups = [];
+
+  function draw() {
+    const total = groups.reduce((a, g) => a + g.dots, 0);
+    if (!total) return;
+    const w = cv.clientWidth, cols = w < 640 ? 50 : 100, step = w / cols;
+    const rows = Math.ceil(total / cols), h = Math.ceil(rows * step);
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr); cv.style.height = `${h}px`;
+    const ctx = cv.getContext('2d'); ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    const r = step * 0.36;
+    let i = 0;
+    for (const g of groups) {
+      for (let k = 0; k < g.dots; k++, i++) {
+        const x = (i % cols + 0.5) * step, y = (Math.floor(i / cols) + 0.5) * step;
+        ctx.beginPath(); ctx.arc(x, y, g.hollow ? r * 0.8 : r, 0, 6.2832);
+        if (g.hollow) { ctx.strokeStyle = g.color; ctx.lineWidth = Math.max(1, step * 0.12); ctx.stroke(); }
+        else { ctx.fillStyle = g.color; ctx.fill(); }
+      }
+    }
+  }
+
+  function legend(reachable) {
+    const ul = root.querySelector('[data-legend]'); ul.replaceChildren();
+    for (const g of groups) {
+      const li = document.createElement('li');
+      const k = document.createElement('span'); k.className = 'k';
+      k.style.background = g.hollow ? 'transparent' : g.color; k.style.border = `2px solid ${g.color}`;
+      const name = document.createElement('span'); name.textContent = g.name;
+      const n = document.createElement('span'); n.className = 'n'; n.textContent = formatNumber(g.nodes);
+      const p = document.createElement('span'); p.className = 'p'; p.textContent = formatPct((g.nodes / reachable) * 100);
+      li.append(k, name, n, p); ul.append(li);
+    }
+  }
+
+  async function load() {
+    const s = await api('/api/v2/software');
+    const latest = s.core_latest_major, oldest = latest - 2;
+    const majors = s.core_majors || [];
+    const supported = majors.filter((m) => m.major >= oldest).reduce((a, m) => a + m.nodes, 0);
+    const eol = s.core_eol_nodes ?? majors.filter((m) => m.major < oldest).reduce((a, m) => a + m.nodes, 0);
+    const core = (s.clients || []).find((c) => c.client === 'Bitcoin Core')?.nodes ?? supported + eol;
+    const knots = (s.clients || []).find((c) => c.client === 'Bitcoin Knots')?.nodes ?? 0;
+    const other = Math.max(s.reachable - core - knots, 0);
+    const coreRest = Math.max(core - supported - eol, 0); // Core sin versión mayor reconocible
+    groups = [
+      { name: `Bitcoin Core ${oldest}–${latest}`, nodes: supported + coreRest, color: col('--seen') },
+      { name: `Bitcoin Core ${oldest - 1} and older, no security fixes`, nodes: eol, color: col('--seen'), hollow: true },
+      { name: 'Bitcoin Knots', nodes: knots, color: col('--knots') },
+      { name: 'Other software', nodes: other, color: col('--other') },
+    ].filter((g) => g.nodes > 0).map((g) => ({ ...g, dots: Math.round(g.nodes / PER_DOT) }));
+    root.querySelector('[data-eol-share]').textContent = formatPct(s.core_eol_share ?? (eol / s.reachable) * 100, 0);
+    if (s.updated_at) root.querySelector('[data-updated]').textContent = new Date(s.updated_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    legend(s.reachable);
+    draw();
+  }
+
+  let rt;
+  window.addEventListener('resize', () => { clearTimeout(rt); rt = setTimeout(draw, 150); });
+  load().catch(() => { root.querySelector('.band-foot').textContent = "Couldn't reach the Crawly server. Reload to retry."; });
+</script>
