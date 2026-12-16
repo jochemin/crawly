@@ -1,0 +1,83 @@
+---
+// Interactive line chart. Static markup only; the data is fetched client-side
+// from /api/v2/history and drawn into an SVG by the <script> below.
+const { metric, title, initialRange = '30d' } = Astro.props;
+const RANGES = [
+  { value: '7d', label: '7d' },
+  { value: '30d', label: '30d' },
+  { value: '90d', label: '90d' },
+  { value: '1y', label: '1y' },
+  { value: 'all', label: 'All' },
+];
+const selected = RANGES.some((r) => r.value === initialRange) ? initialRange : '30d';
+---
+
+<section
+  class="line-chart panel"
+  data-line-chart
+  data-metric={metric}
+  data-range={selected}
+>
+  <div class="lc-head">
+    <h2 class="lc-title">{title}</h2>
+    <div class="lc-ranges" role="group" aria-label="Chart time range">
+      {RANGES.map((r) => (
+        <button
+          type="button"
+          class="lc-chip"
+          data-range-value={r.value}
+          aria-pressed={r.value === selected}
+        >
+          {r.label}
+        </button>
+      ))}
+    </div>
+  </div>
+  <div class="lc-body">
+    <div class="lc-status" data-status aria-live="polite">–</div>
+    <div class="lc-plot" data-plot role="img" hidden>
+      <svg data-svg xmlns="http://www.w3.org/2000/svg" aria-hidden="true"></svg>
+      <div class="lc-bubble" data-bubble hidden>
+        <div class="lc-bubble-date" data-bubble-date></div>
+        <div class="lc-bubble-value num" data-bubble-value></div>
+      </div>
+    </div>
+  </div>
+  <ul class="lc-gaps" data-gaps hidden></ul>
+</section>
+
+<style>
+  .line-chart { margin-top: 32px; }
+  .lc-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 12px; }
+  .lc-title { margin: 0; }
+  .lc-ranges { display: flex; flex-wrap: wrap; gap: 8px; }
+  .lc-chip {
+    font: 500 13px/1 Barlow, system-ui, sans-serif;
+    color: var(--ink); background: transparent;
+    border: 1px solid var(--line); border-radius: 999px;
+    min-height: 44px; padding: 0 16px; cursor: pointer;
+  }
+  .lc-chip:hover { border-color: var(--ink2); }
+  .lc-chip[aria-pressed='true'] { background: var(--ink); color: var(--paper); border-color: var(--ink); }
+  .lc-chip:focus-visible { outline: 2px solid var(--signal-text); outline-offset: 2px; }
+  .lc-body { position: relative; min-height: 236px; }
+  .lc-status { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; text-align: center; padding: 0 16px; font-size: 15px; color: var(--ink2); }
+  .lc-plot { position: relative; }
+  .lc-plot svg { display: block; width: 100%; height: 236px; }
+  .lc-bubble {
+    position: absolute; z-index: 1; pointer-events: none;
+    min-width: 110px; max-width: 160px;
+    background: var(--surface); border: 1px solid var(--line);
+    border-radius: 10px; padding: 8px 10px;
+  }
+  .lc-bubble-date { font-size: 12px; color: var(--ink2); margin-bottom: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .lc-bubble-value { font-size: 17px; line-height: 22px; color: var(--ink); }
+  .lc-empty { font-size: 14px; }
+  @media (max-width: 480px) {
+    .lc-head { flex-direction: column; align-items: flex-start; }
+  }
+</style>
+
+<script>
+  /* filled in by a follow-up edit */
+</script>
