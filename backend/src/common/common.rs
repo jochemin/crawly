@@ -191,6 +191,18 @@ pub fn is_publicly_routable(ip: IpAddr) -> bool {
             if s[0] == 0x0100 && s[1] == 0 && s[2] == 0 && s[3] == 0 {
                 return false; // 100::/64 discard-only
             }
+            if s[0] == 0x0064 && s[1] == 0xFF9B && s[2] == 0x0001 {
+                return false; // 64:ff9b:1::/48 NAT64 de uso local
+            }
+            if (s[0] == 0x0064 && s[1] == 0xFF9B && s[2..6].iter().all(|&seg| seg == 0))
+                || s[0] == 0x2002
+            {
+                // 64:ff9b::/96 (NAT64) y 2002::/16 (6to4) llevan una IPv4 dentro:
+                // se decide por ella (si no, sirven para llegar a redes privadas).
+                let (hi, lo) = if s[0] == 0x2002 { (s[1], s[2]) } else { (s[6], s[7]) };
+                let embedded = [(hi >> 8) as u8, (hi & 0xFF) as u8, (lo >> 8) as u8, (lo & 0xFF) as u8];
+                return is_publicly_routable(IpAddr::V4(std::net::Ipv4Addr::from(embedded)));
+            }
             if s[0..5].iter().all(|&seg| seg == 0) && (s[5] == 0 || s[5] == 0xFFFF) {
                 // ::ffff:0:0/96 (IPv4-mapped) or ::/96 (IPv4-compatible):
                 // routability is decided by the embedded IPv4 address.
@@ -281,6 +293,19 @@ impl GeoIpReader {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn nat64_y_6to4_se_deciden_por_la_ipv4_interna() {
+        let p = |s: &str| is_publicly_routable(s.parse().unwrap());
+        assert!(!p("64:ff9b::a2a:1")); // 10.42.0.1
+        assert!(!p("64:ff9b::7f00:1")); // 127.0.0.1
+        assert!(p("64:ff9b::808:808")); // 8.8.8.8
+        assert!(!p("64:ff9b:1::1"));
+        assert!(!p("2002:7f00:1::")); // 127.0.0.1
+        assert!(!p("2002:c0a8:101::1")); // 192.168.1.1
+        assert!(p("2002:808:808::1")); // 8.8.8.8
+        assert!(p("2a01:4f9:3080:1729::2"));
+    }
     use super::is_publicly_routable;
     use std::net::{IpAddr, Ipv4Addr};
 

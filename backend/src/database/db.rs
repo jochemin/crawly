@@ -2013,7 +2013,13 @@ impl Database {
     }
 
     pub async fn search_nodes(&self, query: &str) -> Result<Vec<NodeInfo>> {
-        let pattern = format!("%{}%", query);
+        // Texto del usuario literal en ILIKE: se escapan los comodines (\\, %, _).
+        // La longitud la limita el manejador.
+        let escaped = query
+            .replace('\\', "\\\\")
+            .replace('%', "\\%")
+            .replace('_', "\\_");
+        let pattern = format!("%{}%", escaped);
         let records = sqlx::query!(
             "SELECT address, soft, country, city, isp, detected, added, incoming
             FROM bnetwork

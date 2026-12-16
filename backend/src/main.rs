@@ -1585,7 +1585,10 @@ async fn search_nodes_api(
     axum::Extension(db): axum::Extension<Arc<db::Database>>,
 ) -> Json<Vec<db::NodeInfo>> {
     let query = params.q.unwrap_or_default();
-    if query.trim().is_empty() {
+    let query = query.trim();
+    // Un texto largo hace la consulta ILIKE muy cara (denegación de servicio):
+    // ninguna dirección ni versión de software pasa de 100 caracteres.
+    if query.is_empty() || query.chars().count() > 100 {
         return Json(vec![]);
     }
     let nodes = db.search_nodes(&query).await.unwrap_or_default();
