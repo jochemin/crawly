@@ -111,6 +111,16 @@ pub async fn ensure_current(db: &Database, xpub: &Xpub) -> anyhow::Result<String
     Ok(address)
 }
 
+/// Comprobación pura de la respuesta de la API de direcciones de
+/// mempool.space: `Some(true)` si la dirección tiene transacciones
+/// (confirmadas o de mempool), `Some(false)` si ninguna, y `None` si
+/// faltan los campos esperados o no son numéricos.
+pub fn has_transactions(json: &serde_json::Value) -> Option<bool> {
+    let chain = json.get("chain_stats")?.get("tx_count")?.as_u64()?;
+    let mempool = json.get("mempool_stats")?.get("tx_count")?.as_u64()?;
+    Some(chain + mempool > 0)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -202,6 +212,43 @@ mod tests {
             msg.contains("índice 0"),
             "debe mencionar el índice: {}",
             msg
+        );
+    }
+
+    #[test]
+    fn has_transactions_detecta_transacciones() {
+        // Transacciones confirmadas y de mempool: suma > 0.
+        let json = serde_json::json!({
+            "chain_stats": { "tx_count": 2 },
+            "mempool_stats": { "tx_count": 1 }
+        });
+        assert_eq!(has_transactions(&json), Some(true));
+    }
+
+    #[test]
+    fn has_transactions_sin_transacciones() {
+        // Todos los contadores a cero: la dirección no ha recibido nada.
+        let json = serde_json::json!({
+            "chain_stats": { "tx_count": 0 },
+            "mempool_stats": { "tx_count": 0 }
+        });
+        assert_eq!(has_transactions(&json), Some(false));
+    }
+
+    #[test]
+    fn has_transactions_devuelve_none_si_faltan_campos() {
+        // Respuestas incompletas o mal formadas: None, no un fallo.
+        assert_eq!(has_transactions(&serde_json::json!({})), None);
+        assert_eq!(
+            has_transactions(&serde_json::json!({ "chain_stats": { "tx_count": 1 } })),
+            None
+        );
+        assert_eq!(
+            has_transactions(&serde_json::json!({
+                "chain_stats": { "tx_count": "x" },
+                "mempool_stats": { "tx_count": 0 }
+            })),
+            None
         );
     }
 }
