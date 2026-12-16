@@ -37,3 +37,16 @@ h1 { font-size: 28px; } h2 { font-size: 20px; margin-top: 32px; } h3 { font-size
 .wrap { max-width: var(--content); margin: 0 auto; padding: 0 20px; }
 .up { color: var(--up); } .down { color: var(--down); }
 @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
+
+/* Franja oscura de cabecera (portada, Software, Decentralization). */
+.band {
+  --sea: #0F2B40; --deep: #0A1D2C; --seen: #F2900F; --knots: #3CC7B5; --other: #8FA3B6; --text: #E8EEF3; --text2: #A9BBCB;
+  width: 100vw; margin-left: calc(50% - 50vw); margin-top: -32px; margin-bottom: 40px;
+  background: linear-gradient(180deg, var(--sea) 0%, var(--deep) 100%); color: var(--text);
+}
+.band-inner { max-width: 1280px; margin: 0 auto; padding: 40px 20px 28px; }
+.band-title {
+  font: 600 clamp(26px, 3.8vw, 46px)/1.1 'Barlow Semi Condensed', Barlow, sans-serif;
+  letter-spacing: -0.01em; max-width: 28ch; margin: 0 0 28px; color: var(--text);
+}
+.band-foot { font-size: 14px; color: var(--text2); margin: 16px 0 0; max-width: 80ch; }
