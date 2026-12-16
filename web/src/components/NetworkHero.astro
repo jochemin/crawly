@@ -1,0 +1,186 @@
+---
+// Portada: corte de la red. Arriba, nodos que se pueden situar (por país, 1 punto = 10 nodos);
+// línea de flotación con Crawly; abajo, nodos solo por Tor/I2P/CJDNS/Yggdrasil (sin ubicación posible).
+---
+<section class="wl" data-waterline aria-labelledby="wl-title">
+  <div class="wl-inner">
+    <h1 id="wl-title" class="wl-title">
+      Crawly reached <span class="wl-n" data-total>–</span> Bitcoin nodes in the last hour.
+    </h1>
+    <div class="wl-map">
+      <canvas data-map aria-hidden="true"></canvas>
+      <p class="wl-caption wl-seen"><span class="wl-n" data-located>–</span> of them can be placed on a map.</p>
+    </div>
+    <div class="wl-line" aria-hidden="true">
+      <picture class="wl-crab">
+        <source srcset="/crawly-192.webp 1x, /crawly-480.webp 2x" type="image/webp" />
+        <img src="/crawly-192.png" alt="" width="192" height="149" />
+      </picture>
+    </div>
+    <div class="wl-deep">
+      <p class="wl-caption wl-hidden"><span class="wl-n" data-hidden>–</span> answer only through Tor and I2P. Nobody can tell where they are.</p>
+      <canvas data-deep aria-hidden="true"></canvas>
+    </div>
+    <p class="wl-foot">
+      One dot is 10 nodes. <span data-unlocated></span> Updated <span data-updated>–</span>.
+    </p>
+  </div>
+</section>
+
+<style is:global>
+  .wl {
+    --sea: #0F2B40; --deep: #0A1D2C; --land: #2F4C66; --seen: #F2900F; --hidden: #A989F0; --foam: #6F93AF; --text: #E8EEF3; --text2: #A9BBCB;
+    width: 100vw; margin-left: calc(50% - 50vw); margin-top: -32px; margin-bottom: 40px;
+    background: linear-gradient(180deg, var(--sea) 0%, var(--sea) 58%, var(--deep) 100%);
+    color: var(--text);
+  }
+  .wl-inner { max-width: 1280px; margin: 0 auto; padding: 40px 20px 28px; }
+  .wl-title {
+    font: 600 clamp(28px, 4.4vw, 54px)/1.08 'Barlow Semi Condensed', Barlow, sans-serif;
+    letter-spacing: -0.01em; max-width: 20ch; margin: 0 0 28px; color: var(--text);
+  }
+  .wl-n { font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .wl-title .wl-n { color: var(--text); }
+  .wl-seen .wl-n { color: var(--seen); }
+  .wl-hidden .wl-n { color: var(--hidden); }
+  .wl-map { position: relative; }
+  .wl-map canvas, .wl-deep canvas { display: block; width: 100%; }
+  .wl-caption {
+    font: 600 clamp(17px, 2vw, 24px)/1.25 'Barlow Semi Condensed', Barlow, sans-serif;
+    max-width: 30ch; margin: 0;
+  }
+  .wl-seen { position: absolute; left: 0; bottom: 6%; }
+  .wl-line { position: relative; height: 0; border-top: 1px dashed var(--foam); margin-top: 8px; }
+  .wl-crab { position: absolute; right: 2%; bottom: -10px; }
+  .wl-crab img { display: block; width: clamp(80px, 11vw, 150px); height: auto; }
+  .wl-deep { padding-top: 22px; }
+  .wl-hidden { margin-bottom: 14px; }
+  .wl-foot { font-size: 14px; color: var(--text2); margin: 14px 0 0; }
+  @media (max-width: 640px) {
+    .wl-seen { position: static; margin-top: 10px; }
+    .wl-crab { bottom: -6px; }
+  }
+</style>
+
+<script>
+  import { api, formatNumber } from '../lib/api.js';
+  import grid from '../data/world-grid.json';
+
+  const PER_DOT = 10;
+  const HIDDEN_NETS = ['onion', 'i2p', 'cjdns', 'yggdrasil'];
+  const root = document.querySelector('[data-waterline]');
+  const mapCv = root.querySelector('[data-map]'), deepCv = root.querySelector('[data-deep]');
+  const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const css = getComputedStyle(root);
+  const C = { land: css.getPropertyValue('--land').trim(), seen: css.getPropertyValue('--seen').trim(), hidden: css.getPropertyValue('--hidden').trim() };
+
+  // Celdas de tierra por país (rachas en base 36, inicios en delta).
+  const cells = {}; const land = [];
+  for (const [cc, s] of Object.entries(grid.c)) {
+    let prev = 0; const list = (cells[cc] = []);
+    for (const tok of s.split(',')) {
+      const [a, b] = tok.split('.');
+      const start = prev + parseInt(a, 36), len = b ? parseInt(b, 36) : 1;
+      for (let i = 0; i < len; i++) { list.push(start + i); land.push(start + i); }
+      prev = start;
+    }
+  }
+
+  // Aleatorio con semilla: la misma colocación en cada visita.
+  function rng(seed) { let s = seed >>> 0; return () => ((s = (s * 1664525 + 1013904223) >>> 0) / 4294967296); }
+
+  let seen = [], hidden = [];
+  function place(countries, hiddenCount) {
+    const r = rng(20261216);
+    seen = [];
+    for (const { country, nodes } of countries) {
+      const list = cells[country]; const n = Math.round(nodes / PER_DOT);
+      if (!list || !n) continue;
+      for (let i = 0; i < n; i++) {
+        const cell = list[Math.floor(r() * list.length)];
+        seen.push({ x: (cell % grid.w) + 0.15 + r() * 0.7, y: Math.floor(cell / grid.w) + 0.15 + r() * 0.7 });
+      }
+    }
+    hidden = [];
+    const n = Math.round(hiddenCount / PER_DOT);
+    for (let i = 0; i < n; i++) hidden.push({ x: r(), y: Math.pow(r(), 0.8), a: 0.35 + r() * 0.6 });
+  }
+
+  function setup(cv, aspect) {
+    const w = cv.clientWidth, h = Math.round(w * aspect), dpr = Math.min(window.devicePixelRatio || 1, 2);
+    cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr); cv.style.height = `${h}px`;
+    const ctx = cv.getContext('2d'); ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    return { ctx, w, h };
+  }
+
+  function drawMap(progress) {
+    const { ctx, w, h } = setup(mapCv, grid.h / grid.w);
+    const cs = w / grid.w;
+    ctx.fillStyle = C.land;
+    const rl = Math.max(cs * 0.26, 0.7);
+    for (const cell of land) {
+      ctx.beginPath(); ctx.arc(((cell % grid.w) + 0.5) * cs, (Math.floor(cell / grid.w) + 0.5) * cs, rl, 0, 6.2832); ctx.fill();
+    }
+    const edge = progress * grid.w;
+    ctx.globalCompositeOperation = 'lighter';
+    const rs = Math.max(cs * 0.34, 1.1);
+    for (const d of seen) {
+      if (d.x > edge) continue;
+      const fresh = Math.max(0, 1 - (edge - d.x) / 8);
+      ctx.globalAlpha = 0.75;
+      ctx.fillStyle = C.seen;
+      ctx.beginPath(); ctx.arc(d.x * cs, d.y * cs, rs * (1 + fresh), 0, 6.2832); ctx.fill();
+    }
+    ctx.globalAlpha = 1; ctx.globalCompositeOperation = 'source-over';
+    if (progress < 1) {
+      ctx.strokeStyle = 'rgba(242,144,15,0.55)'; ctx.lineWidth = 1;
+      ctx.beginPath(); ctx.moveTo(edge * cs, 0); ctx.lineTo(edge * cs, h); ctx.stroke();
+    }
+  }
+
+  function drawDeep(progress) {
+    const narrow = deepCv.clientWidth < 640;
+    const { ctx, w, h } = setup(deepCv, narrow ? 0.55 : 0.2);
+    const r = Math.max((w / grid.w) * 0.34, 1.1);
+    ctx.fillStyle = C.hidden;
+    const shown = Math.floor(hidden.length * progress);
+    for (let i = 0; i < shown; i++) {
+      const d = hidden[i];
+      ctx.globalAlpha = d.a;
+      ctx.beginPath(); ctx.arc(r + d.x * (w - 2 * r), r + d.y * (h - 2 * r), r, 0, 6.2832); ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+  }
+
+  function animate() {
+    if (reduce) { drawMap(1); drawDeep(1); return; }
+    const t0 = performance.now(), SWEEP = 1800, SINK = 1200;
+    const frame = (now) => {
+      const t = now - t0;
+      drawMap(Math.min(t / SWEEP, 1));
+      drawDeep(Math.min(Math.max((t - SWEEP * 0.6) / SINK, 0), 1));
+      if (t < SWEEP * 0.6 + SINK) requestAnimationFrame(frame);
+    };
+    requestAnimationFrame(frame);
+  }
+
+  async function load() {
+    const [s, d] = await Promise.all([api('/api/v2/summary'), api('/api/v2/decentralization')]);
+    const nets = s.networks || {};
+    const hiddenCount = HIDDEN_NETS.reduce((a, k) => a + (nets[k] || 0), 0);
+    const located = (d.countries || []).reduce((a, c) => a + c.nodes, 0);
+    const unlocated = Math.max((nets.ipv4 || 0) + (nets.ipv6 || 0) - located, 0);
+    root.querySelector('[data-total]').textContent = formatNumber(s.reachable);
+    root.querySelector('[data-located]').textContent = formatNumber(located);
+    root.querySelector('[data-hidden]').textContent = formatNumber(hiddenCount);
+    if (unlocated > 0) root.querySelector('[data-unlocated]').textContent = `${formatNumber(unlocated)} more use a public address Crawly couldn't locate.`;
+    if (s.updated_at) root.querySelector('[data-updated]').textContent = new Date(s.updated_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    place(d.countries || [], hiddenCount);
+    animate();
+  }
+
+  drawMap(0);
+  let rt;
+  window.addEventListener('resize', () => { clearTimeout(rt); rt = setTimeout(() => { drawMap(1); drawDeep(1); }, 150); });
+  load().catch(() => { root.querySelector('.wl-foot').textContent = "Couldn't reach the Crawly server. Reload to retry."; drawMap(1); });
+</script>
