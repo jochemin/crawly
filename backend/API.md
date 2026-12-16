@@ -337,7 +337,7 @@ Fields:
 - `history[]`: `{day, seen_clearnet, seen_reachable}`.
 - `method`: plain-English explanation shown in the app.
 
-Inbound IPs are never stored: only `sha3(daily salt || ip)`, with the salt kept in memory and replaced every UTC day.
+Inbound peer IPs are stored for 90 days for internal use only; the API publishes aggregates (and, for `/api/v2/node/{address}`, the last contact of that one address).
 
 ---
 
@@ -359,6 +359,24 @@ Event kinds:
 ```
 
 `last_24h` counts events of the previous 24 hours by kind; `total` is all events currently stored (retention: 90 days). When there is no data yet, the endpoint returns zeros.
+
+---
+
+## Donations
+
+Bitcoin on-chain donations for the website. The server holds only the account's extended **public** key (`CRAWLY_DONATE_XPUB`, xpub or zpub; private keys are rejected), so it can derive addresses but never spend. The key never leaves the server and is never logged. Without a valid key both endpoints answer `404 {"error":"donations not configured"}`.
+
+Addresses are native SegWit (`0/i` of the account) and rotate: as soon as the current address receives any payment (checked every 2 minutes over Tor), the next one is served. No totals are published.
+
+### `GET /api/v2/donate`
+
+`200 {"address":"bc1q…","uri":"bitcoin:bc1q…","qr":"/api/v2/donate/qr.svg"}`. `Cache-Control: no-store`.
+
+### `GET /api/v2/donate/qr.svg`
+
+QR code (`image/svg+xml`, about 300 px, error correction M) of the current address as an uppercase BIP21 URI (`BITCOIN:BC1Q…`). `Cache-Control: no-store`.
+
+Errors: `500 {"error":"donation address unavailable"}`.
 
 ---
 

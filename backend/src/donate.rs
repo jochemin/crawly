@@ -9,6 +9,8 @@ use bitcoin::secp256k1::Secp256k1;
 use bitcoin::{Address, KnownHrp};
 
 use crate::db::Database;
+use axum::http::{header, StatusCode};
+use axum::response::{IntoResponse, Response};
 
 // Bytes de versión de una xpub (pública extendida, mainnet)
 const XPUB_VERSION: [u8; 4] = [0x04, 0x88, 0xB2, 0x1E];
@@ -120,6 +122,136 @@ pub fn has_transactions(json: &serde_json::Value) -> Option<bool> {
     let mempool = json.get("mempool_stats")?.get("tx_count")?.as_u64()?;
     Some(chain + mempool > 0)
 }
+
+// ---------------------------------------------------------------------
+// Clave de la cuenta (leída una vez al arrancar) y API pública.
+// ---------------------------------------------------------------------
+
+static ACCOUNT: std::sync::OnceLock<Option<Xpub>> = std::sync::OnceLock::new();
+
+/// Lee CRAWLY_DONATE_XPUB una sola vez. Si falta o no es válida, las
+/// donaciones quedan desactivadas (aviso único; la clave nunca se registra).
+pub fn init_from_env() -> Option<Xpub> {
+    ACCOUNT
+        .get_or_init(|| match std::env::var("CRAWLY_DONATE_XPUB") {
+            Err(_) => {
+                tracing::warn!("[Donaciones] Desactivadas: CRAWLY_DONATE_XPUB no está definida");
+                None
+            }
+            Ok(s) => match parse_account_xpub(&s) {
+                Ok(x) => {
+                    tracing::info!("[Donaciones] Activadas");
+                    Some(x)
+                }
+                Err(_) => {
+                    // No se incluye el error: podría contener parte de la clave.
+                    tracing::warn!("[Donaciones] Desactivadas: CRAWLY_DONATE_XPUB no es una xpub/zpub válida");
+                    None
+                }
+            },
+        })
+        .clone()
+}
+
+fn account() -> Option<&'static Xpub> {
+    ACCOUNT.get().and_then(|o| o.as_ref())
+}
+
+/// URI BIP21 de una dirección.
+pub fn bip21_uri(address: &str) -> String {
+    format!("bitcoin:{}", address)
+}
+
+/// URI en mayúsculas para el QR (modo alfanumérico: QR más pequeño).
+pub fn qr_payload(address: &str) -> String {
+    bip21_uri(address).to_uppercase()
+}
+
+/// SVG del QR (corrección M, zona de silencio, ~300 px).
+pub fn qr_svg(data: &str) -> anyhow::Result<String> {
+    use qrcode::render::svg;
+    use qrcode::{EcLevel, QrCode};
+    let code = QrCode::with_error_correction_level(data.as_bytes(), EcLevel::M)
+        .map_err(|e| anyhow!("No se pudo generar el QR: {:?}", e))?;
+    Ok(code
+        .render::<svg::Color>()
+        .min_dimensions(300, 300)
+        .quiet_zone(true)
+        .dark_color(svg::Color("#13202E"))
+        .light_color(svg::Color("#FFFFFF"))
+        .build())
+}
+
+
+fn no_configurado() -> Response {
+    (
+        StatusCode::NOT_FOUND,
+        [(header::CACHE_CONTROL, "no-store")],
+        axum::Json(serde_json::json!({"error": "donations not configured"})),
+    )
+        .into_response()
+}
+
+fn error_interno() -> Response {
+    (
+        StatusCode::INTERNAL_SERVER_ERROR,
+        [(header::CACHE_CONTROL, "no-store")],
+        axum::Json(serde_json::json!({"error": "donation address unavailable"})),
+    )
+        .into_response()
+}
+
+/// GET /api/v2/donate
+pub async fn donate_api(
+    axum::Extension(db): axum::Extension<std::sync::Arc<Database>>,
+) -> Response {
+    let Some(xpub) = account() else {
+        return no_configurado();
+    };
+    match ensure_current(&db, xpub).await {
+        Ok(address) => (
+            [(header::CACHE_CONTROL, "no-store")],
+            axum::Json(serde_json::json!({
+                "address": address,
+                "uri": bip21_uri(&address),
+                "qr": "/api/v2/donate/qr.svg",
+            })),
+        )
+            .into_response(),
+        Err(e) => {
+            tracing::error!("[Donaciones] No se pudo obtener la dirección actual: {:?}", e);
+            error_interno()
+        }
+    }
+}
+
+/// GET /api/v2/donate/qr.svg
+pub async fn donate_qr_api(
+    axum::Extension(db): axum::Extension<std::sync::Arc<Database>>,
+) -> Response {
+    let Some(xpub) = account() else {
+        return no_configurado();
+    };
+    let svg = match ensure_current(&db, xpub).await {
+        Ok(address) => qr_svg(&qr_payload(&address)),
+        Err(e) => Err(e),
+    };
+    match svg {
+        Ok(svg) => (
+            [
+                (header::CONTENT_TYPE, "image/svg+xml"),
+                (header::CACHE_CONTROL, "no-store"),
+            ],
+            svg,
+        )
+            .into_response(),
+        Err(e) => {
+            tracing::error!("[Donaciones] No se pudo generar el QR: {:?}", e);
+            error_interno()
+        }
+    }
+}
+
 
 #[cfg(test)]
 mod tests {
@@ -250,5 +382,20 @@ mod tests {
             })),
             None
         );
+    }
+
+    #[test]
+    fn uri_bip21_y_qr_en_mayusculas() {
+        let a = "bc1qcr8te4kr609gcawutmrza0j4xv80jy8z306fyu";
+        assert_eq!(bip21_uri(a), format!("bitcoin:{}", a));
+        assert_eq!(qr_payload(a), "BITCOIN:BC1QCR8TE4KR609GCAWUTMRZA0J4XV80JY8Z306FYU");
+    }
+
+    #[test]
+    fn qr_svg_con_colores() {
+        let svg = qr_svg(&qr_payload("bc1qcr8te4kr609gcawutmrza0j4xv80jy8z306fyu")).unwrap();
+        assert!(svg.contains("<svg"));
+        assert!(svg.contains("#13202E"));
+        assert!(svg.contains("#FFFFFF"));
     }
 }

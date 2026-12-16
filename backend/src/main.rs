@@ -452,6 +452,7 @@ async fn main() -> anyhow::Result<()> {
     refresh_stats_cache(&db, &stats_cache).await;
 
     let app_state = db.clone();
+    donate::init_from_env();
 
     let app = Router::new()
         .route("/health", get(health_check))
@@ -480,6 +481,8 @@ async fn main() -> anyhow::Result<()> {
             get(export_snapshots_json_api),
         )
         .route("/api/v2/check", get(check_node_api))
+        .route("/api/v2/donate", get(donate::donate_api))
+        .route("/api/v2/donate/qr.svg", get(donate::donate_qr_api))
         .route("/api/nodes/search", get(search_nodes_api))
         .layer(CorsLayer::permissive())
         .layer(axum::Extension(app_state))
@@ -571,16 +574,8 @@ async fn main() -> anyhow::Result<()> {
 
     // Rotación de la dirección de donación cuando recibe fondos
     // (solo si la clave de la cuenta está configurada).
-    if let Ok(xpub_str) = env::var("CRAWLY_DONATE_XPUB") {
-        match donate::parse_account_xpub(&xpub_str) {
-            Ok(xpub) => {
-                tokio::spawn(run_donation_rotation_task((*db).clone(), xpub));
-            }
-            Err(e) => tracing::error!(
-                "CRAWLY_DONATE_XPUB no es una clave válida: {}",
-                e
-            ),
-        }
+    if let Some(xpub) = donate::init_from_env() {
+        tokio::spawn(run_donation_rotation_task((*db).clone(), xpub));
     }
 
     match tokio::signal::ctrl_c().await {
@@ -1195,16 +1190,16 @@ async fn run_donation_rotation_task(db: db::Database, xpub: bitcoin::bip32::Xpub
 
     let mut interval = tokio::time::interval(Duration::from_secs(120));
     // Los avisos de error se limitan a uno por hora; se sigue intentando.
-    let mut last_warn = Instant::now();
+    let mut last_warn: Option<Instant> = None;
     loop {
         interval.tick().await;
         if let Err(e) = check_donation_rotation(&client, &db, &xpub, &base).await {
-            if last_warn.elapsed().as_secs() >= 3600 {
+            if last_warn.map_or(true, |t| t.elapsed().as_secs() >= 3600) {
                 tracing::warn!(
                     "[Donaciones] Error al comprobar la dirección de donación: {}",
                     e
                 );
-                last_warn = Instant::now();
+                last_warn = Some(Instant::now());
             }
         }
     }
