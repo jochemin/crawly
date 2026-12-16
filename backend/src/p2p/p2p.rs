@@ -70,6 +70,27 @@ fn should_announce() -> bool {
     true
 }
 
+/// Como should_announce (misma ventana de una hora y límite de
+/// ANNOUNCE_MAX_PER_HOUR), pero sin el muestreo de 1 de cada
+/// ANNOUNCE_EVERY: lo usa el anunciante del modo escucha, que se anuncia a
+/// nodos aleatorios y no puede depender de los handshakes del crawler.
+pub fn announce_allowed_unsampled() -> bool {
+    if announce_addrs().is_empty() {
+        return false;
+    }
+    let mut w = ANNOUNCE_WINDOW.lock().unwrap();
+    let now = Instant::now();
+    match w.0 {
+        Some(start) if now.duration_since(start) < Duration::from_secs(3600) => {}
+        _ => *w = (Some(now), 0),
+    }
+    if w.1 >= ANNOUNCE_MAX_PER_HOUR {
+        return false;
+    }
+    w.1 += 1;
+    true
+}
+
 /// Mensaje 'addr' con nuestras direcciones públicas y la hora actual, como
 /// el autoanuncio de un nodo que escucha.
 fn self_announcement() -> message::RawNetworkMessage {
@@ -83,6 +104,67 @@ fn self_announcement() -> message::RawNetworkMessage {
         .map(|a| (now, address::Address::new(a, services)))
         .collect();
     message::RawNetworkMessage::new(Network::Bitcoin.magic(), message::NetworkMessage::Addr(entries))
+}
+
+/// Anuncio saliente del modo escucha: completa el handshake con un nodo
+/// (conexión TCP con 10 s de margen y espera de 'verack' con 10 s) y, si la
+/// moderación horaria lo permite, le envía el autoanuncio 'addr'. Los fallos
+/// se devuelven al llamante, que los registra en nivel debug.
+pub async fn announce_to(addr: SocketAddr) -> Result<()> {
+    if !announce_allowed_unsampled() {
+        return Ok(());
+    }
+
+    let mut stream = tokio::time::timeout(Duration::from_secs(10), TcpStream::connect(addr))
+        .await
+        .context(format!(
+            "Timeout al conectar con {} para el anuncio",
+            addr
+        ))?
+        .context(format!("Fallo al conectar con {} para el anuncio", addr))?;
+
+    let version_message = build_version_message(addr)?;
+    let first_message = message::RawNetworkMessage::new(Network::Bitcoin.magic(), version_message);
+    stream
+        .write_all(serialize(&first_message).as_slice())
+        .await
+        .context(format!(
+            "Fallo al enviar 'version' a {} para el anuncio",
+            addr
+        ))?;
+
+    // Se esperan los mensajes hasta recibir 'verack' (10 s en total); el
+    // resto de mensajes se ignoran.
+    let got_verack = tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            match read_peer_message(&mut stream).await {
+                Ok(Some(msg)) => {
+                    if matches!(msg.payload(), message::NetworkMessage::Verack) {
+                        return true;
+                    }
+                }
+                Ok(None) => return false,
+                Err(_) => return false,
+            }
+        }
+    })
+    .await
+    .unwrap_or(false);
+
+    if !got_verack {
+        anyhow::bail!("No se recibió 'verack' de {}", addr);
+    }
+
+    stream
+        .write_all(serialize(&self_announcement()).as_slice())
+        .await
+        .context(format!("Fallo al enviar el autoanuncio a {}", addr))?;
+
+    tracing::debug!(target: "p2p", "Autoanuncio enviado a {} (modo escucha)", addr);
+
+    // Se cierra la conexión: el par ya ha recibido nuestro anuncio.
+    stream.shutdown().await.ok();
+    Ok(())
 }
 static I2P_PROXY_ADDR: OnceLock<String> = OnceLock::new();
 
@@ -695,10 +777,14 @@ async fn read_peer_message(
     }
 }
 
+/// `skip_db_info` es true en el modo escucha: el nodo solo tiene permiso de
+/// lectura sobre bnetwork, así que no se actualiza con la info del par
+/// entrante (record_inbound_peer sí se ejecuta igualmente).
 pub async fn handle_connection(
     db: &crate::db::Database,
     mut stream: TcpStream,
     peer_addr: SocketAddr,
+    skip_db_info: bool,
 ) -> Result<()> {
     let started = Instant::now();
 
@@ -745,15 +831,17 @@ pub async fn handle_connection(
 
         tracing::debug!(target: "p2p", "Recibido 'version' de {}: user_agent='{}'", peer_addr, soft);
 
-        db.update_inbound_node_info(
-            peer_addr.to_string().as_str(),
-            &soft,
-            &services,
-            protocol_version,
-            start_height,
-            relay,
-        )
-        .await?;
+        if !skip_db_info {
+            db.update_inbound_node_info(
+                peer_addr.to_string().as_str(),
+                &soft,
+                &services,
+                protocol_version,
+                start_height,
+                relay,
+            )
+            .await?;
+        }
 
         // Completar el handshake como en la conversación saliente: enviar
         // nuestro 'version' y el 'verack'.

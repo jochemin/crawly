@@ -375,6 +375,16 @@ async fn run_stats_cache_task(db: db::Database, cache: Arc<StatsCache>) {
     }
 }
 
+/// ¿CRAWLY_MODE activa el modo escucha? Solo "listener" (sin distinguir
+/// mayúsculas y con los espacios recortados) lo activa; cualquier otro valor
+/// o su ausencia deja el modo normal. Función pura: no lee variables de
+/// entorno.
+fn listener_mode_from(v: Option<&str>) -> bool {
+    v.map(str::trim)
+        .map(|mode| mode.eq_ignore_ascii_case("listener"))
+        .unwrap_or(false)
+}
+
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     dotenvy::dotenv().ok();
@@ -386,16 +396,24 @@ async fn main() -> anyhow::Result<()> {
     let database_url =
         env::var("DATABASE_URL").expect("La variable de entorno DATABASE_URL debe estar definida");
 
-    let (shutdown_tx, _) = broadcast::channel(1);
+    // Modo escucha: escucha pasiva y anuncio saliente, sin crawler ni API
+    // pública. La BBDD se usa con un pool reducido (3 conexiones).
+    let listener_mode = listener_mode_from(env::var("CRAWLY_MODE").ok().as_deref());
 
     let pool = PgPoolOptions::new()
-        .max_connections(50)
+        .max_connections(if listener_mode { 3 } else { 50 })
         .connect(&database_url)
         .await?;
 
-    let semaphore = Arc::new(Semaphore::new(100));
-
     let db = Arc::new(crate::db::Database(pool));
+
+    if listener_mode {
+        return run_listener_mode(db).await;
+    }
+
+    let (shutdown_tx, _) = broadcast::channel(1);
+
+    let semaphore = Arc::new(Semaphore::new(100));
 
     tracing::info!("Ejecutando migraciones de la base de datos...");
     sqlx::migrate!().run(&db.0).await?;
@@ -501,6 +519,7 @@ async fn main() -> anyhow::Result<()> {
         run_listener_task(
             crate::db::Database(db_clone_listener.0.clone()),
             shutdown_rx_listener,
+            false,
         )
         .await;
     });
@@ -942,7 +961,14 @@ async fn get_software_stats(
     }
 }
 
-async fn run_listener_task(db: db::Database, mut shutdown_rx: broadcast::Receiver<()>) {
+/// `skip_db_info` se pasa a p2p::handle_connection: en el modo escucha la
+/// BBDD es de solo lectura para bnetwork y la info del par entrante no se
+/// guarda allí (record_inbound_peer sí se ejecuta).
+async fn run_listener_task(
+    db: db::Database,
+    mut shutdown_rx: broadcast::Receiver<()>,
+    skip_db_info: bool,
+) {
     let listener = match tokio::net::TcpListener::bind("0.0.0.0:8333").await {
         Ok(l) => l,
         Err(e) => {
@@ -973,7 +999,7 @@ async fn run_listener_task(db: db::Database, mut shutdown_rx: broadcast::Receive
 
                     match tokio::time::timeout(
                         Duration::from_secs(30),
-                        p2p::handle_connection(&db_clone, socket, addr),
+                        p2p::handle_connection(&db_clone, socket, addr, skip_db_info),
                     )
                     .await
                     {
@@ -991,6 +1017,113 @@ async fn run_listener_task(db: db::Database, mut shutdown_rx: broadcast::Receive
                 tracing::info!("[Listener] Señal de apagado recibida, dejando de aceptar conexiones.");
                 break;
             }
+        }
+    }
+}
+
+/// Modo escucha ("listener"): el nodo solo escucha conexiones P2P entrantes
+/// en el puerto 8333, sirve GET /health en loopback y se anuncia a nodos
+/// entrantes aleatorios. No ejecuta migraciones, crawler, caché de
+/// estadísticas, limpieza de la BBDD, enriquecimiento de IP, actualizaciones
+/// de GeoIP, snapshots ni la API pública.
+async fn run_listener_mode(db: Arc<crate::db::Database>) -> anyhow::Result<()> {
+    let (shutdown_tx, _) = broadcast::channel(1);
+
+    let announce_raw = env::var("CRAWLY_ANNOUNCE").unwrap_or_default();
+    let announce = if announce_raw.trim().is_empty() {
+        "ninguno".to_string()
+    } else {
+        announce_raw.trim().to_string()
+    };
+    tracing::info!(
+        "[Modo escucha] vantage={}, anuncio={}",
+        crate::inbound::vantage(),
+        announce
+    );
+
+    // API mínima: solo GET /health, atada a loopback (127.0.0.1:3000).
+    let app = Router::new()
+        .route("/health", get(health_check))
+        .layer(axum::Extension(db.clone()));
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:3000")
+        .await
+        .context("Fallo al hacer bind del servidor de /health en 127.0.0.1:3000")?;
+    tracing::info!(
+        "Servidor de salud (solo loopback) escuchando en 127.0.0.1:3000"
+    );
+    tokio::spawn(async move {
+        if let Err(e) = axum::serve(listener, app).await {
+            tracing::error!("Fallo en el servidor web: {}", e);
+        }
+    });
+
+    // Escucha pasiva en el puerto 8333 sin escribir en bnetwork.
+    let db_clone_listener = db.clone();
+    let shutdown_rx_listener = shutdown_tx.subscribe();
+    tokio::spawn(async move {
+        run_listener_task(
+            crate::db::Database(db_clone_listener.0.clone()),
+            shutdown_rx_listener,
+            true,
+        )
+        .await;
+    });
+
+    // Anunciante saliente: cada 30 s se anuncia a un nodo entrante al azar.
+    let db_clone_announce = db.clone();
+    tokio::spawn(async move {
+        run_announcer_task(crate::db::Database(db_clone_announce.0.clone())).await;
+    });
+
+    match tokio::signal::ctrl_c().await {
+        Ok(()) => tracing::info!("Recibida señal de terminación (Ctrl+C)"),
+        Err(err) => tracing::error!("Error escuchando señal de terminación: {}", err),
+    }
+
+    let _ = shutdown_tx.send(());
+
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    tracing::info!("Apagado completado.");
+
+    Ok(())
+}
+
+/// Anunciante saliente del modo escucha: cada 30 s elige un nodo entrante
+/// IPv4/IPv6 aleatorio de bnetwork y se le anuncia (p2p::announce_to decide
+/// si toca anunciarse según CRAWLY_ANNOUNCE y la moderación horaria). Los
+/// fallos se registran en nivel debug y se ignoran.
+async fn run_announcer_task(db: db::Database) {
+    let mut interval = tokio::time::interval(Duration::from_secs(30));
+    // El primer tick de un interval es inmediato; el primer anuncio se
+    // hace 30 s después de arrancar.
+    interval.tick().await;
+    loop {
+        interval.tick().await;
+
+        let target: Result<Option<(String, Option<i32>)>, sqlx::Error> = sqlx::query_as(
+            "SELECT address, port FROM bnetwork \
+             WHERE incoming = TRUE AND type IN ('ipv4','ipv6') \
+             ORDER BY random() LIMIT 1",
+        )
+        .fetch_optional(&db.0)
+        .await;
+
+        let (address, port) = match target {
+            Ok(Some((address, Some(port)))) => (address, port),
+            Ok(_) => continue,
+            Err(e) => {
+                tracing::debug!("[Anuncio] Fallo al elegir un nodo para anunciar: {}", e);
+                continue;
+            }
+        };
+
+        let Ok(socket_addr) = format!("{}:{}", address, port).parse::<std::net::SocketAddr>()
+        else {
+            continue;
+        };
+        if let Err(e) = p2p::announce_to(socket_addr).await {
+            tracing::debug!("[Anuncio] Fallo al anunciar a {}: {}", socket_addr, e);
         }
     }
 }
@@ -1966,8 +2099,8 @@ fn check_client_ip(headers: &axum::http::HeaderMap, peer: std::net::SocketAddr) 
 #[cfg(test)]
 mod tests {
     use super::{
-        escape_csv_field, find_mmdb_file, merge_features_payload, node_cluster_from_cache,
-        normalize_node_address,
+        escape_csv_field, find_mmdb_file, listener_mode_from, merge_features_payload,
+        node_cluster_from_cache, normalize_node_address,
     };
     use serde_json::json;
     use std::path::PathBuf;
@@ -2184,5 +2317,16 @@ mod tests {
         assert_eq!(merged["services"], json!({ "network_limited": 1 }));
         assert_eq!(merged["relay_false"], json!(2));
         assert_eq!(merged["listening_nodes"], json!(0));
+    }
+
+    #[test]
+    fn listener_mode_only_for_listener() {
+        assert!(listener_mode_from(Some("listener")));
+        assert!(listener_mode_from(Some("LISTENER")));
+        assert!(listener_mode_from(Some(" Listener ")));
+        assert!(!listener_mode_from(Some("crawler")));
+        assert!(!listener_mode_from(Some("")));
+        assert!(!listener_mode_from(Some("   ")));
+        assert!(!listener_mode_from(None));
     }
 }

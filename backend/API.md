@@ -359,3 +359,20 @@ Event kinds:
 ```
 
 `last_24h` counts events of the previous 24 hours by kind; `total` is all events currently stored (retention: 90 days). When there is no data yet, the endpoint returns zeros.
+
+---
+
+## Listener mode
+
+Crawly can run as a passive listener only: it accepts incoming P2P connections, records them in `inbound_peers`, and optionally announces itself to random incoming nodes. No migrations, crawler, stats cache, maintenance jobs or public API are started. The only endpoint served is `GET /health`, bound to loopback (`127.0.0.1:3000`).
+
+Environment variables:
+
+- `CRAWLY_MODE=listener`: enables listener mode (case-insensitive, trimmed). Any other value runs the normal crawler + API mode.
+- `CRAWLY_VANTAGE`: point-of-reference name recorded in `inbound_peers.vantage` (default `main`).
+- `CRAWLY_ANNOUNCE`: comma-separated public `ip:port` addresses announced to the network in an `addr` message. Unset or empty: no announcement. At most 120 announcements per hour.
+
+Required database permissions:
+
+- `SELECT` on `bnetwork` (`address`, `port`, `type`, `incoming`): to pick a random incoming IPv4/IPv6 node to announce to.
+- `SELECT`, `INSERT`, `UPDATE` on `inbound_peers`: to record the inbound peers that connect to the listener.
