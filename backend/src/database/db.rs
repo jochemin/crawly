@@ -2645,7 +2645,7 @@ impl Database {
                     BOOL_OR(net IN ('ipv4', 'ipv6') AND reachable = FALSE AND crawler = FALSE) AS is_clearnet,
                     BOOL_OR(net IN ('ipv4', 'ipv6') AND reachable IS NULL AND crawler = FALSE) AS is_unknown
                 FROM inbound_peers
-                WHERE day BETWEEN $1 AND $2
+                WHERE day BETWEEN $1 AND $2 AND vantage = 'main'
                 GROUP BY day, ip, soft, (start_height / 144) * 144
             ),
             per_band AS (
@@ -2662,7 +2662,7 @@ impl Database {
                     COUNT(DISTINCT ip) FILTER (WHERE crawler = TRUE) AS crawlers,
                     COALESCE(SUM(connections) FILTER (WHERE net = 'local'), 0)::BIGINT AS tor_i2p_connections
                 FROM inbound_peers
-                WHERE day BETWEEN $1 AND $2
+                WHERE day BETWEEN $1 AND $2 AND vantage = 'main'
                 GROUP BY day
             )
             SELECT p.day,
@@ -3675,6 +3675,35 @@ mod tests {
         let window_day = today - chrono::Duration::days(1);
         let history_day = window_day - chrono::Duration::days(4);
 
+        // Si una ejecución anterior falló a mitad, puede quedar alguna fila
+        // residual: se limpian antes de leer la base y de sembrar.
+        sqlx::query("DELETE FROM inbound_peers WHERE ip LIKE 'smoke-nl-%'")
+            .execute(&db.0)
+            .await
+            .expect("limpieza de filas residuales de nonlistening");
+
+        // La BD puede contener pares reales: la lectura previa fija la base
+        // sobre la que se aplican los deltas de la siembra.
+        let before = db.get_nonlistening_stats().await.expect("payload base de nonlistening");
+        let base = |key: &str| before[key].as_i64().unwrap_or(0);
+        let base_clearnet = base("seen_clearnet");
+        let base_unknown = base("seen_unknown");
+        let base_reachable = base("seen_reachable");
+        let base_crawlers = base("crawlers");
+        let base_tor = base("tor_i2p_connections");
+        let base_seen_on = |day: chrono::NaiveDate| -> i64 {
+            let day_str = day.format("%Y-%m-%d").to_string();
+            before["history"]
+                .as_array()
+                .and_then(|history| {
+                    history
+                        .iter()
+                        .find(|entry| entry["day"].as_str() == Some(day_str.as_str()))
+                })
+                .and_then(|entry| entry["seen_clearnet"].as_i64())
+                .unwrap_or(0)
+        };
+
         sqlx::query(
             r#"
             INSERT INTO inbound_peers (
@@ -3704,10 +3733,10 @@ mod tests {
         // smoke-nl-a con alturas 870000 y 870040 cae en la misma franja de
         // 144 bloques (mismo nodo); el soft distinto y la franja ipv6 son
         // nodos nuevos; la alcanzable y la crawler no cuentan.
-        assert_eq!(payload["seen_clearnet"].as_i64(), Some(3));
-        assert_eq!(payload["seen_unknown"].as_i64(), Some(1));
-        assert_eq!(payload["crawlers"].as_i64(), Some(1));
-        assert_eq!(payload["tor_i2p_connections"].as_i64(), Some(7));
+        assert_eq!(payload["seen_clearnet"].as_i64(), Some(base_clearnet + 3));
+        assert_eq!(payload["seen_unknown"].as_i64(), Some(base_unknown + 1));
+        assert_eq!(payload["crawlers"].as_i64(), Some(base_crawlers + 1));
+        assert_eq!(payload["tor_i2p_connections"].as_i64(), Some(base_tor + 7));
 
         // window_end: medianoche UTC de hoy (cierre de la ventana).
         let expected_window_end = today
@@ -3718,13 +3747,38 @@ mod tests {
         assert_eq!(payload["window_end"].as_str(), Some(expected_window_end.as_str()));
 
         // La estimación debe coincidir con la función pura sobre los mismos
-        // contadores.
-        // Un solo par alcanzable: muestra insuficiente, sin estimación.
-        assert_eq!(payload["seen_reachable"].as_i64(), Some(1));
-        assert!(payload["estimate"].is_null());
+        // contadores del payload (con pares reales en la BD no puede fijarse
+        // un valor exacto).
+        assert_eq!(payload["seen_reachable"].as_i64(), Some(base_reachable + 1));
+        let history = payload["history"].as_array().expect("history");
+        let expected_estimate = super::estimate_nonlistening(
+            &super::DayCounts {
+                seen_clearnet: payload["seen_clearnet"].as_i64().unwrap_or(0),
+                seen_reachable: payload["seen_reachable"].as_i64().unwrap_or(0),
+                ..Default::default()
+            },
+            &history
+                .iter()
+                .filter_map(|entry| {
+                    Some(super::DayCounts {
+                        seen_clearnet: entry["seen_clearnet"].as_i64()?,
+                        seen_reachable: entry["seen_reachable"].as_i64()?,
+                        ..Default::default()
+                    })
+                })
+                .collect::<Vec<_>>(),
+            payload["reachable_clearnet"].as_i64().unwrap_or(0),
+        );
+        let actual_estimate = payload["estimate"].as_object().map(|estimate| {
+            (
+                estimate["low"].as_i64().unwrap_or_default(),
+                estimate["mid"].as_i64().unwrap_or_default(),
+                estimate["high"].as_i64().unwrap_or_default(),
+            )
+        });
+        assert_eq!(actual_estimate, expected_estimate);
 
         // Historial de 7 días con los valores sembrados en sus días.
-        let history = payload["history"].as_array().expect("history");
         assert_eq!(history.len(), 7);
         let seen_on = |day: chrono::NaiveDate| -> i64 {
             let day_str = day.format("%Y-%m-%d").to_string();
@@ -3734,8 +3788,8 @@ mod tests {
                 .and_then(|entry| entry["seen_clearnet"].as_i64())
                 .expect("día del historial")
         };
-        assert_eq!(seen_on(window_day), 3);
-        assert_eq!(seen_on(history_day), 1);
+        assert_eq!(seen_on(window_day), base_clearnet + 3);
+        assert_eq!(seen_on(history_day), base_seen_on(history_day) + 1);
 
         assert_eq!(
             payload["method"].as_str(),

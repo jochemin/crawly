@@ -68,6 +68,26 @@ pub fn net_for(ip: IpAddr) -> &'static str {
     }
 }
 
+/// Punto de referencia (vantage) desde el que este servidor ve las
+/// conexiones entrantes. Se lee una sola vez de CRAWLY_VANTAGE.
+static VANTAGE: OnceLock<String> = OnceLock::new();
+
+/// Normaliza el valor del vantage: se recortan los espacios y, si falta o
+/// queda vacío, se usa 'main'.
+fn parse_vantage(raw: Option<&str>) -> String {
+    match raw.map(str::trim).filter(|s| !s.is_empty()) {
+        Some(v) => v.to_string(),
+        None => "main".to_string(),
+    }
+}
+
+/// Vantage de este servidor ('main' por defecto); se lee una única vez.
+pub fn vantage() -> &'static str {
+    VANTAGE.get_or_init(|| {
+        parse_vantage(std::env::var("CRAWLY_VANTAGE").ok().as_deref())
+    })
+}
+
 /// User agents que delatan un crawler de red (búsqueda sin distinguir
 /// mayúsculas ni minúsculas).
 const CRAWLER_AGENTS: [&str; 7] = [
@@ -229,12 +249,12 @@ pub async fn record_inbound_peer(
     if let Err(e) = sqlx::query(
         r#"
         INSERT INTO inbound_peers (
-            day, ip, net, soft, services, start_height, relay,
+            day, vantage, ip, net, soft, services, start_height, relay,
             connections, first_seen, last_seen, reachable, crawler,
             sent_getaddr, sent_inv, duration_s
         )
-        VALUES ($1, $2, $3, $4, $5, $6, $7, 1, $8, $8, $9, $10, $11, $12, $13)
-        ON CONFLICT (day, ip, soft, start_height) DO UPDATE SET
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 1, $9, $9, $10, $11, $12, $13, $14)
+        ON CONFLICT (day, vantage, ip, soft, start_height) DO UPDATE SET
             connections = inbound_peers.connections + 1,
             last_seen = EXCLUDED.last_seen,
             crawler = inbound_peers.crawler OR EXCLUDED.crawler,
@@ -245,6 +265,7 @@ pub async fn record_inbound_peer(
         "#,
     )
     .bind(day)
+    .bind(vantage())
     .bind(ip.to_string())
     .bind(net)
     .bind(soft)
@@ -278,6 +299,14 @@ mod tests {
         assert_eq!(net_for("::1".parse().unwrap()), "local");
         assert_eq!(net_for("203.0.113.5".parse().unwrap()), "ipv4");
         assert_eq!(net_for("2001:db8::1".parse().unwrap()), "ipv6");
+    }
+
+    #[test]
+    fn parse_vantage_defaults_and_trims() {
+        assert_eq!(parse_vantage(None), "main");
+        assert_eq!(parse_vantage(Some("")), "main");
+        assert_eq!(parse_vantage(Some("   ")), "main");
+        assert_eq!(parse_vantage(Some(" eu-1 ")), "eu-1");
     }
 
     #[test]
