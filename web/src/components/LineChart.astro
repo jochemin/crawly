@@ -83,7 +83,7 @@ const selected = RANGES.some((r) => r.value === initialRange) ? initialRange : '
   import { api, formatNumber } from '../lib/api.js';
 
   const NET_NAMES = { onion: 'Tor', i2p: 'I2P', ipv4: 'IPv4', ipv6: 'IPv6', cjdns: 'CJDNS', yggdrasil: 'Yggdrasil', clearnet: 'the internet' };
-  const W = 800, H = 236, PAD_L = 8, PAD_R = 64, PAD_T = 12, PAD_B = 28;
+  let W = 800; const H = 236, PAD_L = 8, PAD_R = 64, PAD_T = 12, PAD_B = 28;
 
   // Curva monótona (Fritsch–Carlson) sobre puntos [x, y] en coordenadas de pantalla.
   function monotonePath(pts) {
@@ -121,10 +121,11 @@ const selected = RANGES.some((r) => r.value === initialRange) ? initialRange : '
 
     function draw() {
       svg.replaceChildren();
-      svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
-      svg.setAttribute('preserveAspectRatio', 'none');
       const vals = points.filter((p) => p.v != null).map((p) => p.v);
       if (vals.length < 2) { plot.hidden = true; status.hidden = false; status.textContent = 'Not enough history yet. The chart fills in as Crawly collects hourly snapshots.'; return; }
+      plot.hidden = false;
+      W = Math.max(svg.clientWidth || 800, 280);
+      svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
       let lo = Math.min(...vals), hi = Math.max(...vals);
       if (lo === hi) { lo -= 1; hi += 1; }
       const padV = (hi - lo) * 0.08; lo -= padV; hi += padV;
@@ -215,6 +216,8 @@ const selected = RANGES.some((r) => r.value === initialRange) ? initialRange : '
     }
 
     root.querySelectorAll('[data-range-value]').forEach((b) => b.addEventListener('click', () => { range = b.dataset.rangeValue; load(); }));
+    let rt;
+    window.addEventListener('resize', () => { clearTimeout(rt); rt = setTimeout(() => { if (points.length) draw(); }, 150); });
     load();
   }
 
