@@ -63,6 +63,7 @@ const selected = RANGES.some((r) => r.value === initialRange) ? initialRange : '
   .lc-body { position: relative; min-height: 236px; }
   .lc-status { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; text-align: center; padding: 0 16px; font-size: 15px; color: var(--ink2); }
   .lc-plot { position: relative; }
+  .lc-status[hidden], .lc-plot[hidden], .lc-gaps[hidden] { display: none; }
   .lc-plot svg { display: block; width: 100%; height: 236px; }
   .lc-bubble {
     position: absolute; z-index: 1; pointer-events: none;
@@ -190,7 +191,7 @@ const selected = RANGES.some((r) => r.value === initialRange) ? initialRange : '
     function showGaps(gaps) {
       gapsList.replaceChildren();
       const day = (s) => new Date(s).toLocaleDateString(undefined, { day: 'numeric', month: 'short' });
-      for (const g of gaps || []) {
+      for (const g of (gaps || []).filter((g) => new Date(g.end) - new Date(g.start) >= 3600e3)) {
         const li = document.createElement('li');
         li.textContent = `No data ${day(g.start)}–${day(g.end)}: Crawly lost its connection to ${NET_NAMES[g.network] || g.network} (our outage, not the network's).`;
         gapsList.append(li);
