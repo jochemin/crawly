@@ -1,0 +1,54 @@
+---
+import '../styles/global.css';
+interface Props { title: string; description: string; path?: string }
+const { title, description, path = '' } = Astro.props;
+const canonical = new URL(path || Astro.url.pathname, Astro.site).toString();
+const nav = [
+  { href: '/', label: 'Network' },
+  { href: '/software', label: 'Software' },
+  { href: '/decentralization', label: 'Decentralization' },
+  { href: '/check', label: 'Check my node' },
+  { href: '/methodology', label: 'How we measure' },
+];
+---
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>{title}</title>
+    <meta name="description" content={description} />
+    <link rel="canonical" href={canonical} />
+    <meta property="og:title" content={title} />
+    <meta property="og:description" content={description} />
+    <meta property="og:type" content="website" />
+    <meta property="og:url" content={canonical} />
+    <link rel="preload" href="/fonts/Barlow-Regular.ttf" as="font" type="font/ttf" crossorigin />
+  </head>
+  <body>
+    <header class="site-header">
+      <div class="wrap bar">
+        <a class="brand" href="/">Crawly</a>
+        <nav aria-label="Main">
+          {nav.map((n) => (
+            <a href={n.href} aria-current={Astro.url.pathname === n.href ? 'page' : undefined}>{n.label}</a>
+          ))}
+        </nav>
+      </div>
+    </header>
+    <main class="wrap"><slot /></main>
+    <footer class="wrap site-footer muted">
+      <p>Crawly maps the Bitcoin peer-to-peer network. Data refreshes continuously; figures are estimates with the limits explained in <a href="/methodology">How we measure</a>.</p>
+    </footer>
+  </body>
+</html>
+<style>
+  .site-header { border-bottom: 1px solid var(--line); background: var(--surface); }
+  .bar { display: flex; align-items: center; gap: 24px; min-height: 60px; flex-wrap: wrap; }
+  .brand { font-weight: 600; font-size: 20px; color: var(--ink); text-decoration: none; }
+  nav { display: flex; gap: 20px; flex-wrap: wrap; }
+  nav a { color: var(--ink2); text-decoration: none; font-weight: 500; padding: 18px 0 14px; border-bottom: 3px solid transparent; }
+  nav a[aria-current='page'] { color: var(--ink); border-bottom-color: var(--signal); }
+  main { padding-top: 32px; padding-bottom: 48px; }
+  .site-footer { border-top: 1px solid var(--line); padding-top: 20px; padding-bottom: 40px; font-size: 14px; }
+</style>

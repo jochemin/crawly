@@ -1,0 +1,39 @@
+/* Tokens from mobile/DESIGN.md ("survey sheet"). Light/dark follow the system. */
+@font-face { font-family: Barlow; src: url('/fonts/Barlow-Regular.ttf') format('truetype'); font-weight: 400; font-display: swap; }
+@font-face { font-family: Barlow; src: url('/fonts/Barlow-Medium.ttf') format('truetype'); font-weight: 500; font-display: swap; }
+@font-face { font-family: Barlow; src: url('/fonts/Barlow-SemiBold.ttf') format('truetype'); font-weight: 600; font-display: swap; }
+@font-face { font-family: 'Barlow Condensed'; src: url('/fonts/BarlowCondensed-Bold.ttf') format('truetype'); font-weight: 700; font-display: swap; }
+@font-face { font-family: 'Barlow Semi Condensed'; src: url('/fonts/BarlowSemiCondensed-SemiBold.ttf') format('truetype'); font-weight: 600; font-display: swap; }
+
+:root {
+  --paper: #ECEFF2; --surface: #FFFFFF; --ink: #13202E; --ink2: #566576; --line: #D3DAE1;
+  --signal: #F2900F; --signal-text: #A85A00; --on-signal: #13202E;
+  --up: #1F8A5B; --down: #C8363D; --warn: #9A6B00;
+  --net-ipv4: #2B6CB0; --net-ipv6: #1C9C8C; --net-onion: #7A4CC4; --net-i2p: #C23E78; --net-cjdns: #8C6D1F;
+  --radius-panel: 20px; --radius-list: 14px;
+  --content: 1080px;
+  color-scheme: light dark;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --paper: #0F1923; --surface: #172433; --ink: #E6ECF2; --ink2: #93A3B5; --line: #26374A;
+    --signal: #F7A23B; --signal-text: #F7A23B;
+    --up: #3CCB8A; --down: #FF6B70; --warn: #E3B341;
+    --net-ipv4: #5B9BE0; --net-ipv6: #3CC7B5; --net-onion: #A989F0; --net-i2p: #F07BAE; --net-cjdns: #D4B04A;
+  }
+}
+* { box-sizing: border-box; }
+html { background: var(--paper); color: var(--ink); font: 400 16px/1.5 Barlow, system-ui, sans-serif; }
+body { margin: 0; }
+a { color: var(--signal-text); }
+h1, h2, h3 { font-weight: 600; line-height: 1.25; margin: 0 0 12px; }
+h1 { font-size: 28px; } h2 { font-size: 20px; margin-top: 32px; } h3 { font-size: 17px; }
+.num { font-family: 'Barlow Semi Condensed', Barlow, sans-serif; font-weight: 600; font-variant-numeric: tabular-nums; }
+.hero-num { font-family: 'Barlow Condensed', Barlow, sans-serif; font-weight: 700; font-size: clamp(56px, 9vw, 88px); line-height: 1; font-variant-numeric: tabular-nums; }
+.muted { color: var(--ink2); }
+.panel { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-panel); padding: 20px; }
+.list { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-list); }
+.list > * + * { border-top: 1px solid var(--line); }
+.wrap { max-width: var(--content); margin: 0 auto; padding: 0 20px; }
+.up { color: var(--up); } .down { color: var(--down); }
+@media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
