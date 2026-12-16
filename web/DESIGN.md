@@ -23,3 +23,12 @@ Web-specific rules:
   addresses may appear only where the API already returns them.
 - Accessibility: semantic headings in order, visible focus (2px signal outline), contrast AA,
   everything usable by keyboard.
+
+## Franja oscura y lenguaje de puntos (rediseño 2026-12-16, Claude)
+- Las páginas con datos abren con una **franja oscura** a todo el ancho (`.band`, en global.css): el «mar» de la portada. Dentro, un titular que es una frase con la cifra dentro (no número grande con etiqueta) y una visualización en canvas.
+- **Un punto = 10 nodos** en toda la web (portada, Software). No cambiarlo por página.
+- Colores con significado: naranja `#F2900F` = nodos situables / Bitcoin Core con soporte; naranja hueco = sin parches de seguridad; violeta `#A989F0` = Tor/I2P (sin ubicación); turquesa `#3CC7B5` = Bitcoin Knots.
+- Mapa: `src/data/world-grid.json` (Natural Earth 1:50m, cuadrícula de 1,5°, pesos por población de las ciudades). Se regenera con el script de la sesión; no editar a mano. El reparto dentro de un país es aproximado: la API solo da el país.
+- Una sola animación (barrido del mapa de la portada); respeta `prefers-reduced-motion`.
+- Sin mayúsculas en etiquetas; sin librerías.
+- Estilos de página: `<style is:global>` cuando el contenido se crea con JavaScript (el ámbito de Astro no llega a esos elementos).

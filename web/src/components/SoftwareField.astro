@@ -35,7 +35,7 @@
   function draw() {
     const total = groups.reduce((a, g) => a + g.dots, 0);
     if (!total) return;
-    const w = cv.clientWidth, cols = w < 640 ? 50 : 100, step = w / cols;
+    const w = cv.clientWidth, cols = w < 640 ? 70 : 100, step = w / cols;
     const rows = Math.ceil(total / cols), h = Math.ceil(rows * step);
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
     cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr); cv.style.height = `${h}px`;
