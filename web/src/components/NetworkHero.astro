@@ -37,7 +37,7 @@
   .wl-inner { max-width: 1280px; margin: 0 auto; padding: 40px 20px 28px; }
   .wl-title {
     font: 600 clamp(28px, 4.4vw, 54px)/1.08 'Barlow Semi Condensed', Barlow, sans-serif;
-    letter-spacing: -0.01em; max-width: 20ch; margin: 0 0 28px; color: var(--text);
+    letter-spacing: -0.01em; max-width: 26ch; margin: 0 0 28px; color: var(--text);
   }
   .wl-n { font-variant-numeric: tabular-nums; white-space: nowrap; }
   .wl-title .wl-n { color: var(--text); }
@@ -51,14 +51,14 @@
   }
   .wl-seen { position: absolute; left: 0; bottom: 6%; }
   .wl-line { position: relative; height: 0; border-top: 1px dashed var(--foam); margin-top: 8px; }
-  .wl-crab { position: absolute; right: 2%; bottom: -10px; }
+  .wl-crab { position: absolute; left: 50%; bottom: -10px; }
   .wl-crab img { display: block; width: clamp(80px, 11vw, 150px); height: auto; }
   .wl-deep { padding-top: 22px; }
   .wl-hidden { margin-bottom: 14px; }
   .wl-foot { font-size: 14px; color: var(--text2); margin: 14px 0 0; }
   @media (max-width: 640px) {
     .wl-seen { position: static; margin-top: 10px; }
-    .wl-crab { bottom: -6px; }
+    .wl-crab { left: auto; right: 4%; bottom: -6px; }
   }
 </style>
 
@@ -86,6 +86,27 @@
     }
   }
 
+  // Pesos de población por celda (ciudades de Natural Earth): "celda:peso" en base 36.
+  const weights = {};
+  for (const [cc, s] of Object.entries(grid.p || {})) {
+    let acc = 0; const list = (weights[cc] = { cells: [], cum: [] });
+    for (const tok of s.split(',')) {
+      const [c, w] = tok.split(':');
+      acc += parseInt(w, 36); list.cells.push(parseInt(c, 36)); list.cum.push(acc);
+    }
+  }
+  function pick(cc, r) {
+    const w = weights[cc];
+    if (w && w.cells.length) {
+      const x = r() * w.cum[w.cum.length - 1];
+      let lo = 0, hi = w.cum.length - 1;
+      while (lo < hi) { const m = (lo + hi) >> 1; if (w.cum[m] < x) lo = m + 1; else hi = m; }
+      return w.cells[lo];
+    }
+    const list = cells[cc];
+    return list ? list[Math.floor(r() * list.length)] : null;
+  }
+
   // Aleatorio con semilla: la misma colocación en cada visita.
   function rng(seed) { let s = seed >>> 0; return () => ((s = (s * 1664525 + 1013904223) >>> 0) / 4294967296); }
 
@@ -94,10 +115,10 @@
     const r = rng(20261216);
     seen = [];
     for (const { country, nodes } of countries) {
-      const list = cells[country]; const n = Math.round(nodes / PER_DOT);
-      if (!list || !n) continue;
+      const n = Math.round(nodes / PER_DOT);
+      if (!n || !(cells[country] || weights[country])) continue;
       for (let i = 0; i < n; i++) {
-        const cell = list[Math.floor(r() * list.length)];
+        const cell = pick(country, r);
         seen.push({ x: (cell % grid.w) + 0.15 + r() * 0.7, y: Math.floor(cell / grid.w) + 0.15 + r() * 0.7 });
       }
     }
