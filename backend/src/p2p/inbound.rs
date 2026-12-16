@@ -3,7 +3,7 @@
 //! última vez. La IP se guarda en claro para uso interno; la API solo publica
 //! agregados y la consulta de una dirección concreta.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::convert::TryInto;
 use std::net::{IpAddr, SocketAddr};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -12,7 +12,7 @@ use std::time::Duration;
 use bitcoin::consensus::{deserialize, serialize};
 use bitcoin::p2p::message;
 use bitcoin::Network;
-use chrono::{NaiveDate, Utc};
+use chrono::{DateTime, NaiveDate, Utc};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
 use tokio::sync::Semaphore;
@@ -227,26 +227,87 @@ async fn check_reachability(db: &crate::db::Database, ip: IpAddr) -> Option<bool
     Some(reachable)
 }
 
-/// Registra (o acumula) un par entrante en inbound_peers.
-pub async fn record_inbound_peer(
-    db: &crate::db::Database,
+/// Registro de par entrante pendiente de escribir en inbound_peers: los
+/// mismos datos que escribiría record_inbound_peer.
+#[derive(Clone)]
+struct PendingRecord {
+    day: NaiveDate,
     ip: IpAddr,
-    soft: &str,
-    services: &str,
+    net: &'static str,
+    soft: String,
+    services: String,
     start_height: i32,
     relay: bool,
+    crawler: bool,
     sent_getaddr: bool,
     sent_inv: bool,
     duration_s: i32,
-) {
-    let net = net_for(ip);
-    let crawler = is_crawler(soft, sent_getaddr, sent_inv, duration_s);
-    let reachable = check_reachability(db, ip).await;
+    reachable: Option<bool>,
+    /// Momento en que se observó el par (first_seen/last_seen).
+    seen_at: DateTime<Utc>,
+}
 
-    let now = Utc::now();
-    let day = now.date_naive();
+/// Máximo de registros pendientes en la cola de reintento.
+const MAX_PENDING_RECORDS: usize = 10_000;
 
-    if let Err(e) = sqlx::query(
+/// Cola de registros entrantes pendientes de escribir: si la BBDD falla al
+/// registrar un par, el registro se encola y lo reintenta flush_queue.
+static PENDING: OnceLock<Mutex<VecDeque<PendingRecord>>> = OnceLock::new();
+
+fn pending_queue() -> &'static Mutex<VecDeque<PendingRecord>> {
+    PENDING.get_or_init(|| Mutex::new(VecDeque::new()))
+}
+
+/// Momento del último aviso de cola llena (como mucho uno por hora).
+static LAST_DROP_WARN: OnceLock<Mutex<Option<DateTime<Utc>>>> = OnceLock::new();
+
+fn last_drop_warn() -> &'static Mutex<Option<DateTime<Utc>>> {
+    LAST_DROP_WARN.get_or_init(|| Mutex::new(None))
+}
+
+/// Añade 'item' al final de la cola. Si supera 'cap', descarta el más
+/// antiguo y devuelve true; devuelve false si el item entra sin descarte.
+fn push_bounded<T>(q: &mut VecDeque<T>, item: T, cap: usize) -> bool {
+    q.push_back(item);
+    if q.len() > cap {
+        q.pop_front();
+        true
+    } else {
+        false
+    }
+}
+
+/// Encola un registro pendiente; si la cola estaba llena (y se descartó el
+/// más antiguo), avisa como mucho una vez por hora.
+fn enqueue_record(rec: PendingRecord) {
+    let dropped = {
+        let mut q = pending_queue().lock().unwrap();
+        push_bounded(&mut q, rec, MAX_PENDING_RECORDS)
+    };
+    if dropped {
+        let now = Utc::now();
+        let mut last = last_drop_warn().lock().unwrap();
+        let due = match *last {
+            Some(t) => now.signed_duration_since(t).num_minutes() >= 60,
+            None => true,
+        };
+        if due {
+            *last = Some(now);
+            tracing::warn!(
+                target: "p2p",
+                "[Inbound] Cola de reintentos llena ({} registros); se descarta el más antiguo.",
+                MAX_PENDING_RECORDS
+            );
+        }
+    }
+}
+
+/// Inserta (o acumula) un registro en inbound_peers.
+async fn upsert_inbound_peer(
+    db: &crate::db::Database,
+    rec: &PendingRecord,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
         r#"
         INSERT INTO inbound_peers (
             day, vantage, ip, net, soft, services, start_height, relay,
@@ -264,27 +325,86 @@ pub async fn record_inbound_peer(
             reachable = COALESCE(inbound_peers.reachable, EXCLUDED.reachable)
         "#,
     )
-    .bind(day)
+    .bind(rec.day)
     .bind(vantage())
-    .bind(ip.to_string())
-    .bind(net)
-    .bind(soft)
-    .bind(services)
-    .bind(start_height)
-    .bind(relay)
-    .bind(now)
-    .bind(reachable)
-    .bind(crawler)
-    .bind(sent_getaddr)
-    .bind(sent_inv)
-    .bind(duration_s)
+    .bind(rec.ip.to_string())
+    .bind(rec.net)
+    .bind(&rec.soft)
+    .bind(&rec.services)
+    .bind(rec.start_height)
+    .bind(rec.relay)
+    .bind(rec.seen_at)
+    .bind(rec.reachable)
+    .bind(rec.crawler)
+    .bind(rec.sent_getaddr)
+    .bind(rec.sent_inv)
+    .bind(rec.duration_s)
     .execute(&db.0)
     .await
-    {
+    .map(|_| ())
+}
+
+/// Registra (o acumula) un par entrante en inbound_peers. Si la BBDD falla,
+/// el registro se encola para que flush_queue lo reintente más tarde.
+pub async fn record_inbound_peer(
+    db: &crate::db::Database,
+    ip: IpAddr,
+    soft: &str,
+    services: &str,
+    start_height: i32,
+    relay: bool,
+    sent_getaddr: bool,
+    sent_inv: bool,
+    duration_s: i32,
+) {
+    let now = Utc::now();
+    let rec = PendingRecord {
+        day: now.date_naive(),
+        ip,
+        net: net_for(ip),
+        soft: soft.to_string(),
+        services: services.to_string(),
+        start_height,
+        relay,
+        crawler: is_crawler(soft, sent_getaddr, sent_inv, duration_s),
+        sent_getaddr,
+        sent_inv,
+        duration_s,
+        reachable: check_reachability(db, ip).await,
+        seen_at: now,
+    };
+
+    if let Err(e) = upsert_inbound_peer(db, &rec).await {
         tracing::warn!(
             target: "p2p",
-            "[Inbound] Fallo al registrar el par entrante: {}",
+            "[Inbound] Fallo al registrar el par entrante; se encola para reintentarlo: {}",
             e
+        );
+        enqueue_record(rec);
+    }
+}
+
+/// Reintenta los registros pendientes de la cola en orden. Se detiene en el
+/// primer fallo: ese registro (y el resto) siguen en la cola para el próximo
+/// intento.
+pub async fn flush_queue(db: &crate::db::Database) {
+    loop {
+        let rec = pending_queue().lock().unwrap().pop_front();
+        let Some(rec) = rec else { return };
+
+        if let Err(e) = upsert_inbound_peer(db, &rec).await {
+            tracing::warn!(
+                target: "p2p",
+                "[Inbound] Fallo al reintentar un registro pendiente; se detiene el vaciado: {}",
+                e
+            );
+            pending_queue().lock().unwrap().push_front(rec);
+            return;
+        }
+
+        tracing::debug!(
+            target: "p2p",
+            "[Inbound] Registro pendiente reintentado con éxito."
         );
     }
 }
@@ -325,5 +445,49 @@ mod tests {
         assert!(!is_crawler("/Satoshi:0.21.0/", true, true, 5));
         assert!(!is_crawler("/Satoshi:0.21.0/", true, false, 10));
         assert!(!is_crawler("/Satoshi:0.21.0/", false, false, 5));
+    }
+
+    #[test]
+    fn push_bounded_within_capacity() {
+        let mut q: VecDeque<u32> = VecDeque::new();
+        assert!(!push_bounded(&mut q, 1, 3));
+        assert!(!push_bounded(&mut q, 2, 3));
+        assert!(!push_bounded(&mut q, 3, 3));
+        assert_eq!(q.len(), 3);
+        assert_eq!(q.into_iter().collect::<Vec<_>>(), vec![1, 2, 3]);
+    }
+
+    #[test]
+    fn push_bounded_drops_oldest_over_capacity() {
+        let mut q: VecDeque<u32> = VecDeque::new();
+        assert!(!push_bounded(&mut q, 1, 2));
+        assert!(!push_bounded(&mut q, 2, 2));
+        // Al superar la capacidad se descarta el más antiguo (1).
+        assert!(push_bounded(&mut q, 3, 2));
+        assert_eq!(q.len(), 2);
+        assert_eq!(q.into_iter().collect::<Vec<_>>(), vec![2, 3]);
+    }
+
+    #[test]
+    fn push_bounded_zero_capacity_keeps_nothing() {
+        let mut q: VecDeque<u32> = VecDeque::new();
+        assert!(push_bounded(&mut q, 1, 0));
+        assert!(q.is_empty());
+    }
+
+    #[test]
+    fn push_bounded_preserves_order() {
+        let mut q: VecDeque<&str> = VecDeque::new();
+        for i in 0..5 {
+            push_bounded(&mut q, match i {
+                0 => "a",
+                1 => "b",
+                2 => "c",
+                3 => "d",
+                _ => "e",
+            }, 10);
+        }
+        let order: Vec<&str> = q.into_iter().collect();
+        assert_eq!(order, vec!["a", "b", "c", "d", "e"]);
     }
 }

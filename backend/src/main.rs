@@ -566,6 +566,7 @@ async fn main() -> anyhow::Result<()> {
         geo_ip_reader.clone(),
         asn_reader.clone(),
     ));
+    tokio::spawn(run_inbound_flush_task((*db).clone()));
 
     match tokio::signal::ctrl_c().await {
         Ok(()) => tracing::info!("Recibida señal de terminación (Ctrl+C)"),
@@ -1076,6 +1077,12 @@ async fn run_listener_mode(db: Arc<crate::db::Database>) -> anyhow::Result<()> {
         run_announcer_task(crate::db::Database(db_clone_announce.0.clone())).await;
     });
 
+    // Reintento de los pares entrantes pendientes de escribir en la BBDD.
+    let db_clone_flush = db.clone();
+    tokio::spawn(async move {
+        run_inbound_flush_task(crate::db::Database(db_clone_flush.0.clone())).await;
+    });
+
     match tokio::signal::ctrl_c().await {
         Ok(()) => tracing::info!("Recibida señal de terminación (Ctrl+C)"),
         Err(err) => tracing::error!("Error escuchando señal de terminación: {}", err),
@@ -1125,6 +1132,16 @@ async fn run_announcer_task(db: db::Database) {
         if let Err(e) = p2p::announce_to(socket_addr).await {
             tracing::debug!("[Anuncio] Fallo al anunciar a {}: {}", socket_addr, e);
         }
+    }
+}
+
+/// Reintenta cada 60 s los registros de pares entrantes que quedaron
+/// pendientes en la cola de inbound.rs (la BBDD falló al registrarlos).
+async fn run_inbound_flush_task(db: db::Database) {
+    let mut interval = tokio::time::interval(Duration::from_secs(60));
+    loop {
+        interval.tick().await;
+        crate::inbound::flush_queue(&db).await;
     }
 }
 
