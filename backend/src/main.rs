@@ -30,6 +30,7 @@ pub mod p2p;
 pub mod probe;
 #[path = "p2p/inbound.rs"]
 pub mod inbound;
+pub mod donate;
 use crate::db::NodeToScan;
 
 #[derive(Serialize)]
@@ -451,6 +452,7 @@ async fn main() -> anyhow::Result<()> {
     refresh_stats_cache(&db, &stats_cache).await;
 
     let app_state = db.clone();
+    donate::init_from_env();
 
     let app = Router::new()
         .route("/health", get(health_check))
@@ -479,6 +481,8 @@ async fn main() -> anyhow::Result<()> {
             get(export_snapshots_json_api),
         )
         .route("/api/v2/check", get(check_node_api))
+        .route("/api/v2/donate", get(donate::donate_api))
+        .route("/api/v2/donate/qr.svg", get(donate::donate_qr_api))
         .route("/api/nodes/search", get(search_nodes_api))
         .layer(CorsLayer::permissive())
         .layer(axum::Extension(app_state))
@@ -567,6 +571,12 @@ async fn main() -> anyhow::Result<()> {
         asn_reader.clone(),
     ));
     tokio::spawn(run_inbound_flush_task((*db).clone()));
+
+    // Rotación de la dirección de donación cuando recibe fondos
+    // (solo si la clave de la cuenta está configurada).
+    if let Some(xpub) = donate::init_from_env() {
+        tokio::spawn(run_donation_rotation_task((*db).clone(), xpub));
+    }
 
     match tokio::signal::ctrl_c().await {
         Ok(()) => tracing::info!("Recibida señal de terminación (Ctrl+C)"),
@@ -1147,6 +1157,105 @@ async fn run_inbound_flush_task(db: db::Database) {
         interval.tick().await;
         crate::inbound::flush_queue(&db).await;
     }
+}
+
+/// Cada 120 s comprueba (a través de Tor, con la API de mempool.space) si la
+/// dirección de donación actual sin usar ha recibido fondos. Si ha recibido
+/// alguno, la marca como usada y genera la siguiente dirección de la cuenta.
+async fn run_donation_rotation_task(db: db::Database, xpub: bitcoin::bip32::Xpub) {
+    // Un único cliente para toda la tarea, con el proxy SOCKS5 de Tor.
+    let proxy = match reqwest::Proxy::all(format!(
+        "socks5h://{}",
+        crate::p2p::tor_proxy_addr()
+    )) {
+        Ok(p) => p,
+        Err(e) => {
+            tracing::error!("[Donaciones] No se pudo configurar el proxy de Tor: {}", e);
+            return;
+        }
+    };
+    let client = match reqwest::Client::builder()
+        .proxy(proxy)
+        .timeout(Duration::from_secs(60))
+        .build()
+    {
+        Ok(c) => c,
+        Err(e) => {
+            tracing::error!("[Donaciones] No se pudo crear el cliente HTTP: {}", e);
+            return;
+        }
+    };
+    let base = env::var("CRAWLY_DONATE_CHECK_URL")
+        .unwrap_or_else(|_| "https://mempool.space/api".to_string());
+
+    let mut interval = tokio::time::interval(Duration::from_secs(120));
+    // Los avisos de error se limitan a uno por hora; se sigue intentando.
+    let mut last_warn: Option<Instant> = None;
+    loop {
+        interval.tick().await;
+        if let Err(e) = check_donation_rotation(&client, &db, &xpub, &base).await {
+            if last_warn.map_or(true, |t| t.elapsed().as_secs() >= 3600) {
+                tracing::warn!(
+                    "[Donaciones] Error al comprobar la dirección de donación: {}",
+                    e
+                );
+                last_warn = Some(Instant::now());
+            }
+        }
+    }
+}
+
+/// Comprueba una vez si la dirección de donación actual tiene transacciones;
+/// si las tiene, la marca como usada y genera la siguiente.
+async fn check_donation_rotation(
+    client: &reqwest::Client,
+    db: &db::Database,
+    xpub: &bitcoin::bip32::Xpub,
+    base: &str,
+) -> anyhow::Result<()> {
+    // La dirección actual (se genera si no existe ninguna).
+    let mut current = db.current_donation_address().await?;
+    if current.is_none() {
+        donate::ensure_current(db, xpub).await?;
+        current = db.current_donation_address().await?;
+    }
+    let (idx, address) = match current {
+        Some(pair) => pair,
+        None => return Ok(()), // No se pudo generar; se reintenta en el próximo ciclo.
+    };
+
+    let json: serde_json::Value = client
+        .get(format!("{}/address/{}", base, address))
+        .send()
+        .await?
+        .json()
+        .await?;
+    if donate::has_transactions(&json) != Some(true) {
+        return Ok(());
+    }
+
+    // La dirección se ha usado: se recupera el txid de la primera transacción
+    // (si falla la consulta se registra sin txid) y se genera la siguiente.
+    let txid: Option<String> = async {
+        let resp = client
+            .get(format!("{}/address/{}/txs", base, address))
+            .send()
+            .await
+            .ok()?;
+        let v: serde_json::Value = resp.json().await.ok()?;
+        let first = v.as_array()?.first()?;
+        first.get("txid")?.as_str().map(String::from)
+    }
+    .await;
+
+    db.mark_donation_used(idx, txid.as_deref()).await?;
+    donate::ensure_current(db, xpub).await?;
+    tracing::info!(
+        "[Donaciones] Dirección {} usada; nueva dirección {}",
+        idx,
+        idx + 1
+    );
+    Ok(())
 }
 
 /// Detector de cortes de red de Crawly: si una red acumula muchos fallos

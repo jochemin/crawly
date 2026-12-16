@@ -2737,6 +2737,50 @@ impl Database {
             "method": NONLISTENING_METHOD
         }))
     }
+
+    /// Dirección de donación actual: la de menor `idx` sin usar; `None` si
+    /// la tabla está vacía o todas están usadas.
+    pub async fn current_donation_address(&self) -> Result<Option<(i32, String)>> {
+        let row = sqlx::query_as::<_, (i32, String)>(
+            "SELECT idx, address FROM donation_addresses
+             WHERE used_at IS NULL ORDER BY idx LIMIT 1",
+        )
+        .fetch_optional(&self.0)
+        .await
+        .context("Fallo al leer la dirección de donación actual")?;
+        Ok(row)
+    }
+
+    /// Guarda la dirección de donación del índice `idx`; no hace nada si
+    /// ese índice ya existe.
+    pub async fn insert_donation_address(&self, idx: i32, address: &str) -> Result<()> {
+        sqlx::query(
+            "INSERT INTO donation_addresses (idx, address)
+             VALUES ($1, $2) ON CONFLICT (idx) DO NOTHING",
+        )
+        .bind(idx)
+        .bind(address)
+        .execute(&self.0)
+        .await
+        .context("Fallo al insertar la dirección de donación")?;
+        Ok(())
+    }
+
+    /// Marca la dirección del índice `idx` como usada por la transacción
+    /// `txid` (si se conoce); `used_at` solo se pone si estaba NULL.
+    pub async fn mark_donation_used(&self, idx: i32, txid: Option<&str>) -> Result<()> {
+        sqlx::query(
+            "UPDATE donation_addresses
+             SET used_at = now(), first_txid = $2
+             WHERE idx = $1 AND used_at IS NULL",
+        )
+        .bind(idx)
+        .bind(txid)
+        .execute(&self.0)
+        .await
+        .context("Fallo al marcar la dirección de donación como usada")?;
+        Ok(())
+    }
 }
 
 /// Contadores de un día de `inbound_peers`.
