@@ -1,11 +1,14 @@
 // Derivación de direcciones de donación Bitcoin a partir de la clave
-// pública extendida de la cuenta (xpub/zpub). Funciones puras: sin
-// base de datos ni red.
+// pública extendida de la cuenta (xpub/zpub) y obtención de la dirección
+// actual desde la base de datos. La derivación y las comprobaciones son
+// funciones puras (cubiertas por los tests); no hay acceso a la red.
 
-use anyhow::{anyhow, bail};
+use anyhow::{anyhow, bail, Context};
 use bitcoin::bip32::{ChildNumber, Xpub};
 use bitcoin::secp256k1::Secp256k1;
 use bitcoin::{Address, KnownHrp};
+
+use crate::db::Database;
 
 // Bytes de versión de una xpub (pública extendida, mainnet)
 const XPUB_VERSION: [u8; 4] = [0x04, 0x88, 0xB2, 0x1E];
@@ -67,6 +70,45 @@ pub fn donation_address(xpub: &Xpub, index: u32) -> anyhow::Result<Address> {
     )?;
     let pk = derived.to_pub();
     Ok(Address::p2wpkh(&pk, KnownHrp::Mainnet))
+}
+
+/// Comprobación de seguridad: la dirección guardada en la base de datos
+/// para el índice `idx` debe coincidir con la derivada de `xpub`. Si no,
+/// la clave configurada es incorrecta y la dirección no se sirve.
+fn check_stored_address(xpub: &Xpub, idx: i32, address: &str) -> anyhow::Result<String> {
+    let expected = donation_address(xpub, idx as u32)?.to_string();
+    if expected != address {
+        bail!(
+            "La dirección guardada en el índice {} no corresponde a la clave configurada",
+            idx
+        );
+    }
+    Ok(address.to_string())
+}
+
+/// Devuelve la dirección de donación actual: la de menor índice que aún
+/// no se ha usado. Si no hay ninguna, deriva la del siguiente índice (el
+/// mayor guardado más uno, o cero si la tabla está vacía), la guarda y la
+/// devuelve.
+///
+/// Si la dirección guardada no coincide con la derivación de su índice,
+/// la clave configurada es incorrecta y se devuelve un error en vez de
+/// servir esa dirección.
+pub async fn ensure_current(db: &Database, xpub: &Xpub) -> anyhow::Result<String> {
+    if let Some((idx, address)) = db.current_donation_address().await? {
+        return check_stored_address(xpub, idx, &address);
+    }
+
+    // No hay ninguna dirección sin usar: se deriva la del siguiente índice.
+    let next_idx: i32 =
+        sqlx::query_scalar("SELECT COALESCE(MAX(idx) + 1, 0) FROM donation_addresses")
+            .fetch_one(&db.0)
+            .await
+            .context("Fallo al leer el último índice de donación")?;
+
+    let address = donation_address(xpub, next_idx as u32)?.to_string();
+    db.insert_donation_address(next_idx, &address).await?;
+    Ok(address)
 }
 
 #[cfg(test)]
@@ -136,5 +178,30 @@ mod tests {
         let xpub = parse_account_xpub(&format!("  {}  ", ZPUB)).expect("con espacios");
         let addr = donation_address(&xpub, 0).expect("índice 0");
         assert_eq!(addr.to_string(), "bc1qcr8te4kr609gcawutmrza0j4xv80jy8z306fyu");
+    }
+
+    #[test]
+    fn check_stored_acepta_la_direccion_derivada() {
+        // La dirección guardada coincide con la derivación: se sirve.
+        let xpub = parse_account_xpub(ZPUB).expect("zpub válida");
+        let addr =
+            check_stored_address(&xpub, 0, "bc1qcr8te4kr609gcawutmrza0j4xv80jy8z306fyu")
+                .expect("índice 0");
+        assert_eq!(addr, "bc1qcr8te4kr609gcawutmrza0j4xv80jy8z306fyu");
+    }
+
+    #[test]
+    fn check_stored_rechaza_una_direccion_ajena() {
+        // La dirección guardada es la del índice 1, pero se pide el índice
+        // 0: la clave configurada no produjo esa dirección.
+        let xpub = parse_account_xpub(ZPUB).expect("zpub válida");
+        let err = check_stored_address(&xpub, 0, "bc1qnjg0jd8228aq7egyzacy8cys3knf9xvrerkf9g")
+            .expect_err("índice 0 con la dirección del índice 1");
+        let msg = format!("{}", err);
+        assert!(
+            msg.contains("índice 0"),
+            "debe mencionar el índice: {}",
+            msg
+        );
     }
 }
