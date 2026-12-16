@@ -1125,10 +1125,14 @@ async fn run_announcer_task(db: db::Database) {
             }
         };
 
-        let Ok(socket_addr) = format!("{}:{}", address, port).parse::<std::net::SocketAddr>()
-        else {
+        // IpAddr + puerto: "ip:puerto" sin corchetes no sirve para IPv6.
+        let Ok(ip) = address.parse::<std::net::IpAddr>() else {
             continue;
         };
+        let Ok(port) = <u16 as std::convert::TryFrom<i32>>::try_from(port) else {
+            continue;
+        };
+        let socket_addr = std::net::SocketAddr::new(ip, port);
         if let Err(e) = p2p::announce_to(socket_addr).await {
             tracing::debug!("[Anuncio] Fallo al anunciar a {}: {}", socket_addr, e);
         }

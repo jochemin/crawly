@@ -138,11 +138,21 @@ pub async fn announce_to(addr: SocketAddr) -> Result<()> {
     let got_verack = tokio::time::timeout(Duration::from_secs(10), async {
         loop {
             match read_peer_message(&mut stream).await {
-                Ok(Some(msg)) => {
-                    if matches!(msg.payload(), message::NetworkMessage::Verack) {
-                        return true;
+                Ok(Some(msg)) => match msg.payload() {
+                    // Hay que contestar a su 'version' con nuestro 'verack':
+                    // sin él el handshake no termina y el nodo descarta el 'addr'.
+                    message::NetworkMessage::Version(_) => {
+                        let verack = message::RawNetworkMessage::new(
+                            Network::Bitcoin.magic(),
+                            message::NetworkMessage::Verack,
+                        );
+                        if stream.write_all(serialize(&verack).as_slice()).await.is_err() {
+                            return false;
+                        }
                     }
-                }
+                    message::NetworkMessage::Verack => return true,
+                    _ => {}
+                },
                 Ok(None) => return false,
                 Err(_) => return false,
             }
