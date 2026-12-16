@@ -1,0 +1,140 @@
+// Derivación de direcciones de donación Bitcoin a partir de la clave
+// pública extendida de la cuenta (xpub/zpub). Funciones puras: sin
+// base de datos ni red.
+
+use anyhow::{anyhow, bail};
+use bitcoin::bip32::{ChildNumber, Xpub};
+use bitcoin::secp256k1::Secp256k1;
+use bitcoin::{Address, KnownHrp};
+
+// Bytes de versión de una xpub (pública extendida, mainnet)
+const XPUB_VERSION: [u8; 4] = [0x04, 0x88, 0xB2, 0x1E];
+// Bytes de versión de una zpub (pública extendida BIP84, mainnet)
+const ZPUB_VERSION: [u8; 4] = [0x04, 0xB2, 0x47, 0x46];
+
+// Longitud de una clave pública extendida codificada (4 de versión + 74 de datos)
+const XPUB_LEN: usize = 78;
+
+/// Analiza una clave pública extendida de cuenta ("xpub..." o "zpub...",
+/// BIP84), ignorando espacios alrededor. La crate bitcoin solo sabe
+/// analizar xpub, así que una zpub se convierte sustituyendo sus 4 bytes
+/// de versión por los de xpub antes de decodificarla.
+///
+/// Nunca se aceptan claves privadas: "xprv", "zprv", "yprv" o "tprv"
+/// producen un error.
+pub fn parse_account_xpub(s: &str) -> anyhow::Result<Xpub> {
+    let s = s.trim();
+
+    // Las claves privadas nunca son aceptadas, ni siquiera por error.
+    let lower = s.to_ascii_lowercase();
+    for prefix in ["xprv", "zprv", "yprv", "tprv"] {
+        if lower.starts_with(prefix) {
+            bail!("Las claves privadas nunca son aceptadas (empieza por '{}')", prefix);
+        }
+    }
+
+    // Decodificación base58check: 4 bytes de versión + 74 bytes de datos.
+    let mut decoded = bitcoin::base58::decode_check(s)
+        .map_err(|e| anyhow!("Cadena base58check no válida: {}", e))?;
+
+    if decoded.len() != XPUB_LEN {
+        bail!("Longitud no válida para una clave extendida: {}", decoded.len());
+    }
+
+    if decoded.starts_with(&XPUB_VERSION) {
+        // xpub: se decodifica tal cual.
+        Xpub::decode(&decoded).map_err(|e| anyhow!("xpub no válida: {}", e))
+    } else if decoded.starts_with(&ZPUB_VERSION) {
+        // zpub: se sustituyen los bytes de versión y se decodifica como xpub.
+        decoded[..4].copy_from_slice(&XPUB_VERSION);
+        Xpub::decode(&decoded).map_err(|e| anyhow!("zpub no válida: {}", e))
+    } else {
+        bail!("Versión de clave extendida no soportada (se esperaba xpub... o zpub...)");
+    }
+}
+
+/// Deriva la dirección de donación (SegWit nativo P2WPKH, mainnet) para
+/// el índice indicado de la cadena externa de la cuenta: ruta BIP44
+/// 0/index relativa a la clave de cuenta, sin endurecer.
+pub fn donation_address(xpub: &Xpub, index: u32) -> anyhow::Result<Address> {
+    let secp = Secp256k1::new();
+    let derived = xpub.derive_pub(
+        &secp,
+        &[
+            ChildNumber::Normal { index: 0 },
+            ChildNumber::Normal { index },
+        ],
+    )?;
+    let pk = derived.to_pub();
+    Ok(Address::p2wpkh(&pk, KnownHrp::Mainnet))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // Vector de prueba oficial de BIP84 (cuenta de solo visualización).
+    const ZPUB: &str = "zpub6rFR7y4Q2AijBEqTUquhVz398htDFrtymD9xYYfG1m4wAcvPhXNfE3EfH1r1ADqtfSdVCToUG868RvUUkgDKf31mGDtKsAYz2oz2AGutZYs";
+
+    #[test]
+    fn zpub_deriva_direcciones_bip84() {
+        let xpub = parse_account_xpub(ZPUB).expect("zpub válida");
+
+        let addr0 = donation_address(&xpub, 0).expect("índice 0");
+        assert_eq!(addr0.to_string(), "bc1qcr8te4kr609gcawutmrza0j4xv80jy8z306fyu");
+
+        let addr1 = donation_address(&xpub, 1).expect("índice 1");
+        assert_eq!(addr1.to_string(), "bc1qnjg0jd8228aq7egyzacy8cys3knf9xvrerkf9g");
+    }
+
+    #[test]
+    fn xpub_se_acepta() {
+        // Convierte la zpub a xpub (misma cuenta): se sustituyen los bytes
+        // de versión y se re-codifica; debe derivar la misma dirección.
+        let mut bytes = bitcoin::base58::decode_check(ZPUB).expect("zpub válida");
+        bytes[..4].copy_from_slice(&XPUB_VERSION);
+        let xpub_str = bitcoin::base58::encode_check(&bytes);
+        let xpub = parse_account_xpub(&xpub_str).expect("xpub válida");
+        let addr = donation_address(&xpub, 0).expect("índice 0");
+        assert_eq!(addr.to_string(), "bc1qcr8te4kr609gcawutmrza0j4xv80jy8z306fyu");
+    }
+
+    #[test]
+    fn rechaza_claves_privadas() {
+        // Ninguna variante de clave privada puede colarse.
+        for s in [
+            "xprv9s21ZrQH143K3QTDL4LXw2F7HEK3wJUD2nW2nRk4stbPy6cq3jPPqjiChkVvvNKmPGJxWUtg6LuF0uRgk",
+            "zprvAdg6i94rCG4ELjwhaA67Zi3kd8JQC4WsM4nm4hJhwPVQ2tD9yTb9DkqV3u2qK9",
+            "yprvAHMrPVYpSp99kqyu4H2hDsaZf1gi8GM5v2R2mcBvxZzvLTXwGFxXgx17MVLc9v3y",
+            "tprv8ZgxMBicQKsPd3aTK38s1aTJGTEjro1MLHgGvfJhhyDDKBRxf2uF9E5gB9zJ7y",
+        ] {
+            let err = parse_account_xpub(s).unwrap_err();
+            let msg = format!("{}", err);
+            assert!(
+                msg.contains("privadas"),
+                "debe mencionar claves privadas: {}",
+                msg
+            );
+        }
+    }
+
+    #[test]
+    fn rechaza_basura() {
+        for s in [
+            "",
+            "no es una clave",
+            "xpub1234",
+            "0123456789abcdef",
+            &"z".repeat(111),
+        ] {
+            assert!(parse_account_xpub(s).is_err(), "debería rechazar: '{}'", s);
+        }
+    }
+
+    #[test]
+    fn ignora_espacios_alrededor() {
+        let xpub = parse_account_xpub(&format!("  {}  ", ZPUB)).expect("con espacios");
+        let addr = donation_address(&xpub, 0).expect("índice 0");
+        assert_eq!(addr.to_string(), "bc1qcr8te4kr609gcawutmrza0j4xv80jy8z306fyu");
+    }
+}

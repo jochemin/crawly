@@ -30,6 +30,7 @@ pub mod p2p;
 pub mod probe;
 #[path = "p2p/inbound.rs"]
 pub mod inbound;
+pub mod donate;
 use crate::db::NodeToScan;
 
 #[derive(Serialize)]
