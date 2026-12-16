@@ -1185,15 +1185,24 @@ async fn run_donation_rotation_task(db: db::Database, xpub: bitcoin::bip32::Xpub
             return;
         }
     };
-    let base = env::var("CRAWLY_DONATE_CHECK_URL")
-        .unwrap_or_else(|_| "https://mempool.space/api".to_string());
+    // APIs tipo Esplora, en orden. mempool.space por su .onion oficial (su web
+    // normal no responde a las salidas de Tor) y blockstream.info de respaldo.
+    let bases: Vec<String> = env::var("CRAWLY_DONATE_CHECK_URL")
+        .unwrap_or_else(|_| {
+            "http://mempoolhqx4isw62xs7abwphsq7ldayuidyx2v2oethdhhj6mlo2r6ad.onion/api,https://blockstream.info/api"
+                .to_string()
+        })
+        .split(',')
+        .map(|s| s.trim().trim_end_matches('/').to_string())
+        .filter(|s| !s.is_empty())
+        .collect();
 
     let mut interval = tokio::time::interval(Duration::from_secs(120));
     // Los avisos de error se limitan a uno por hora; se sigue intentando.
     let mut last_warn: Option<Instant> = None;
     loop {
         interval.tick().await;
-        if let Err(e) = check_donation_rotation(&client, &db, &xpub, &base).await {
+        if let Err(e) = check_donation_rotation(&client, &db, &xpub, &bases).await {
             if last_warn.map_or(true, |t| t.elapsed().as_secs() >= 3600) {
                 tracing::warn!(
                     "[Donaciones] Error al comprobar la dirección de donación: {}",
@@ -1211,7 +1220,7 @@ async fn check_donation_rotation(
     client: &reqwest::Client,
     db: &db::Database,
     xpub: &bitcoin::bip32::Xpub,
-    base: &str,
+    bases: &[String],
 ) -> anyhow::Result<()> {
     // La dirección actual (se genera si no existe ninguna).
     let mut current = db.current_donation_address().await?;
@@ -1224,12 +1233,33 @@ async fn check_donation_rotation(
         None => return Ok(()), // No se pudo generar; se reintenta en el próximo ciclo.
     };
 
-    let json: serde_json::Value = client
-        .get(format!("{}/address/{}", base, address))
-        .send()
-        .await?
-        .json()
-        .await?;
+    // Primera API que responda; si fallan todas, se devuelve el último error.
+    let mut found: Option<(&str, serde_json::Value)> = None;
+    let mut last_err = anyhow::anyhow!("no hay APIs configuradas");
+    for b in bases {
+        let r = async {
+            let v: serde_json::Value = client
+                .get(format!("{}/address/{}", b, address))
+                .send()
+                .await?
+                .error_for_status()?
+                .json()
+                .await?;
+            anyhow::Ok(v)
+        }
+        .await;
+        match r {
+            Ok(v) => {
+                found = Some((b.as_str(), v));
+                break;
+            }
+            Err(e) => last_err = e,
+        }
+    }
+    let (base, json) = match found {
+        Some(f) => f,
+        None => return Err(last_err),
+    };
     if donate::has_transactions(&json) != Some(true) {
         return Ok(());
     }
