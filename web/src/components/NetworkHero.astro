@@ -5,7 +5,7 @@
 <section class="wl" data-waterline aria-labelledby="wl-title">
   <div class="wl-inner">
     <h1 id="wl-title" class="wl-title">
-      Crawly reached <span class="wl-n" data-total>–</span> Bitcoin nodes in the last hour.
+      Right now <span class="wl-n" data-total>–</span> Bitcoin nodes accept connections from Crawly.
     </h1>
     <div class="wl-map">
       <canvas data-map aria-hidden="true"></canvas>
@@ -18,7 +18,7 @@
       </picture>
     </div>
     <div class="wl-deep">
-      <p class="wl-caption wl-hidden"><span class="wl-n" data-hidden>–</span> answer only through Tor and I2P. Nobody can tell where they are.</p>
+      <p class="wl-caption wl-hidden"><span class="wl-n" data-hidden>–</span> can only be reached through Tor and I2P. Nobody can tell where they are.</p>
       <canvas data-deep aria-hidden="true"></canvas>
     </div>
     <p class="wl-foot">
@@ -57,7 +57,7 @@
   .wl-hidden { margin-bottom: 14px; }
   .wl-foot { font-size: 14px; color: var(--text2); margin: 14px 0 0; }
   @media (max-width: 640px) {
-    .wl-seen { position: static; margin-top: 10px; }
+    .wl-seen { position: static; margin-top: 10px; max-width: 64%; }
     .wl-crab { left: auto; right: 4%; bottom: -6px; }
   }
 </style>
