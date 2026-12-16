@@ -1,0 +1,91 @@
+---
+// Mapa de concentración: países que suman la mitad de los nodos localizados en naranja intenso.
+---
+<section class="band cm" data-concentration aria-labelledby="cm-title">
+  <div class="band-inner">
+    <h1 id="cm-title" class="band-title">
+      Half of the Bitcoin nodes Crawly can locate are in just <span class="cm-n" data-countries>–</span>.
+    </h1>
+    <canvas data-map aria-hidden="true"></canvas>
+    <p class="cm-note" data-names></p>
+    <p class="band-foot">
+      Located nodes only: those on Tor and I2P (<span data-anon>–</span> of all reachable nodes) have no location.
+      <span data-providers></span> Updated <span data-updated>–</span>.
+    </p>
+  </div>
+</section>
+
+<style is:global>
+  .cm-n { color: var(--seen); white-space: nowrap; }
+  .cm canvas { display: block; width: 100%; }
+  .cm-note { font: 600 clamp(16px, 1.8vw, 21px)/1.3 'Barlow Semi Condensed', Barlow, sans-serif; margin: 14px 0 0; max-width: 60ch; }
+  .cm-note b { color: var(--seen); font-weight: 600; }
+</style>
+
+<script>
+  import { api, formatNumber, formatPct } from '../lib/api.js';
+  import grid from '../data/world-grid.json';
+
+  const root = document.querySelector('[data-concentration]');
+  const cv = root.querySelector('[data-map]');
+  const names = new Intl.DisplayNames(['en'], { type: 'region' });
+  const cells = {};
+  for (const [cc, s] of Object.entries(grid.c)) {
+    let prev = 0; const list = (cells[cc] = []);
+    for (const tok of s.split(',')) {
+      const [a, b] = tok.split('.'); const start = prev + parseInt(a, 36), len = b ? parseInt(b, 36) : 1;
+      for (let i = 0; i < len; i++) list.push(start + i);
+      prev = start;
+    }
+  }
+  let style = {};
+
+  function draw() {
+    const w = cv.clientWidth, cs = w / grid.w, h = Math.round(grid.h * cs);
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr); cv.style.height = `${h}px`;
+    const ctx = cv.getContext('2d'); ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    const r = Math.max(cs * 0.34, 0.9);
+    for (const [cc, list] of Object.entries(cells)) {
+      const st = style[cc] || { color: '#2F4C66', alpha: 1 };
+      ctx.fillStyle = st.color; ctx.globalAlpha = st.alpha;
+      for (const cell of list) {
+        ctx.beginPath(); ctx.arc(((cell % grid.w) + 0.5) * cs, (Math.floor(cell / grid.w) + 0.5) * cs, r, 0, 6.2832); ctx.fill();
+      }
+    }
+    ctx.globalAlpha = 1;
+  }
+
+  async function load() {
+    const d = await api('/api/v2/decentralization');
+    const list = (d.countries || []).slice().sort((a, b) => b.nodes - a.nodes);
+    const total = list.reduce((a, c) => a + c.nodes, 0);
+    let acc = 0; const half = [];
+    for (const c of list) { if (acc * 2 > total) break; half.push(c); acc += c.nodes; }
+    const max = list[0]?.nodes || 1;
+    style = {};
+    for (const c of list) {
+      const inHalf = half.includes(c);
+      style[c.country] = inHalf ? { color: '#F2900F', alpha: 1 } : { color: '#F2900F', alpha: 0.18 + 0.5 * Math.sqrt(c.nodes / max) };
+    }
+    const n = half.length;
+    root.querySelector('[data-countries]').textContent = n === 1 ? 'one country' : `${n} countries`;
+    const nm = (cc) => { try { return names.of(cc); } catch { return cc; } };
+    const noteEl = root.querySelector('[data-names]'); noteEl.replaceChildren();
+    half.forEach((c, i) => {
+      const b = document.createElement('b'); b.textContent = nm(c.country);
+      noteEl.append(b, ` ${formatPct((c.nodes / total) * 100)}`);
+      if (i < half.length - 1) noteEl.append(i === half.length - 2 ? ' and ' : ', ');
+    });
+    noteEl.append(`. The other ${formatNumber(list.length - n)} countries share the rest.`);
+    if (d.anonymous_share != null) root.querySelector('[data-anon]').textContent = formatPct(d.anonymous_share, 0);
+    if (d.nakamoto_asn) root.querySelector('[data-providers]').textContent = `Half of located nodes run on ${d.nakamoto_asn} network providers.`;
+    if (d.updated_at) root.querySelector('[data-updated]').textContent = new Date(d.updated_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    draw();
+  }
+
+  draw();
+  let rt;
+  window.addEventListener('resize', () => { clearTimeout(rt); rt = setTimeout(draw, 150); });
+  load().catch(() => { root.querySelector('.band-foot').textContent = "Couldn't reach the Crawly server. Reload to retry."; });
+</script>

@@ -1,11 +1,12 @@
 ---
 import Base from '../layouts/Base.astro';
+import ConcentrationMap from '../components/ConcentrationMap.astro';
 ---
 
 <Base title="Where Bitcoin nodes run: countries and providers | Crawly" description="How concentrated reachable Bitcoin nodes are by country and by hosting provider, and how many run on Tor and I2P.">
   <div id="error" class="error" role="alert" hidden>Couldn't reach the Crawly server. Reload to retry.</div>
 
-  <h1>Decentralization</h1>
+  <ConcentrationMap />
 
   <section class="stats">
     <div class="stat">
@@ -83,7 +84,7 @@ import Base from '../layouts/Base.astro';
   .stat { padding: 4px 16px; min-width: 0; }
   .stat:first-child { padding-left: 0; }
   .stat + .stat { border-left: 1px solid var(--line); }
-  .stat-label { margin: 0; font-size: 12px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; }
+  .stat-label { margin: 0; font-size: 12px; font-weight: 600;  }
   .stat-value { margin: 6px 0 0; font-size: 22px; overflow-wrap: anywhere; }
   .hint { margin: 6px 0 0; font-size: 12px; line-height: 1.4; }
   @media (max-width: 680px) {
