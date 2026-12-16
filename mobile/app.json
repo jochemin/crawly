@@ -2,7 +2,7 @@
   "expo": {
     "name": "Crawly",
     "slug": "crawly",
-    "version": "1.1.6",
+    "version": "2.1.0",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "automatic",
@@ -19,7 +19,7 @@
     "android": {
       "userInterfaceStyle": "automatic",
       "icon": "./assets/icon.png",
-      "versionCode": 21,
+      "versionCode": 22,
       "adaptiveIcon": {
         "foregroundImage": "./assets/icon.png",
         "backgroundColor": "#0D1117"
@@ -45,7 +45,7 @@
         "expo-build-properties",
         {
           "android": {
-            "usesCleartextTraffic": true
+            "usesCleartextTraffic": false
           }
         }
       ],

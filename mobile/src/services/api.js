@@ -1,4 +1,4 @@
-const BASE_URL = 'http://170.75.173.236:3000';
+const BASE_URL = 'https://crawly.watch';
 
 const request = async (path, { timeoutMs = 15000 } = {}) => {
   const controller = new AbortController();
