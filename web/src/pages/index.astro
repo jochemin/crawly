@@ -1,5 +1,6 @@
 ---
 import Base from '../layouts/Base.astro';
+import LineChart from '../components/LineChart.astro';
 
 const NETWORKS = [
   { key: 'ipv4', name: 'IPv4', color: 'var(--net-ipv4)' },
@@ -63,12 +64,12 @@ const NETWORKS = [
     </div>
   </section>
 
-  <section id="history"></section>
+  <section id="history"><LineChart metric="reachable" title="Reachable nodes over time" initialRange="30d" /></section>
 
   <p class="about">
     A node counts as <strong>reachable</strong> when Crawly completes a Bitcoin P2P handshake with it over a
     public address, so the numbers below are nodes that accepted a connection at least once during the last
-    measurement window — not the total number of nodes running Bitcoin. See <a href="/methodology">How we measure</a>
+    measurement window — not the total number of nodes running Bitcoin. See <a href="/methodology">How we measure</a>{' '}
     for the full method and its limits.
   </p>
 </Base>
@@ -185,7 +186,7 @@ const NETWORKS = [
     el('tip').textContent = formatNumber(s.tip_height);
     el('known').textContent = formatNumber(s.total_known);
     const churn = s.churn_24h;
-    el('churn').textContent = churn ? `+${formatNumber(churn.joined)} joined / −${formatNumber(churn.left)} left` : '–';
+    el('churn').textContent = churn ? `${formatNumber(churn.joined)} joined · ${formatNumber(churn.left)} left` : '–';
   }
 
   load().catch(() => { el('error').hidden = false; });

@@ -79,5 +79,152 @@ const selected = RANGES.some((r) => r.value === initialRange) ? initialRange : '
 </style>
 
 <script>
-  /* filled in by a follow-up edit */
+  import { api, formatNumber } from '../lib/api.js';
+
+  const NET_NAMES = { onion: 'Tor', i2p: 'I2P', ipv4: 'IPv4', ipv6: 'IPv6', cjdns: 'CJDNS', yggdrasil: 'Yggdrasil', clearnet: 'the internet' };
+  const W = 800, H = 236, PAD_L = 8, PAD_R = 64, PAD_T = 12, PAD_B = 28;
+
+  // Curva monótona (Fritsch–Carlson) sobre puntos [x, y] en coordenadas de pantalla.
+  function monotonePath(pts) {
+    const n = pts.length;
+    if (n === 0) return '';
+    if (n === 1) return `M${pts[0][0]},${pts[0][1]}`;
+    const dx = [], dy = [], m = [];
+    for (let i = 0; i < n - 1; i++) { dx[i] = pts[i + 1][0] - pts[i][0]; dy[i] = pts[i + 1][1] - pts[i][1]; m[i] = dy[i] / (dx[i] || 1); }
+    const t = [m[0]];
+    for (let i = 1; i < n - 1; i++) t[i] = m[i - 1] * m[i] <= 0 ? 0 : (m[i - 1] + m[i]) / 2;
+    t[n - 1] = m[n - 2];
+    for (let i = 0; i < n - 1; i++) {
+      if (m[i] === 0) { t[i] = 0; t[i + 1] = 0; continue; }
+      const a = t[i] / m[i], b = t[i + 1] / m[i], s = a * a + b * b;
+      if (s > 9) { const k = 3 / Math.sqrt(s); t[i] = k * a * m[i]; t[i + 1] = k * b * m[i]; }
+    }
+    let d = `M${pts[0][0]},${pts[0][1]}`;
+    for (let i = 0; i < n - 1; i++) {
+      const h = dx[i] / 3;
+      d += `C${pts[i][0] + h},${pts[i][1] + h * t[i]} ${pts[i + 1][0] - h},${pts[i + 1][1] - h * t[i + 1]} ${pts[i + 1][0]},${pts[i + 1][1]}`;
+    }
+    return d;
+  }
+
+  const fmtDate = (d, range) => d.toLocaleDateString(undefined, range === '24h' ? { hour: '2-digit', minute: '2-digit' } : range === '1y' || range === 'all' ? { month: 'short', year: 'numeric' } : { day: 'numeric', month: 'short' });
+  const svgEl = (tag, attrs) => { const e = document.createElementNS('http://www.w3.org/2000/svg', tag); for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v); return e; };
+
+  function setup(root) {
+    const metric = root.dataset.metric;
+    const status = root.querySelector('[data-status]'), plot = root.querySelector('[data-plot]'), svg = root.querySelector('[data-svg]');
+    const bubble = root.querySelector('[data-bubble]'), bDate = root.querySelector('[data-bubble-date]'), bValue = root.querySelector('[data-bubble-value]');
+    const gapsList = root.querySelector('[data-gaps]');
+    const uid = Math.random().toString(36).slice(2);
+    let points = [], range = root.dataset.range, req = 0;
+
+    function draw() {
+      svg.replaceChildren();
+      svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
+      svg.setAttribute('preserveAspectRatio', 'none');
+      const vals = points.filter((p) => p.v != null).map((p) => p.v);
+      if (vals.length < 2) { plot.hidden = true; status.hidden = false; status.textContent = 'Not enough history yet. The chart fills in as Crawly collects hourly snapshots.'; return; }
+      let lo = Math.min(...vals), hi = Math.max(...vals);
+      if (lo === hi) { lo -= 1; hi += 1; }
+      const padV = (hi - lo) * 0.08; lo -= padV; hi += padV;
+      const t0 = points[0].t, t1 = points[points.length - 1].t;
+      const X = (t) => PAD_L + ((t - t0) / ((t1 - t0) || 1)) * (W - PAD_L - PAD_R);
+      const Y = (v) => PAD_T + (1 - (v - lo) / (hi - lo)) * (H - PAD_T - PAD_B);
+
+      // 3 guías con su valor en el borde derecho.
+      for (let i = 0; i < 3; i++) {
+        const v = lo + ((hi - lo) * (i + 0.5)) / 3, y = Y(v);
+        svg.append(svgEl('line', { x1: PAD_L, x2: W - PAD_R, y1: y, y2: y, class: 'lc-guide' }));
+        const tx = svgEl('text', { x: W - 4, y: y + 4, 'text-anchor': 'end', class: 'lc-axis' }); tx.textContent = formatNumber(Math.round(v)); svg.append(tx);
+      }
+      // 3 fechas bajo el eje.
+      [[t0, 'start'], [t0 + (t1 - t0) / 2, 'middle'], [t1, 'end']].forEach(([t, anchor]) => {
+        const tx = svgEl('text', { x: anchor === 'end' ? X(t1) : X(t), y: H - 6, 'text-anchor': anchor, class: 'lc-axis' });
+        tx.textContent = fmtDate(new Date(t), range); svg.append(tx);
+      });
+
+      // Tramos sin datos (v null) cortan la línea.
+      const segs = []; let cur = [];
+      for (const p of points) { if (p.v == null) { if (cur.length) segs.push(cur); cur = []; } else cur.push([X(p.t), Y(p.v)]); }
+      if (cur.length) segs.push(cur);
+      const defs = svgEl('defs', {}), grad = svgEl('linearGradient', { id: `lcg-${uid}`, x1: 0, y1: 0, x2: 0, y2: 1 });
+      grad.append(svgEl('stop', { offset: '0%', 'stop-color': 'var(--signal)', 'stop-opacity': '0.22' }), svgEl('stop', { offset: '100%', 'stop-color': 'var(--signal)', 'stop-opacity': '0' }));
+      defs.append(grad); svg.append(defs);
+      const base = H - PAD_B;
+      for (const s of segs) {
+        const d = monotonePath(s);
+        if (s.length > 1) svg.append(svgEl('path', { d: `${d}L${s[s.length - 1][0]},${base}L${s[0][0]},${base}Z`, fill: `url(#lcg-${uid})` }));
+        svg.append(svgEl('path', { d, class: 'lc-line', 'vector-effect': 'non-scaling-stroke' }));
+      }
+      const hair = svgEl('line', { y1: PAD_T, y2: base, class: 'lc-hair', visibility: 'hidden', 'vector-effect': 'non-scaling-stroke' });
+      const dot = svgEl('circle', { r: 6, class: 'lc-dot', visibility: 'hidden' });
+      svg.append(hair, dot);
+
+      const last = points.filter((p) => p.v != null).pop();
+      plot.setAttribute('aria-label', `Latest ${formatNumber(last.v)}; range ${formatNumber(Math.min(...vals))} to ${formatNumber(Math.max(...vals))}`);
+      status.hidden = true; plot.hidden = false;
+
+      // Puntero: línea vertical, punto y burbuja dentro del gráfico.
+      const move = (clientX) => {
+        const r = svg.getBoundingClientRect(); if (!r.width) return;
+        const vx = ((clientX - r.left) / r.width) * W;
+        let best = null;
+        for (const p of points) if (p.v != null && (best == null || Math.abs(X(p.t) - vx) < Math.abs(X(best.t) - vx))) best = p;
+        if (!best) return;
+        const px = X(best.t), py = Y(best.v);
+        hair.setAttribute('x1', px); hair.setAttribute('x2', px); hair.setAttribute('visibility', 'visible');
+        dot.setAttribute('cx', px); dot.setAttribute('cy', py); dot.setAttribute('visibility', 'visible');
+        bValue.textContent = formatNumber(best.v);
+        bDate.textContent = new Date(best.t).toLocaleString(undefined, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+        bubble.hidden = false;
+        const bw = bubble.offsetWidth, sx = (px / W) * r.width, sy = (py / H) * r.height;
+        bubble.style.left = `${Math.min(Math.max(sx - bw / 2, 0), r.width - bw)}px`;
+        bubble.style.top = `${Math.max(sy - bubble.offsetHeight - 12, 0)}px`;
+      };
+      const leave = () => { hair.setAttribute('visibility', 'hidden'); dot.setAttribute('visibility', 'hidden'); bubble.hidden = true; };
+      svg.onpointermove = (e) => move(e.clientX);
+      svg.onpointerdown = (e) => move(e.clientX);
+      svg.onpointerleave = leave;
+    }
+
+    function showGaps(gaps) {
+      gapsList.replaceChildren();
+      const day = (s) => new Date(s).toLocaleDateString(undefined, { day: 'numeric', month: 'short' });
+      for (const g of gaps || []) {
+        const li = document.createElement('li');
+        li.textContent = `No data ${day(g.start)}–${day(g.end)}: Crawly lost its connection to ${NET_NAMES[g.network] || g.network} (our outage, not the network's).`;
+        gapsList.append(li);
+      }
+      gapsList.hidden = !gapsList.children.length;
+    }
+
+    async function load() {
+      const my = ++req;
+      status.hidden = false; status.textContent = '–';
+      root.querySelectorAll('[data-range-value]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.rangeValue === range)));
+      try {
+        const r = await api(`/api/v2/history?metric=${encodeURIComponent(metric)}&range=${range}`);
+        if (my !== req) return;
+        points = (r.points || []).map((p) => ({ t: new Date(p.t).getTime(), v: p.v })).filter((p) => isFinite(p.t));
+        draw(); showGaps(r.gaps);
+      } catch {
+        if (my !== req) return;
+        plot.hidden = true; status.hidden = false; status.textContent = "Couldn't reach the Crawly server. Reload to retry.";
+      }
+    }
+
+    root.querySelectorAll('[data-range-value]').forEach((b) => b.addEventListener('click', () => { range = b.dataset.rangeValue; load(); }));
+    load();
+  }
+
+  document.querySelectorAll('[data-line-chart]').forEach(setup);
 </script>
+
+<style is:global>
+  .lc-guide { stroke: var(--line); stroke-width: 1; vector-effect: non-scaling-stroke; }
+  .lc-axis { fill: var(--ink2); font: 12px Barlow, system-ui, sans-serif; }
+  .lc-line { fill: none; stroke: var(--signal); stroke-width: 2; }
+  .lc-hair { stroke: var(--ink2); stroke-width: 1; }
+  .lc-dot { fill: var(--signal); stroke: var(--surface); stroke-width: 2; }
+  .lc-gaps { margin: 12px 0 0; padding-left: 18px; font-size: 14px; color: var(--ink2); }
+</style>
