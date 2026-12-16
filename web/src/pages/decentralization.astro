@@ -1,0 +1,228 @@
+---
+import Base from '../layouts/Base.astro';
+---
+
+<Base title="Where Bitcoin nodes run: countries and providers | Crawly" description="How concentrated reachable Bitcoin nodes are by country and by hosting provider, and how many run on Tor and I2P.">
+  <div id="error" class="error" role="alert" hidden>Couldn't reach the Crawly server. Reload to retry.</div>
+
+  <h1>Decentralization</h1>
+
+  <section class="stats">
+    <div class="stat">
+      <p class="stat-label muted">On Tor or I2P</p>
+      <p class="stat-value num" id="anonymous-share">–</p>
+    </div>
+    <div class="stat">
+      <p class="stat-label muted">In data centres</p>
+      <p class="stat-value num" id="hosting-share">–</p>
+      <p class="hint muted">Of located nodes</p>
+    </div>
+    <div class="stat">
+      <p class="stat-label muted">Countries to reach half</p>
+      <p class="stat-value num" id="nakamoto-country">–</p>
+      <p class="hint muted">Fewest countries holding over 50% of located nodes</p>
+    </div>
+    <div class="stat">
+      <p class="stat-label muted">Providers to reach half</p>
+      <p class="stat-value num" id="nakamoto-asn">–</p>
+    </div>
+  </section>
+
+  <section>
+    <h2>Countries</h2>
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th scope="col">Country</th>
+            <th scope="col" class="r">Nodes</th>
+            <th scope="col" class="r">Share</th>
+          </tr>
+        </thead>
+        <tbody id="countries-body"></tbody>
+      </table>
+    </div>
+    <button type="button" class="show-all" id="show-all-countries" hidden>Show all</button>
+  </section>
+
+  <section>
+    <h2>Providers</h2>
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th scope="col">Provider</th>
+            <th scope="col">AS number</th>
+            <th scope="col">Type</th>
+            <th scope="col" class="r">Nodes</th>
+            <th scope="col" class="r">Share</th>
+          </tr>
+        </thead>
+        <tbody id="providers-body"></tbody>
+      </table>
+    </div>
+    <button type="button" class="show-all" id="show-all-providers" hidden>Show all</button>
+  </section>
+
+  <p class="about">
+    Nodes on Tor, I2P and other hidden networks cannot be geolocated, and that anonymity is a
+    strength of the network rather than a gap in the data. The tables below cover the
+    <span class="num" id="located">–</span> located nodes out of the
+    <span class="num" id="reachable">–</span> reachable nodes, so their country and provider
+    shares are over located nodes, not over all reachable nodes.
+  </p>
+</Base>
+
+<style>
+  .error {
+    background: var(--surface); border: 1px solid var(--down); color: var(--down);
+    border-radius: var(--radius-list); padding: 12px 16px; margin-bottom: 20px; font-weight: 500;
+  }
+
+  .stats { display: grid; grid-template-columns: repeat(4, 1fr); margin-top: 28px; }
+  .stat { padding: 4px 16px; min-width: 0; }
+  .stat:first-child { padding-left: 0; }
+  .stat + .stat { border-left: 1px solid var(--line); }
+  .stat-label { margin: 0; font-size: 12px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; }
+  .stat-value { margin: 6px 0 0; font-size: 22px; overflow-wrap: anywhere; }
+  .hint { margin: 6px 0 0; font-size: 12px; line-height: 1.4; }
+  @media (max-width: 680px) {
+    .stats { grid-template-columns: 1fr 1fr; }
+    .stat { padding: 12px 16px; }
+    .stat + .stat { border-left: none; }
+    .stat:nth-child(odd) { padding-left: 0; }
+    .stat:nth-child(even) { border-left: 1px solid var(--line); }
+    .stat:nth-child(n+3) { border-top: 1px solid var(--line); }
+  }
+  @media (max-width: 420px) {
+    .stats { grid-template-columns: 1fr; }
+    .stat { padding: 12px 0; }
+    .stat:nth-child(even) { border-left: none; }
+    .stat + .stat { border-top: 1px solid var(--line); }
+  }
+
+  .table-wrap {
+    background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-list);
+    overflow: clip;
+  }
+  @media (max-width: 640px) {
+    .table-wrap { overflow-x: auto; }
+  }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  th, td { text-align: left; padding: 7px 8px; border-bottom: 1px solid var(--line); }
+  thead th {
+    position: sticky; top: 0; z-index: 1; background: var(--surface);
+    font-size: 12px; font-weight: 600; color: var(--ink2);
+  }
+  tbody tr:last-child td { border-bottom: none; }
+  th.r, td.r { text-align: right; }
+  td.r { font-family: 'Barlow Semi Condensed', Barlow, sans-serif; font-weight: 600; font-variant-numeric: tabular-nums; }
+
+  .show-all {
+    margin-top: 12px; min-height: 44px; padding: 8px 18px; font: inherit; font-weight: 500;
+    color: var(--ink); background: var(--surface); border: 1px solid var(--line);
+    border-radius: 999px; cursor: pointer;
+  }
+  .show-all:hover { border-color: var(--ink2); }
+  .show-all:focus-visible { outline: 2px solid var(--signal); outline-offset: 2px; }
+
+  .about { margin-top: 36px; max-width: 640px; }
+</style>
+
+<script>
+  import { api, formatNumber, formatPct } from '../lib/api.js';
+
+  const el = (id) => document.getElementById(id);
+
+  const regionNames = (() => {
+    try {
+      return new Intl.DisplayNames(['en'], { type: 'region' });
+    } catch {
+      return null;
+    }
+  })();
+
+  function countryName(code) {
+    if (code == null) return '–';
+    if (regionNames) {
+      try {
+        const name = regionNames.of(code);
+        if (name) return name;
+      } catch {}
+    }
+    return String(code);
+  }
+
+  function renderTable(tbody, rows, cells) {
+    tbody.textContent = '';
+    if (!rows.length) {
+      const tr = document.createElement('tr');
+      const td = document.createElement('td');
+      td.colSpan = cells([]).length;
+      td.className = 'muted';
+      td.textContent = 'No data yet.';
+      tr.appendChild(td);
+      tbody.appendChild(tr);
+      return;
+    }
+    for (const row of rows) {
+      const tr = document.createElement('tr');
+      for (const [text, num] of cells(row)) {
+        const td = document.createElement('td');
+        if (num) td.className = 'r num';
+        td.textContent = text;
+        tr.appendChild(td);
+      }
+      tbody.appendChild(tr);
+    }
+  }
+
+  function wireShowAll(buttonId, tbody, visible) {
+    const btn = el(buttonId);
+    const rows = [...tbody.children];
+    if (rows.length <= visible) return;
+    rows.slice(visible).forEach((tr) => { tr.hidden = true; });
+    btn.hidden = false;
+    btn.addEventListener('click', () => {
+      rows.forEach((tr) => { tr.hidden = false; });
+      btn.hidden = true;
+    });
+  }
+
+  async function load() {
+    const data = await api('/api/v2/decentralization');
+
+    el('anonymous-share').textContent = formatPct(data.anonymous_share);
+    el('hosting-share').textContent = formatPct(data.hosting_share);
+    el('nakamoto-country').textContent = formatNumber(data.nakamoto_country);
+    el('nakamoto-asn').textContent = formatNumber(data.nakamoto_asn);
+    el('located').textContent = formatNumber(data.geolocated);
+    el('reachable').textContent = formatNumber(data.reachable);
+
+    renderTable(
+      el('countries-body'),
+      data.countries ?? [],
+      (c) => [
+        [countryName(c.country)],
+        [formatNumber(c.nodes), true],
+        [formatPct(c.share), true],
+      ],
+    );
+    wireShowAll('show-all-countries', el('countries-body'), 20);
+
+    renderTable(
+      el('providers-body'),
+      data.providers ?? [],
+      (p) => [
+        [p.isp ?? '–'],
+        [p.asn == null ? '–' : String(p.asn)],
+        [p.hosting ? 'Data centre' : 'Residential or other'],
+        [formatNumber(p.nodes), true],
+        [formatPct(p.share), true],
+      ],
+    );
+    wireShowAll('show-all-providers', el('providers-body'), 20);
+  }
+
+  load().catch(() => { el('error').hidden = false; });
+</script>
