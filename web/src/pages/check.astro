@@ -1,0 +1,184 @@
+---
+import Base from '../layouts/Base.astro';
+---
+
+<Base title="Check if your Bitcoin node is reachable | Crawly" description="Test whether your Bitcoin node accepts incoming connections, and see when Crawly last saw it.">
+  <h1>Check my node</h1>
+  <p class="lead">Crawly connects to your node right now, like any other Bitcoin node would, and tells you what it answered.</p>
+
+  <form id="check-form" class="panel form" novalidate>
+    <div class="fields">
+      <label class="field grow">
+        <span>Address</span>
+        <input id="address" name="address" type="text" required autocomplete="off" autocapitalize="off" spellcheck="false"
+          placeholder="IP address, .onion or .b32.i2p" />
+      </label>
+      <label class="field port">
+        <span>Port</span>
+        <input id="port" name="port" type="number" min="1" max="65535" value="8333" inputmode="numeric" />
+      </label>
+      <button id="submit" type="submit" class="primary">Check</button>
+    </div>
+    <p id="form-error" class="form-error" role="alert" hidden></p>
+  </form>
+
+  <section id="live" aria-live="polite" hidden>
+    <h2>Live check</h2>
+    <div id="live-body" class="panel"></div>
+  </section>
+
+  <section id="record" aria-live="polite" hidden>
+    <h2>Crawly's record</h2>
+    <div id="record-body" class="panel"></div>
+  </section>
+
+  <p class="about muted">
+    Privacy: Crawly never publishes the IP addresses of nodes that only connect to it. You can only look up an
+    address you already know, and the live check does not store anything.
+  </p>
+</Base>
+
+<style>
+  .lead { max-width: 640px; margin: 0 0 20px; }
+  .form { padding: 16px 20px; }
+  .fields { display: flex; gap: 12px; align-items: flex-end; flex-wrap: wrap; }
+  .field { display: flex; flex-direction: column; gap: 6px; font-weight: 500; font-size: 14px; color: var(--ink2); }
+  .field.grow { flex: 1 1 260px; }
+  .field.port { flex: 0 0 110px; }
+  input {
+    font: inherit; font-size: 16px; color: var(--ink); background: var(--paper); border: 1px solid var(--line);
+    border-radius: 10px; padding: 10px 12px; min-height: 44px; width: 100%;
+  }
+  input:focus-visible, button:focus-visible { outline: 2px solid var(--signal); outline-offset: 2px; }
+  .primary {
+    font: inherit; font-weight: 600; background: var(--signal); color: var(--on-signal); border: 0;
+    border-radius: 999px; padding: 0 24px; min-height: 44px; cursor: pointer;
+  }
+  .primary:disabled { opacity: 0.6; cursor: progress; }
+  .form-error { color: var(--down); margin: 10px 0 0; font-weight: 500; }
+  section h2 { margin-top: 32px; }
+  .status { font-weight: 600; font-size: 20px; margin: 0 0 8px; }
+  .status.ok { color: var(--up); } .status.bad { color: var(--down); }
+  dl { display: grid; grid-template-columns: max-content 1fr; gap: 6px 20px; margin: 12px 0 0; }
+  dt { color: var(--ink2); } dd { margin: 0; overflow-wrap: anywhere; }
+  ul.tips { margin: 12px 0 0; padding-left: 20px; }
+  .about { margin-top: 40px; font-size: 14px; max-width: 640px; }
+  @media (max-width: 420px) { .field.port { flex: 1 1 90px; } .primary { flex: 1 1 100%; } }
+</style>
+
+<script>
+  import { api, formatNumber } from '../lib/api.js';
+
+  const $ = (id) => document.getElementById(id);
+  const form = $('check-form'), addr = $('address'), port = $('port'), btn = $('submit'), formError = $('form-error');
+
+  function el(tag, attrs = {}, text) {
+    const e = document.createElement(tag);
+    for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v);
+    if (text != null) e.textContent = text;
+    return e;
+  }
+  function details(rows) {
+    const dl = el('dl');
+    for (const [k, v] of rows) {
+      if (v == null || v === '') continue;
+      dl.append(el('dt', {}, k), el('dd', {}, String(v)));
+    }
+    return dl;
+  }
+  function timeAgo(iso) {
+    const s = (Date.now() - new Date(iso).getTime()) / 1000;
+    if (!isFinite(s)) return null;
+    const rtf = new Intl.RelativeTimeFormat('en', { numeric: 'auto' });
+    if (s < 3600) return rtf.format(-Math.max(1, Math.round(s / 60)), 'minute');
+    if (s < 86400) return rtf.format(-Math.round(s / 3600), 'hour');
+    return rtf.format(-Math.round(s / 86400), 'day');
+  }
+  const when = (iso) => (iso ? `${new Date(iso).toLocaleString()} (${timeAgo(iso)})` : null);
+  const pct = (v) => (v == null ? null : `${v}%`);
+
+  function renderLive(r) {
+    const body = $('live-body'); body.replaceChildren();
+    if (r.reachable) {
+      body.append(el('p', { class: 'status ok' }, 'Your node accepted the connection'));
+      body.append(details([
+        ['Software', r.user_agent],
+        ['Block height', r.start_height != null ? formatNumber(r.start_height) : null],
+        ['Services', Array.isArray(r.services) ? r.services.join(', ') : null],
+        ['Response time', r.latency_ms != null ? `${r.latency_ms} ms` : null],
+      ]));
+    } else {
+      body.append(el('p', { class: 'status bad' }, "Your node didn't accept the connection"));
+      if (r.error) body.append(el('p', { class: 'muted' }, `Reason: ${r.error}`));
+      const tips = el('ul', { class: 'tips' });
+      for (const t of [
+        'Forward TCP port 8333 on your router to the computer running the node.',
+        'Allow incoming connections on that port in the computer’s firewall.',
+        'Make sure bitcoin.conf has listen=1 (the default unless you use a proxy or connect=).',
+      ]) tips.append(el('li', {}, t));
+      body.append(tips);
+    }
+    $('live').hidden = false;
+  }
+
+  function renderRecord(node, notFound) {
+    const body = $('record-body'); body.replaceChildren();
+    if (node) {
+      body.append(details([
+        ['Software', node.soft],
+        ['First seen', when(node.first_seen || node.added)],
+        ['Last seen reachable', when(node.last_seen || node.detected)],
+        ['Uptime, last 30 days', pct(node.uptime && node.uptime.uptime_30d)],
+        ['Network', node.network],
+      ]));
+    } else if (notFound && notFound.last_inbound) {
+      const li = notFound.last_inbound;
+      body.append(el('p', {}, `Your node doesn't accept connections, but it connected to Crawly ${timeAgo(li.last_seen)}.`));
+      body.append(details([
+        ['Software', li.soft],
+        ['Last connected', when(li.last_seen)],
+        ['Days seen', li.days],
+      ]));
+    } else {
+      body.append(el('p', {}, "Crawly hasn't seen this address yet."));
+    }
+    $('record').hidden = false;
+  }
+
+  async function run(a, p) {
+    formError.hidden = true;
+    btn.disabled = true; btn.textContent = 'Checking…';
+    $('live-body').replaceChildren(el('p', { class: 'muted' }, 'Connecting to your node… this can take up to 30 seconds.'));
+    $('live').hidden = false; $('record').hidden = true;
+    const q = `address=${encodeURIComponent(a)}&port=${encodeURIComponent(p)}`;
+    history.replaceState(null, '', `?${q}`);
+
+    const live = api(`/api/v2/check?${q}`, { timeoutMs: 45000 })
+      .then(renderLive)
+      .catch((e) => {
+        if (e.status === 400) { formError.textContent = 'That doesn’t look like a public node address. Check it and try again.'; formError.hidden = false; $('live').hidden = true; }
+        else if (e.status === 429) { $('live-body').replaceChildren(el('p', {}, 'Too many checks right now. Wait a few minutes and try again.')); }
+        else { $('live-body').replaceChildren(el('p', {}, "Couldn't reach the Crawly server. Reload to retry.")); }
+      });
+    const rec = api(`/api/v2/node/${encodeURIComponent(a)}`)
+      .then((n) => renderRecord(n, null))
+      .catch((e) => { if (e.status === 404) renderRecord(null, e.body || {}); });
+
+    await Promise.allSettled([live, rec]);
+    btn.disabled = false; btn.textContent = 'Check';
+  }
+
+  form.addEventListener('submit', (ev) => {
+    ev.preventDefault();
+    const a = addr.value.trim(), p = (port.value || '8333').trim();
+    if (!a) { formError.textContent = 'Enter your node’s address.'; formError.hidden = false; addr.focus(); return; }
+    run(a, p);
+  });
+
+  const params = new URLSearchParams(location.search);
+  if (params.get('address')) {
+    addr.value = params.get('address');
+    if (params.get('port')) port.value = params.get('port');
+    run(addr.value.trim(), port.value.trim());
+  }
+</script>

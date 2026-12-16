@@ -13,8 +13,16 @@ const NETWORKS = [
 <Base title="Crawly: live map of the Bitcoin network" description="How many Bitcoin nodes are reachable right now, on which networks and how that changes over time.">
   <div id="error" class="error" role="alert" hidden>Couldn't reach the Crawly server. Reload to retry.</div>
 
-  <h1>The Bitcoin network, right now</h1>
-  <p class="muted updated">Updated <span id="updated-time">–</span></p>
+  <header class="intro">
+    <div>
+      <h1>The Bitcoin network, right now</h1>
+      <p class="muted updated">Updated <span id="updated-time">–</span></p>
+    </div>
+    <picture class="crab">
+      <source srcset="/crawly-192.webp 1x, /crawly-480.webp 2x" type="image/webp" />
+      <img src="/crawly-192.png" alt="Crawly, a hand-drawn orange crab" width="192" height="149" />
+    </picture>
+  </header>
 
   <section class="hero">
     <p class="eyebrow">Reachable nodes</p>
@@ -25,7 +33,7 @@ const NETWORKS = [
   </section>
 
   <section>
-    <h2>The cable</h2>
+    <h2>Nodes by network</h2>
     <div id="cable" class="cable" role="img" aria-label="Share of reachable nodes by network" data-networks={JSON.stringify(NETWORKS)}></div>
     <ul id="legend" class="legend">
       {NETWORKS.map((n) => (
@@ -73,6 +81,8 @@ const NETWORKS = [
 </style>
 
 <style>
+  .intro { display: flex; align-items: center; justify-content: space-between; gap: 20px; }
+  .crab img { width: clamp(96px, 18vw, 168px); height: auto; display: block; }
   .error {
     background: var(--surface); border: 1px solid var(--down); color: var(--down);
     border-radius: var(--radius-list); padding: 12px 16px; margin-bottom: 20px; font-weight: 500;
