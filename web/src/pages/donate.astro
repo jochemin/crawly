@@ -2,109 +2,139 @@
 import Base from '../layouts/Base.astro';
 ---
 
-<Base title="Support Crawly | Crawly" description="Crawly is free and has no ads. Bitcoin donations pay for the servers that keep it running.">
-  <h1>Support Crawly</h1>
+<Base title="Support Crawly | Crawly" description="Crawly is free, has no ads and doesn't track visitors. Bitcoin donations pay for the servers that keep it running.">
+  <section class="band dn" aria-labelledby="dn-title">
+    <div class="band-inner dn-grid">
+      <div class="dn-text">
+        <h1 id="dn-title" class="band-title">Crawly is free, has no ads and doesn't track you. Bitcoin donations keep its servers running.</h1>
 
-  <picture class="crawly">
-    <source srcset="/crawly-480.webp" type="image/webp" />
-    <img src="/crawly-480.png" alt="Crawly, a hand-drawn orange crab" width="480" height="371" />
-  </picture>
-
-  <p class="lead">Crawly is free, has no ads and does not track visitors. Donations pay for the servers that keep it running: the crawler, the database and this website.</p>
-
-  <div id="donate-panel" class="panel donate">
-    <div class="donate-main">
-      <div id="qr-box" class="qr-box" hidden>
-        <img id="qr-img" alt="QR code with the Crawly donation address" width="240" height="240" />
-      </div>
-      <div class="donate-details">
-        <p class="label muted">Donation address</p>
-        <p id="address" class="address">–</p>
-        <div class="actions">
-          <button id="copy" type="button" class="secondary" disabled>Copy address</button>
-          <a id="wallet" class="primary-link" hidden>Open in wallet</a>
+        <div id="dn-panel" class="dn-panel" aria-live="polite">
+          <p class="dn-label">Send bitcoin to</p>
+          <p id="dn-address" class="dn-address" aria-label="Donation address">Loading address…</p>
+          <div class="dn-actions">
+            <button id="dn-copy" type="button" class="dn-btn dn-btn-main" disabled>Copy address</button>
+            <a id="dn-wallet" class="dn-btn" hidden>Open in wallet</a>
+          </div>
+          <p id="dn-note" class="band-foot" hidden>Bitcoin on-chain only. This address changes as soon as it receives a payment, so the next visitor gets a new one.</p>
         </div>
       </div>
+
+      <figure class="dn-qr" id="dn-qr" hidden>
+        <picture class="dn-crab">
+          <source srcset="/crawly-192.webp" type="image/webp" />
+          <img src="/crawly-192.png" alt="" width="192" height="149" />
+        </picture>
+        <img id="dn-qr-img" class="dn-qr-img" alt="QR code of the donation address" width="260" height="260" />
+      </figure>
     </div>
-    <p id="note" class="muted note" hidden>This address changes after it receives a payment, so each donation gets a fresh one. Bitcoin only (on-chain).</p>
+  </section>
+
+  <div class="dn-more">
+    <section>
+      <h2>Where the money goes</h2>
+      <ul>
+        <li>The main server that crawls the Bitcoin network around the clock and answers the app and this website.</li>
+        <li>A second server in another country that listens for nodes connecting in, so we can estimate the nodes that don't accept connections.</li>
+        <li>The crawly.watch domain.</li>
+      </ul>
+    </section>
+    <section>
+      <h2>Good to know</h2>
+      <ul>
+        <li>Crawly will never message you asking for a donation. The only address is the one on this page, served over HTTPS from crawly.watch.</li>
+        <li>We don't publish who donated or how much.</li>
+        <li>Donations don't unlock anything. The app and the website stay free for everyone.</li>
+      </ul>
+    </section>
   </div>
 </Base>
 
 <style is:global>
-  .crawly { margin: 0 0 20px; }
-  .crawly img { display: block; width: 100%; max-width: 240px; height: auto; }
-  .lead { max-width: 640px; margin: 0 0 20px; }
-  .donate { padding: 20px; }
-  .donate-main { display: flex; gap: 24px; align-items: flex-start; flex-wrap: wrap; }
-  .qr-box { background: #FFFFFF; padding: 12px; border-radius: 10px; line-height: 0; flex: 0 0 auto; }
-  .qr-box img { width: 240px; height: 240px; max-width: 100%; }
-  .donate-details { flex: 1 1 260px; min-width: 0; }
-  .label { margin: 0 0 6px; font-weight: 500; font-size: 14px; }
-  .address {
-    margin: 0; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-    font-size: 15px; line-height: 1.4; overflow-wrap: anywhere; user-select: all; cursor: text;
+  .dn .dn-grid { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 40px 56px; align-items: end; padding-bottom: 48px; }
+  .dn .band-title { max-width: 24ch; }
+  .dn-label { margin: 0 0 8px; color: var(--text2); font-size: 15px; }
+  .dn-address {
+    margin: 0; font: 500 clamp(17px, 2vw, 22px)/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    color: var(--text); overflow-wrap: anywhere; user-select: all;
   }
-  .actions { display: flex; gap: 12px; flex-wrap: wrap; margin-top: 16px; }
-  .secondary {
-    font: inherit; font-weight: 600; background: var(--paper); color: var(--ink);
-    border: 1px solid var(--line); border-radius: 999px; padding: 0 24px; min-height: 44px; cursor: pointer;
-  }
-  .secondary:disabled { opacity: 0.6; cursor: default; }
-  .primary-link {
-    font: inherit; font-weight: 600; background: var(--signal); color: var(--on-signal);
-    border: 0; border-radius: 999px; padding: 0 24px; min-height: 44px; cursor: pointer;
+  .dn-address span { margin-right: 0.45em; }
+  .dn-address span:nth-child(4n) { color: var(--seen); }
+  .dn-actions { display: flex; gap: 12px; flex-wrap: wrap; margin-top: 20px; }
+  .dn-btn {
+    font: 600 16px/1 Barlow, sans-serif; min-height: 46px; padding: 0 24px; border-radius: 999px; cursor: pointer;
     display: inline-flex; align-items: center; text-decoration: none;
+    background: transparent; color: var(--text); border: 1px solid var(--text2);
   }
-  button:focus-visible, a.primary-link:focus-visible { outline: 2px solid var(--signal); outline-offset: 2px; }
-  .note { margin: 20px 0 0; font-size: 14px; max-width: 560px; }
+  .dn-btn-main { background: var(--seen); color: #13202E; border-color: var(--seen); }
+  .dn-btn:disabled { opacity: 0.5; cursor: default; }
+  .dn-btn:focus-visible { outline: 2px solid var(--text); outline-offset: 3px; }
+  .dn-qr { position: relative; margin: 0; padding: 14px; background: #FFFFFF; border-radius: 14px; line-height: 0; }
+  .dn-qr-img { width: 260px; height: 260px; }
+  .dn-crab { position: absolute; top: -70px; right: 18px; }
+  .dn-crab img { width: 96px; height: auto; }
+  .dn-qr { margin-top: 70px; }
+  .dn-more { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 8px 56px; max-width: 1080px; }
+  .dn-more h2 { font-size: 22px; margin: 0 0 10px; }
+  .dn-more ul { margin: 0 0 24px; padding-left: 1.1em; }
+  .dn-more li { margin: 0 0 8px; max-width: 60ch; }
+  @media (max-width: 760px) {
+    .dn .dn-grid { grid-template-columns: 1fr; }
+    .dn-qr { justify-self: start; }
+    .dn-qr-img { width: 220px; height: 220px; }
+  }
 </style>
 
 <script>
   import { api } from '../lib/api.js';
 
   const $ = (id) => document.getElementById(id);
-  const panel = $('donate-panel');
+  let raw = '';
 
-  function fail(message) {
-    const p = document.createElement('p');
-    p.textContent = message;
-    panel.replaceChildren(p);
+  function showAddress(address) {
+    const el = $('dn-address');
+    el.replaceChildren();
+    // Grupos de 4 para leerla; los huecos son CSS, así que al copiar o seleccionar sale sin espacios.
+    for (let i = 0; i < address.length; i += 4) {
+      const s = document.createElement('span');
+      s.textContent = address.slice(i, i + 4);
+      el.append(s);
+    }
   }
 
-  let copyTimer = null;
-  $('copy').addEventListener('click', async () => {
-    const address = $('address').textContent;
-    if (!address || address === '–') return;
+  let copyTimer;
+  $('dn-copy').addEventListener('click', async () => {
+    if (!raw) return;
+    const btn = $('dn-copy');
     try {
-      await navigator.clipboard.writeText(address);
-      const btn = $('copy');
+      await navigator.clipboard.writeText(raw);
       btn.textContent = 'Copied';
-      clearTimeout(copyTimer);
-      copyTimer = setTimeout(() => { btn.textContent = 'Copy address'; }, 2000);
     } catch {
-      // Clipboard unavailable: select the address so it can be copied manually.
       const range = document.createRange();
-      range.selectNodeContents($('address'));
+      range.selectNodeContents($('dn-address'));
       const sel = getSelection();
       sel.removeAllRanges();
       sel.addRange(range);
+      btn.textContent = 'Selected, press Ctrl+C';
     }
+    clearTimeout(copyTimer);
+    copyTimer = setTimeout(() => { btn.textContent = 'Copy address'; }, 2500);
   });
 
   try {
     const d = await api('/api/v2/donate');
-    if (!d || !d.address) throw new Error('unexpected payload');
-    $('qr-img').src = d.qr;
-    $('qr-box').hidden = false;
-    $('address').textContent = d.address;
-    const wallet = $('wallet');
-    wallet.href = d.uri;
-    wallet.hidden = false;
-    $('copy').disabled = false;
-    $('note').hidden = false;
+    if (!d || typeof d.address !== 'string' || !/^bc1q[02-9ac-hj-np-z]{38,58}$/.test(d.address)) throw new Error('unexpected payload');
+    raw = d.address;
+    showAddress(raw);
+    $('dn-qr-img').src = '/api/v2/donate/qr.svg';
+    $('dn-qr').hidden = false;
+    const w = $('dn-wallet');
+    w.href = 'bitcoin:' + raw;
+    w.hidden = false;
+    $('dn-copy').disabled = false;
+    $('dn-note').hidden = false;
   } catch (e) {
-    fail(e && e.status === 404
+    $('dn-address').textContent = e && e.status === 404
       ? "Donations aren't open yet."
-      : "Couldn't load the donation address. Reload to retry.");
+      : "Couldn't load the donation address. Reload the page to try again.";
   }
 </script>
