@@ -1,0 +1,135 @@
+---
+import Base from '../layouts/Base.astro';
+
+const toc = [
+  { id: 'reachable-nodes', label: 'Reachable nodes' },
+  { id: 'how-the-crawl-works', label: 'How the crawl works' },
+  { id: 'known-addresses', label: 'Known addresses' },
+  { id: 'one-node-several-addresses', label: 'One node, several addresses' },
+  { id: 'nodes-that-dont-accept-connections', label: "Nodes that don't accept connections" },
+  { id: 'software-and-versions', label: 'Software and versions' },
+  { id: 'location-and-providers', label: 'Location and providers' },
+  { id: 'data-and-privacy', label: 'Data and privacy' },
+  { id: 'data-and-api', label: 'Data and API' },
+];
+---
+
+<Base title="How Crawly measures the Bitcoin network | Crawly" description="What counts as a reachable node, how often Crawly checks each address, what is not counted and how the estimates work.">
+  <div class="layout">
+    <nav class="toc" aria-label="On this page">
+      <h2 class="toc-title">Contents</h2>
+      <ol>
+        {toc.map((item) => (
+          <li><a href={`#${item.id}`}>{item.label}</a></li>
+        ))}
+      </ol>
+    </nav>
+
+    <article>
+      <h1>How Crawly measures</h1>
+      <p class="intro">
+        Crawly maps the Bitcoin peer-to-peer network by connecting to nodes and asking them what
+        they know. This page explains what counts as a node, what Crawly does not see, and how the
+        figures on this site are estimated.
+      </p>
+
+      <section id="reachable-nodes">
+        <h2>Reachable nodes</h2>
+        <p>
+          A node counts as reachable when it accepted a connection from Crawly and completed the
+          Bitcoin handshake recently — in the last scan cycle.
+        </p>
+        <p>Crawly connects from a single server, so nodes that block crawlers are missed.</p>
+      </section>
+
+      <section id="how-the-crawl-works">
+        <h2>How the crawl works</h2>
+        <p>Crawly starts from a list of known nodes and asks each one for the addresses it knows.</p>
+        <p>
+          It then tries those addresses one by one over IPv4, IPv6, Tor and I2P. Each address is
+          retried on a schedule that backs off when it keeps failing.
+        </p>
+      </section>
+
+      <section id="known-addresses">
+        <h2>Known addresses</h2>
+        <p>
+          Every address Crawly has heard on the network, including stale, duplicate and fake ones.
+        </p>
+        <p>It is a ceiling on the number of nodes, not a node count.</p>
+      </section>
+
+      <section id="one-node-several-addresses">
+        <h2>One node, several addresses</h2>
+        <p>A node reachable over IPv4 and Tor is counted once per address today.</p>
+        <p>Work is under way to estimate unique nodes.</p>
+      </section>
+
+      <section id="nodes-that-dont-accept-connections">
+        <h2>Nodes that don't accept connections</h2>
+        <p>
+          These nodes never listen for incoming connections, so Crawly cannot see them directly.
+          They are estimated from the nodes that connect to Crawly.
+        </p>
+      </section>
+
+      <section id="software-and-versions">
+        <h2>Software and versions</h2>
+        <p>Software names and versions are self-reported by each node, and they can be faked.</p>
+        <p>
+          Clusters flag groups of similar nodes on the same network block that may share an
+          operator.
+        </p>
+      </section>
+
+      <section id="location-and-providers">
+        <h2>Location and providers</h2>
+        <p>Locations and providers come from IP geolocation (MaxMind GeoLite2).</p>
+        <p>Tor and I2P nodes have no location.</p>
+      </section>
+
+      <section id="data-and-privacy">
+        <h2>Data and privacy</h2>
+        <p>
+          Crawly never lists the IPs of nodes that only connect to it. You can look up a single
+          address to see when it last connected.
+        </p>
+        <p>The public API and the CSV export only list reachable nodes.</p>
+      </section>
+
+      <section id="data-and-api">
+        <h2>Data and API</h2>
+        <p>
+          All the figures on this site come from Crawly's public API, which anyone can query. A
+          daily CSV of reachable nodes is available at
+          <a href="/api/v2/export/nodes.csv">/api/v2/export/nodes.csv</a>.
+        </p>
+      </section>
+    </article>
+  </div>
+</Base>
+
+<style>
+  .layout { display: grid; gap: 32px; }
+  @media (min-width: 900px) {
+    .layout { grid-template-columns: 220px minmax(0, 1fr); gap: 48px; align-items: start; }
+  }
+
+  .toc { font-size: 14px; }
+  @media (min-width: 900px) {
+    .toc { position: sticky; top: 24px; }
+  }
+  .toc-title { margin: 0 0 8px; font-size: 14px; font-weight: 600; color: var(--ink2); }
+  .toc ol { margin: 0; padding-left: 18px; display: grid; gap: 6px; }
+  .toc a { color: var(--ink2); text-decoration: none; }
+  .toc a:hover { color: var(--ink); }
+  .toc a:focus-visible { outline: 2px solid var(--signal); outline-offset: 2px; border-radius: 2px; }
+
+  article { max-width: 68ch; min-width: 0; }
+  article section { margin-top: 32px; }
+  article section:first-of-type { margin-top: 24px; }
+  article h2 { scroll-margin-top: 24px; }
+  article p { margin: 0 0 12px; color: var(--ink2); }
+  .intro { font-size: 17px; }
+  article a:focus-visible { outline: 2px solid var(--signal); outline-offset: 2px; border-radius: 2px; }
+</style>
