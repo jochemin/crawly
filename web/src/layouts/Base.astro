@@ -3,6 +3,7 @@ import '../styles/global.css';
 interface Props { title: string; description: string; path?: string }
 const { title, description, path = '' } = Astro.props;
 const canonical = new URL(path || Astro.url.pathname, Astro.site).toString();
+const ogImage = new URL("/og-image.png", Astro.site).toString();
 const nav = [
   { href: '/', label: 'Network' },
   { href: '/software', label: 'Software' },
@@ -20,18 +21,30 @@ const nav = [
     <meta name="description" content={description} />
     <meta name="theme-color" content="#ECEFF2" media="(prefers-color-scheme: light)" />
     <meta name="theme-color" content="#0F1923" media="(prefers-color-scheme: dark)" />
-    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link rel="icon" href="/favicon.ico" sizes="any" />
+    <link rel="icon" href="/favicon-32.png" type="image/png" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
     <link rel="canonical" href={canonical} />
     <meta property="og:title" content={title} />
     <meta property="og:description" content={description} />
     <meta property="og:type" content="website" />
     <meta property="og:url" content={canonical} />
+    <meta property="og:image" content={ogImage} />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta name="twitter:card" content="summary_large_image" />
     <link rel="preload" href="/fonts/Barlow-Regular.ttf" as="font" type="font/ttf" crossorigin />
   </head>
   <body>
     <header class="site-header">
       <div class="wrap bar">
-        <a class="brand" href="/">Crawly</a>
+        <a class="brand" href="/">
+          <picture>
+            <source srcset="/crawly-96.webp 1x, /crawly-192.webp 2x" type="image/webp" />
+            <img src="/crawly-96.png" alt="" width="96" height="74" />
+          </picture>
+          Crawly
+        </a>
         <nav aria-label="Main">
           {nav.map((n) => (
             <a href={n.href} aria-current={Astro.url.pathname === n.href ? 'page' : undefined}>{n.label}</a>
@@ -48,7 +61,8 @@ const nav = [
 <style>
   .site-header { border-bottom: 1px solid var(--line); background: var(--surface); }
   .bar { display: flex; align-items: center; gap: 24px; min-height: 60px; flex-wrap: wrap; }
-  .brand { font-weight: 600; font-size: 20px; color: var(--ink); text-decoration: none; }
+  .brand { font-weight: 600; font-size: 20px; color: var(--ink); text-decoration: none; display: inline-flex; align-items: center; gap: 10px; }
+  .brand img { width: 44px; height: auto; display: block; }
   nav { display: flex; gap: 20px; flex-wrap: wrap; }
   nav a { color: var(--ink2); text-decoration: none; font-weight: 500; padding: 18px 0 14px; border-bottom: 3px solid transparent; }
   nav a[aria-current='page'] { color: var(--ink); border-bottom-color: var(--signal); }
