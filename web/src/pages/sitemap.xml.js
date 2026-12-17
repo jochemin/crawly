@@ -1,5 +1,5 @@
 // Static sitemap of the public pages, with absolute URLs from the configured site.
-const PAGES = ['/', '/software', '/decentralization', '/check', '/methodology'];
+const PAGES = ['/', '/software', '/decentralization', '/check', '/methodology', '/donate', '/app'];
 
 export function GET({ site }) {
   const base = site ? site.origin : 'https://example.invalid';
