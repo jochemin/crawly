@@ -1,8 +1,21 @@
 ---
 import Base from '../layouts/Base.astro';
 const fingerprint = '57:F0:2A:A8:5D:20:A2:2B:E1:1D:A1:40:F0:32:A6:A0:8D:A1:B4:9E:E6:5C:76:77:07:62:DA:40:D2:83:EC:15';
+
+const jsonLd = {
+  '@context': 'https://schema.org',
+  '@type': 'SoftwareApplication',
+  name: 'Crawly',
+  operatingSystem: 'Android',
+  applicationCategory: 'UtilitiesApplication',
+  offers: { '@type': 'Offer', price: 0, priceCurrency: 'USD' },
+  url: new URL('/app', Astro.site).toString(),
+  downloadUrl: 'https://play.google.com/store/apps/details?id=com.crawly.app',
+  license: 'https://opensource.org/licenses/MIT',
+  isAccessibleForFree: true,
+};
 ---
-<Base title="Crawly for Android | Crawly" description="Get Crawly for Android from Google Play, or download the APK without Google Play. No ads, no analytics, no trackers.">
+<Base title="Crawly for Android | Crawly" description="Get Crawly for Android from Google Play, or download the APK without Google Play. No ads, no analytics, no trackers." jsonLd={jsonLd}>
   <section class="band ap" aria-labelledby="ap-title">
     <div class="band-inner">
       <h1 id="ap-title" class="band-title">Crawly for Android, with or without Google Play.</h1>

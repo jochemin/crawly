@@ -1,5 +1,6 @@
 ---
 import Base from '../layouts/Base.astro';
+import { snapshot } from '../lib/snapshot.js';
 
 const toc = [
   { id: 'reachable-nodes', label: 'Reachable nodes' },
@@ -12,9 +13,18 @@ const toc = [
   { id: 'data-and-privacy', label: 'Data and privacy' },
   { id: 'data-and-api', label: 'Data and API' },
 ];
+
+const jsonLd = {
+  '@context': 'https://schema.org',
+  '@type': 'TechArticle',
+  headline: 'How Crawly measures the Bitcoin network',
+  about: 'Bitcoin network measurement',
+  dateModified: snapshot.generated_at,
+  author: { '@type': 'Organization', name: 'Crawly', url: new URL('/', Astro.site).toString() },
+};
 ---
 
-<Base title="How Crawly measures the Bitcoin network | Crawly" description="What counts as a reachable node, how often Crawly checks each address, what is not counted and how the estimates work.">
+<Base title="How Crawly measures the Bitcoin network | Crawly" description="What counts as a reachable node, how often Crawly checks each address, what is not counted and how the estimates work." jsonLd={jsonLd}>
   <div class="layout">
     <nav class="toc" aria-label="On this page">
       <h2 class="toc-title">Contents</h2>
