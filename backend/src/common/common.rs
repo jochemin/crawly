@@ -510,6 +510,69 @@ pub fn parse_user_agent(ua: &str) -> ParsedAgent {
     }
 }
 
+/// Traduce una búsqueda del usuario (p. ej. "Bitcoin Core" o "Knots 29") a
+/// patrones ILIKE sobre la columna `soft`, que guarda el user agent crudo
+/// (p. ej. "/Satoshi:31.1.0/" o "/Satoshi:29.3.0/Knots:20260507/").
+///
+/// Devuelve `(patrón que soft DEBE coincidir, patrón opcional con el que NO
+/// debe coincidir)`, o `None` si la consulta no nombra un cliente conocido.
+/// La versión solo admite dígitos y puntos, así ningún comodín ajeno llega
+/// nunca a los patrones.
+pub fn soft_search_patterns(query: &str) -> Option<(String, Option<String>)> {
+    let trimmed = query.trim().to_lowercase();
+    if trimmed.is_empty() {
+        return None;
+    }
+
+    let mut saw_core = false;
+    let mut saw_knots = false;
+    let mut version: Option<String> = None;
+
+    for token in trimmed.split_whitespace() {
+        match token {
+            // "bitcoin" sola no identifica un cliente; solo acompaña al
+            // nombre ("bitcoin core", "bitcoin knots").
+            "bitcoin" => {}
+            "core" | "satoshi" => saw_core = true,
+            "knots" => saw_knots = true,
+            _ => {
+                // Cualquier token restante debe ser la versión (dígitos y
+                // puntos); si no, la consulta no es un nombre de cliente.
+                if version.is_some()
+                    || !token
+                        .chars()
+                        .all(|c| c.is_ascii_digit() || c == '.')
+                    || !token.chars().any(|c| c.is_ascii_digit())
+                {
+                    return None;
+                }
+                version = Some(token.to_string());
+            }
+        }
+    }
+
+    // Knots es más específico que Core: si aparece, gana aunque también se
+    // haya mencionado "core".
+    match (saw_core, saw_knots) {
+        (_, true) => match version {
+            // Los nodos Knots reportan la versión de Core en el segmento
+            // Satoshi, así que se exige ese formato.
+            Some(v) => Some((format!("%/Satoshi:{}%/Knots:%", v), None)),
+            None => Some(("%Knots:%".to_string(), None)),
+        },
+        (true, false) => {
+            // Core: se excluyen los user agent de Knots, que también llevan
+            // el segmento Satoshi.
+            let include = match version {
+                Some(v) => format!("%/Satoshi:{}%", v),
+                None => "%/Satoshi:%".to_string(),
+            };
+            Some((include, Some("%Knots%".to_string())))
+        }
+        _ => None,
+    }
+}
+
 /// Porcentaje de `part` sobre `total`, redondeado a un decimal. Devuelve 0.0
 /// si `total` es cero para evitar una división por cero.
 fn share_pct(part: i64, total: i64) -> f64 {
@@ -622,7 +685,7 @@ pub fn aggregate_software_stats(rows: &[(Option<String>, i64)]) -> serde_json::V
 
 #[cfg(test)]
 mod software_tests {
-    use super::{aggregate_software_stats, parse_user_agent};
+    use super::{aggregate_software_stats, parse_user_agent, soft_search_patterns};
     use serde_json::json;
 
     fn parsed(ua: &str) -> (String, String, Option<u32>) {
@@ -800,6 +863,58 @@ mod software_tests {
             .collect();
         let payload = aggregate_software_stats(&rows);
         assert_eq!(payload["versions"].as_array().unwrap().len(), 25);
+    }
+
+    #[test]
+    fn soft_search_recognizes_bitcoin_core() {
+        let (include, exclude) = soft_search_patterns("Bitcoin Core").unwrap();
+        assert_eq!(include, "%/Satoshi:%");
+        assert_eq!(exclude, Some("%Knots%".to_string()));
+    }
+
+    #[test]
+    fn soft_search_accepts_version_prefix_for_core() {
+        let (include, exclude) = soft_search_patterns("bitcoin core 31").unwrap();
+        assert_eq!(include, "%/Satoshi:31%");
+        assert_eq!(exclude, Some("%Knots%".to_string()));
+    }
+
+    #[test]
+    fn soft_search_accepts_dotted_version_for_core() {
+        let (include, _) = soft_search_patterns("Core 31.1").unwrap();
+        assert_eq!(include, "%/Satoshi:31.1%");
+    }
+
+    #[test]
+    fn soft_search_recognizes_knots_without_version() {
+        let (include, exclude) = soft_search_patterns("Knots").unwrap();
+        assert_eq!(include, "%Knots:%");
+        assert_eq!(exclude, None);
+    }
+
+    #[test]
+    fn soft_search_recognizes_bitcoin_knots_with_version() {
+        let (include, exclude) = soft_search_patterns("Bitcoin Knots 29").unwrap();
+        assert_eq!(include, "%/Satoshi:29%/Knots:%");
+        assert_eq!(exclude, None);
+    }
+
+    #[test]
+    fn soft_search_rejects_injection_attempt() {
+        // El ";" no es válido en una versión, así que la consulta no nombra
+        // un cliente conocido y no se generan patrones.
+        assert!(soft_search_patterns("core 31;drop").is_none());
+    }
+
+    #[test]
+    fn soft_search_rejects_pure_address() {
+        // "1.2.3.4" no es un nombre de cliente.
+        assert!(soft_search_patterns("1.2.3.4").is_none());
+    }
+
+    #[test]
+    fn soft_search_rejects_empty_query() {
+        assert!(soft_search_patterns("").is_none());
     }
 }
 

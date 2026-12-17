@@ -1566,19 +1566,55 @@ async fn take_hourly_snapshot(db: db::Database) -> Result<()> {
 struct PaginationParams {
     page: Option<i64>,
     limit: Option<i64>,
+    // Cursor de paginación estable: timestamp RFC 3339 (nodos con
+    // scanned < before), alterna con el modo clásico page/offset.
+    before: Option<String>,
+}
+
+/// Parsea el parámetro `before` como timestamp RFC 3339 en UTC. `None` si no
+/// es válido; el manejador responde 400.
+fn parse_before_param(raw: &str) -> Option<chrono::DateTime<chrono::Utc>> {
+    chrono::DateTime::parse_from_rfc3339(raw)
+        .ok()
+        .map(|dt| dt.with_timezone(&chrono::Utc))
 }
 
 async fn get_recent_nodes_api(
     Query(params): Query<PaginationParams>,
     axum::Extension(db): axum::Extension<Arc<db::Database>>,
-) -> Json<Vec<db::NodeInfo>> {
+) -> axum::response::Response {
+    use axum::response::IntoResponse;
+
     let limit = params.limit.unwrap_or(20).clamp(1, 100);
-    // Página acotada: evita desbordar el cálculo y los OFFSET enormes.
+    // Modo cursor: paginación estable por scanned DESC sin OFFSET; ignora
+    // `page`. Si `before` no es un RFC 3339 válido, 400 Bad Request.
+    if let Some(raw) = &params.before {
+        let before = match parse_before_param(raw) {
+            Some(dt) => dt,
+            None => {
+                return (
+                    axum::http::StatusCode::BAD_REQUEST,
+                    "Parámetro 'before' no válido: se esperaba un timestamp RFC 3339",
+                )
+                    .into_response();
+            }
+        };
+        let nodes = db
+            .get_recent_nodes(limit, 0, Some(before))
+            .await
+            .unwrap_or_default();
+        return Json(nodes).into_response();
+    }
+    // Modo clásico por página: evita desbordar el cálculo y los OFFSET
+    // enormes.
     let page = params.page.unwrap_or(1).clamp(1, 1000);
     let offset = (page - 1) * limit;
 
-    let nodes = db.get_recent_nodes(limit, offset).await.unwrap_or_default();
-    Json(nodes)
+    let nodes = db
+        .get_recent_nodes(limit, offset, None)
+        .await
+        .unwrap_or_default();
+    Json(nodes).into_response()
 }
 
 #[derive(Deserialize)]
@@ -2332,7 +2368,7 @@ fn check_client_ip(headers: &axum::http::HeaderMap, peer: std::net::SocketAddr) 
 mod tests {
     use super::{
         escape_csv_field, find_mmdb_file, listener_mode_from, merge_features_payload,
-        node_cluster_from_cache, normalize_node_address,
+        node_cluster_from_cache, normalize_node_address, parse_before_param,
     };
     use serde_json::json;
     use std::path::PathBuf;
@@ -2560,5 +2596,27 @@ mod tests {
         assert!(!listener_mode_from(Some("")));
         assert!(!listener_mode_from(Some("   ")));
         assert!(!listener_mode_from(None));
+    }
+
+    #[test]
+    fn parse_before_param_accepts_rfc3339() {
+        // Zulu y offsets explícitos se aceptan y se normalizan a UTC.
+        let expected = chrono::DateTime::parse_from_rfc3339("2026-12-15T10:30:00Z")
+            .unwrap()
+            .with_timezone(&chrono::Utc);
+        assert_eq!(parse_before_param("2026-12-15T10:30:00Z"), Some(expected));
+        assert_eq!(parse_before_param("2026-12-15T11:30:00+01:00"), Some(expected));
+        assert_eq!(parse_before_param("2026-12-15T05:30:00-05:00"), Some(expected));
+        // Fracciones de segundo y 'T'/'Z' en minúsculas también son válidos.
+        assert!(parse_before_param("2026-12-15t10:30:00.123456789z").is_some());
+    }
+
+    #[test]
+    fn parse_before_param_rejects_invalid() {
+        assert_eq!(parse_before_param(""), None);
+        assert_eq!(parse_before_param("no-es-un-fecha"), None);
+        assert_eq!(parse_before_param("2026-12-15"), None); // solo fecha
+        assert_eq!(parse_before_param("10:30:00"), None); // solo hora
+        assert_eq!(parse_before_param("2026-13-40T99:99:99Z"), None); // fecha inválida
     }
 }

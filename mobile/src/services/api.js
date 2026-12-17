@@ -37,9 +37,13 @@ export const fetchStats = async () => {
   }
 };
 
-export const fetchRecentNodes = async (limit = 20, page = 1) => {
+export const fetchRecentNodes = async (limit = 20, before = null) => {
   try {
-    return await request(`/api/nodes?limit=${limit}&page=${page}`);
+    let path = `/api/nodes?limit=${limit}`;
+    if (before) {
+      path += `&before=${encodeURIComponent(before)}`;
+    }
+    return await request(path);
   } catch (error) {
     console.error('Error fetching recent nodes:', error);
     throw error;

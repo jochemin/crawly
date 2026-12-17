@@ -39,11 +39,27 @@ const SOFTWARE_NAMES = {
 // "/Satoshi:30.0.0/" -> "Bitcoin Core 30.0.0", "/Knots:0.21.1/" -> "Bitcoin Knots 0.21.1"
 export const parseSoft = (soft) => {
     if (typeof soft !== 'string' || soft.length === 0) return null;
-    const match = soft.match(/^\/?([A-Za-z][A-Za-z0-9_-]*)(?::([^/]*))?\/?$/);
-    if (!match) return null;
-    const name = SOFTWARE_NAMES[match[1].toLowerCase()] || match[1];
-    const version = (match[2] || '').trim();
-    return version ? `${name} ${version}` : name;
+    const segments = soft
+        .split('/')
+        .filter(Boolean)
+        .map((segment) => {
+            const match = segment.match(/^([A-Za-z][A-Za-z0-9_-]*)(?::([^/]*))?$/);
+            return match ? { name: match[1], version: (match[2] || '').trim() } : null;
+        })
+        .filter(Boolean);
+    if (segments.length === 0) return null;
+    // Knots nodes advertise a multi-segment user agent like
+    // "/Satoshi:29.3.0/Knots:20260507/"; the Satoshi version is the meaningful one.
+    const knots = segments.find((segment) => segment.name.toLowerCase() === 'knots');
+    if (knots) {
+        const satoshi = segments.find((segment) => segment.name.toLowerCase() === 'satoshi');
+        const version = (satoshi && satoshi.version) || knots.version;
+        return version ? `Bitcoin Knots ${version}` : 'Bitcoin Knots';
+    }
+    if (segments.length > 1) return null;
+    const { name, version } = segments[0];
+    const displayName = SOFTWARE_NAMES[name.toLowerCase()] || name;
+    return version ? `${displayName} ${version}` : displayName;
 };
 
 export const timeAgo = (dateString) => {

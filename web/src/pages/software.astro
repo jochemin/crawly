@@ -1,25 +1,82 @@
 ---
 import Base from '../layouts/Base.astro';
 import SoftwareField from '../components/SoftwareField.astro';
+import { snapshot, n, pct, asOf, slug } from '../lib/snapshot.js';
+
+const SW = snapshot.software;
+const clients = SW.clients ?? [];
+const clientSlugs = Object.fromEntries(
+  clients.filter((c) => c.nodes >= 20).map((c) => [c.client, slug(c.client)]),
+);
+const majors = SW.core_majors ?? [];
+const versions = SW.versions ?? [];
+const latest = SW.core_latest_major;
+const core = clients.find((c) => c.client === 'Bitcoin Core');
+const knots = clients.find((c) => c.client === 'Bitcoin Knots');
+
+const description = `Bitcoin Core runs on ${pct(core?.share)} of reachable nodes and Bitcoin Knots on ${pct(knots?.share)}, while ${pct(SW.core_eol_share)} run a Bitcoin Core version that no longer receives security fixes. Data from ${asOf()}.`;
+
+const jsonLd = {
+  '@context': 'https://schema.org',
+  '@type': 'Dataset',
+  name: 'Bitcoin node software versions',
+  description,
+  url: new URL('/software', Astro.site).toString(),
+  dateModified: snapshot.generated_at,
+  isAccessibleForFree: true,
+  license: 'https://opensource.org/licenses/MIT',
+  creator: { '@type': 'Organization', name: 'Crawly', url: new URL('/', Astro.site).toString() },
+};
 ---
 
-<Base title="Bitcoin node software: versions and clients | Crawly" description="Which Bitcoin node implementations and versions reachable nodes run, and how many run versions that no longer get security fixes.">
+<Base title="Bitcoin node software: Bitcoin Core vs Knots, versions | Crawly" description={description} jsonLd={jsonLd}>
   <div id="error" class="error" role="alert" hidden>Couldn't reach the Crawly server. Reload to retry.</div>
 
   <SoftwareField />
-  <p class="lead">Bitcoin Core runs on <span class="num" id="core-share">–</span> of reachable nodes.</p>
+  <p class="lead">Bitcoin Core runs on <span class="num" id="core-share">{pct(core?.share)}</span> of reachable nodes.</p>
 
   <section>
     <h2>Clients</h2>
-    <ul class="list barlist" id="clients-list"></ul>
-    <button type="button" class="show-all" id="show-all-clients" hidden>Show all</button>
+    <ul class="list barlist" id="clients-list" data-slugs={JSON.stringify(clientSlugs)}>
+      {clients.length === 0 ? (
+        <li class="empty muted">No data yet.</li>
+      ) : (
+        clients.map((c, i) => (
+          <li hidden={clients.length > 8 && i >= 8}>
+            <span class="bar-name">{clientSlugs[c.client] ? <a href={`/software/${clientSlugs[c.client]}`}>{c.client}</a> : c.client}</span>
+            <span class="bar-track">
+              <span class="bar-fill" style={`width: ${Math.max(0, Math.min(100, c.share ?? 0))}%`}></span>
+            </span>
+            <span class="num bar-nodes">{n(c.nodes)}</span>
+            <span class="muted bar-pct">{pct(c.share)}</span>
+          </li>
+        ))
+      )}
+    </ul>
+    <button type="button" class="show-all" id="show-all-clients" hidden={clients.length <= 8}>Show all</button>
   </section>
 
   <section>
     <h2>Bitcoin Core major versions</h2>
-    <ul class="list barlist" id="majors-list"></ul>
+    <ul class="list barlist" id="majors-list">
+      {majors.length === 0 ? (
+        <li class="empty muted">No data yet.</li>
+      ) : (
+        majors.map((m) => (
+          <li>
+            <span class="bar-name">{String(m.major)}</span>
+            {latest != null && m.major < latest - 2 ? <span class="tag" style="flex: none">No security fixes</span> : null}
+            <span class="bar-track">
+              <span class="bar-fill" style={`width: ${Math.max(0, Math.min(100, m.share ?? 0))}%`}></span>
+            </span>
+            <span class="num bar-nodes">{n(m.nodes)}</span>
+            <span class="muted bar-pct">{pct(m.share)}</span>
+          </li>
+        ))
+      )}
+    </ul>
     <p class="note muted">
-      <span id="eol-share">–</span> of reachable nodes (<span class="num" id="eol-nodes">–</span>) run a
+      <span id="eol-share">{pct(SW.core_eol_share)}</span> of reachable nodes (<span class="num" id="eol-nodes">{n(SW.core_eol_nodes)}</span>) run a
       Bitcoin Core version that no longer receives security fixes.
     </p>
   </section>
@@ -36,7 +93,20 @@ import SoftwareField from '../components/SoftwareField.astro';
             <th scope="col" class="r">Share</th>
           </tr>
         </thead>
-        <tbody id="versions-body"></tbody>
+        <tbody id="versions-body">
+          {versions.length === 0 ? (
+            <tr><td colspan="4" class="muted">No data yet.</td></tr>
+          ) : (
+            versions.map((v) => (
+              <tr>
+                <td>{v.client}</td>
+                <td>{v.version}</td>
+                <td class="r num">{n(v.nodes)}</td>
+                <td class="r num">{pct(v.share)}</td>
+              </tr>
+            ))
+          )}
+        </tbody>
       </table>
     </div>
   </section>
@@ -103,11 +173,26 @@ import SoftwareField from '../components/SoftwareField.astro';
 
   const el = (id) => document.getElementById(id);
 
-  function barRow(name, nodes, share, tag) {
+  const clientSlugs = (() => {
+    try {
+      return JSON.parse(el('clients-list')?.dataset.slugs ?? '{}') ?? {};
+    } catch {
+      return {};
+    }
+  })();
+
+  function barRow(name, nodes, share, tag, link) {
     const li = document.createElement('li');
     const nm = document.createElement('span');
     nm.className = 'bar-name';
-    nm.textContent = name;
+    if (link) {
+      const a = document.createElement('a');
+      a.href = `/software/${link}`;
+      a.textContent = name;
+      nm.appendChild(a);
+    } else {
+      nm.textContent = name;
+    }
     li.appendChild(nm);
     if (tag) {
       const t = document.createElement('span');
@@ -182,7 +267,7 @@ import SoftwareField from '../components/SoftwareField.astro';
     const core = clients.find((c) => c.client === 'Bitcoin Core');
     if (core) el('core-share').textContent = formatPct(core.share);
 
-    fillList(el('clients-list'), clients, (c) => barRow(c.client, c.nodes, c.share));
+    fillList(el('clients-list'), clients, (c) => barRow(c.client, c.nodes, c.share, null, clientSlugs[c.client]));
     if (clients.length > 8) {
       const list = el('clients-list');
       [...list.children].slice(8).forEach((li) => { li.hidden = true; });

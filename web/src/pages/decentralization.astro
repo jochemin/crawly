@@ -1,9 +1,32 @@
 ---
 import Base from '../layouts/Base.astro';
 import ConcentrationMap from '../components/ConcentrationMap.astro';
+import { snapshot, n, pct, asOf, countryName, pageCountries, slug } from '../lib/snapshot.js';
+
+const D = snapshot.decentralization ?? {};
+const countries = D.countries ?? [];
+const providers = D.providers ?? [];
+const top = countries[0];
+const countrySlugs = Object.fromEntries(
+  pageCountries().map((c) => [c.country, slug(countryName(c.country))]),
+);
+
+const description = `${top ? countryName(top.country) : '–'} holds ${pct(top?.share)} of located Bitcoin nodes, and ${pct(D.hosting_share)} of located nodes run in data centres. Data from ${asOf()}.`;
+
+const jsonLd = {
+  '@context': 'https://schema.org',
+  '@type': 'Dataset',
+  name: 'Bitcoin nodes by country and hosting provider',
+  description,
+  url: new URL('/decentralization', Astro.site).toString(),
+  dateModified: snapshot.generated_at,
+  isAccessibleForFree: true,
+  license: 'https://opensource.org/licenses/MIT',
+  creator: { '@type': 'Organization', name: 'Crawly', url: new URL('/', Astro.site).toString() },
+};
 ---
 
-<Base title="Where Bitcoin nodes run: countries and providers | Crawly" description="How concentrated reachable Bitcoin nodes are by country and by hosting provider, and how many run on Tor and I2P.">
+<Base title="Where Bitcoin nodes run: countries and hosting providers | Crawly" description={description} jsonLd={jsonLd}>
   <div id="error" class="error" role="alert" hidden>Couldn't reach the Crawly server. Reload to retry.</div>
 
   <ConcentrationMap />
@@ -11,21 +34,21 @@ import ConcentrationMap from '../components/ConcentrationMap.astro';
   <section class="stats">
     <div class="stat">
       <p class="stat-label muted">On Tor or I2P</p>
-      <p class="stat-value num" id="anonymous-share">–</p>
+      <p class="stat-value num" id="anonymous-share">{pct(D.anonymous_share)}</p>
     </div>
     <div class="stat">
       <p class="stat-label muted">In data centres</p>
-      <p class="stat-value num" id="hosting-share">–</p>
+      <p class="stat-value num" id="hosting-share">{pct(D.hosting_share)}</p>
       <p class="hint muted">Of located nodes</p>
     </div>
     <div class="stat">
       <p class="stat-label muted">Countries to reach half</p>
-      <p class="stat-value num" id="nakamoto-country">–</p>
+      <p class="stat-value num" id="nakamoto-country">{n(D.nakamoto_country)}</p>
       <p class="hint muted">Fewest countries holding over 50% of located nodes</p>
     </div>
     <div class="stat">
       <p class="stat-label muted">Providers to reach half</p>
-      <p class="stat-value num" id="nakamoto-asn">–</p>
+      <p class="stat-value num" id="nakamoto-asn">{n(D.nakamoto_asn)}</p>
     </div>
   </section>
 
@@ -40,10 +63,22 @@ import ConcentrationMap from '../components/ConcentrationMap.astro';
             <th scope="col" class="r">Share</th>
           </tr>
         </thead>
-        <tbody id="countries-body"></tbody>
+        <tbody id="countries-body" data-slugs={JSON.stringify(countrySlugs)}>
+          {countries.length === 0 ? (
+            <tr><td colspan="3" class="muted">No data yet.</td></tr>
+          ) : (
+            countries.map((c, i) => (
+              <tr hidden={i >= 20}>
+                <td>{countrySlugs[c.country] ? <a href={`/nodes/${countrySlugs[c.country]}`}>{countryName(c.country)}</a> : countryName(c.country)}</td>
+                <td class="r num">{n(c.nodes)}</td>
+                <td class="r num">{pct(c.share)}</td>
+              </tr>
+            ))
+          )}
+        </tbody>
       </table>
     </div>
-    <button type="button" class="show-all" id="show-all-countries" hidden>Show all</button>
+    <button type="button" class="show-all" id="show-all-countries" hidden={countries.length <= 20}>Show all</button>
   </section>
 
   <section>
@@ -59,17 +94,31 @@ import ConcentrationMap from '../components/ConcentrationMap.astro';
             <th scope="col" class="r">Share</th>
           </tr>
         </thead>
-        <tbody id="providers-body"></tbody>
+        <tbody id="providers-body">
+          {providers.length === 0 ? (
+            <tr><td colspan="5" class="muted">No data yet.</td></tr>
+          ) : (
+            providers.map((p, i) => (
+              <tr hidden={i >= 20}>
+                <td>{p.isp ?? '–'}</td>
+                <td>{p.asn == null ? '–' : String(p.asn)}</td>
+                <td>{p.hosting ? 'Data centre' : 'Residential or other'}</td>
+                <td class="r num">{n(p.nodes)}</td>
+                <td class="r num">{pct(p.share)}</td>
+              </tr>
+            ))
+          )}
+        </tbody>
       </table>
     </div>
-    <button type="button" class="show-all" id="show-all-providers" hidden>Show all</button>
+    <button type="button" class="show-all" id="show-all-providers" hidden={providers.length <= 20}>Show all</button>
   </section>
 
   <p class="about">
     Nodes on Tor, I2P and other hidden networks cannot be geolocated, and that anonymity is a
     strength of the network rather than a gap in the data. The tables below cover the
-    <span class="num" id="located">–</span> located nodes out of the
-    <span class="num" id="reachable">–</span> reachable nodes, so their country and provider
+    <span class="num" id="located">{n(D.geolocated)}</span> located nodes out of the
+    <span class="num" id="reachable">{n(D.reachable)}</span> reachable nodes, so their country and provider
     shares are over located nodes, not over all reachable nodes.
   </p>
 </Base>
@@ -154,6 +203,14 @@ import ConcentrationMap from '../components/ConcentrationMap.astro';
     return String(code);
   }
 
+  const countrySlugs = (() => {
+    try {
+      return JSON.parse(el('countries-body')?.dataset.slugs ?? '{}') ?? {};
+    } catch {
+      return {};
+    }
+  })();
+
   function renderTable(tbody, rows, cells) {
     tbody.textContent = '';
     if (!rows.length) {
@@ -174,6 +231,44 @@ import ConcentrationMap from '../components/ConcentrationMap.astro';
         td.textContent = text;
         tr.appendChild(td);
       }
+      tbody.appendChild(tr);
+    }
+  }
+
+  function renderCountryRows(tbody, rows) {
+    tbody.textContent = '';
+    if (!rows.length) {
+      const tr = document.createElement('tr');
+      const td = document.createElement('td');
+      td.colSpan = 3;
+      td.className = 'muted';
+      td.textContent = 'No data yet.';
+      tr.appendChild(td);
+      tbody.appendChild(tr);
+      return;
+    }
+    for (const row of rows) {
+      const tr = document.createElement('tr');
+      const name = document.createElement('td');
+      const label = countryName(row.country);
+      const page = countrySlugs[row.country];
+      if (page) {
+        const a = document.createElement('a');
+        a.href = `/nodes/${page}`;
+        a.textContent = label;
+        name.appendChild(a);
+      } else {
+        name.textContent = label;
+      }
+      tr.appendChild(name);
+      const nodes = document.createElement('td');
+      nodes.className = 'r num';
+      nodes.textContent = formatNumber(row.nodes);
+      tr.appendChild(nodes);
+      const share = document.createElement('td');
+      share.className = 'r num';
+      share.textContent = formatPct(row.share);
+      tr.appendChild(share);
       tbody.appendChild(tr);
     }
   }
@@ -200,15 +295,7 @@ import ConcentrationMap from '../components/ConcentrationMap.astro';
     el('located').textContent = formatNumber(data.geolocated);
     el('reachable').textContent = formatNumber(data.reachable);
 
-    renderTable(
-      el('countries-body'),
-      data.countries ?? [],
-      (c) => [
-        [countryName(c.country)],
-        [formatNumber(c.nodes), true],
-        [formatPct(c.share), true],
-      ],
-    );
+    renderCountryRows(el('countries-body'), data.countries ?? []);
     wireShowAll('show-all-countries', el('countries-body'), 20);
 
     renderTable(

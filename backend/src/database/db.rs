@@ -18,6 +18,8 @@ pub struct NodeInfo {
     pub detected: Option<chrono::DateTime<chrono::Utc>>,
     pub added: Option<chrono::DateTime<chrono::Utc>>,
     pub incoming: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub scanned: Option<chrono::DateTime<chrono::Utc>>,
 }
 
 #[derive(Serialize, Debug)]
@@ -968,31 +970,55 @@ impl Database {
 
         Ok((network_limited, relay_false))
     }
-    pub async fn get_recent_nodes(&self, limit: i64, offset: i64) -> Result<Vec<NodeInfo>> {
-        let records = sqlx::query!(
-            "SELECT address, soft, country, city, isp, detected, added, incoming
-            FROM bnetwork
-            WHERE scanned IS NOT NULL
-            ORDER BY scanned DESC
-            LIMIT $1 OFFSET $2",
-            limit,
-            offset
-        )
-        .fetch_all(&self.0)
-        .await
+    /// Nodos recientes para /api/nodes. Con `before` (cursor de paginación
+    /// estable) devuelve los nodos escaneados antes de ese timestamp sin
+    /// OFFSET; sin él, mantiene el comportamiento clásico por página.
+    pub async fn get_recent_nodes(
+        &self,
+        limit: i64,
+        offset: i64,
+        before: Option<chrono::DateTime<Utc>>,
+    ) -> Result<Vec<NodeInfo>> {
+        // Consulta en tiempo de ejecución: el SQL cambia según el modo.
+        // `address ASC` como desempate garantiza un orden total estable.
+        let records = match before {
+            Some(before) => sqlx::query(
+                "SELECT address, soft, country, city, isp, detected, added, incoming, scanned
+                FROM bnetwork
+                WHERE scanned IS NOT NULL AND scanned < $1
+                ORDER BY scanned DESC, address ASC
+                LIMIT $2",
+            )
+            .bind(before)
+            .bind(limit)
+            .fetch_all(&self.0)
+            .await,
+            None => sqlx::query(
+                "SELECT address, soft, country, city, isp, detected, added, incoming, scanned
+                FROM bnetwork
+                WHERE scanned IS NOT NULL
+                ORDER BY scanned DESC, address ASC
+                LIMIT $1 OFFSET $2",
+            )
+            .bind(limit)
+            .bind(offset)
+            .fetch_all(&self.0)
+            .await,
+        }
         .context("Fallo al obtener nodos recientes")?;
 
         let nodes = records
             .into_iter()
             .map(|r| NodeInfo {
-                address: r.address,
-                soft: r.soft,
-                country: r.country,
-                city: r.city,
-                isp: r.isp,
-                detected: r.detected,
-                added: r.added,
-                incoming: r.incoming,
+                address: r.get("address"),
+                soft: r.get("soft"),
+                country: r.get("country"),
+                city: r.get("city"),
+                isp: r.get("isp"),
+                detected: r.get("detected"),
+                added: r.get("added"),
+                incoming: r.get("incoming"),
+                scanned: r.get("scanned"),
             })
             .collect();
 
@@ -2045,6 +2071,40 @@ impl Database {
     }
 
     pub async fn search_nodes(&self, query: &str) -> Result<Vec<NodeInfo>> {
+        // Búsqueda por nombre de cliente (p. ej. "Bitcoin Core" o "Knots 29"):
+        // se traduce a patrones ILIKE sobre el user agent crudo de `soft`.
+        if let Some((include, exclude)) = crate::common::soft_search_patterns(query) {
+            let records = sqlx::query(
+                "SELECT address, soft, country, city, isp, detected, added, incoming
+                FROM bnetwork
+                WHERE soft ILIKE $1 AND ($2::text IS NULL OR soft NOT ILIKE $2)
+                ORDER BY detected DESC NULLS LAST
+                LIMIT 50",
+            )
+            .bind(&include)
+            .bind(&exclude)
+            .fetch_all(&self.0)
+            .await
+            .context("Fallo al buscar nodos")?;
+
+            let nodes = records
+                .iter()
+                .map(|r| NodeInfo {
+                    address: r.get("address"),
+                    soft: r.get("soft"),
+                    country: r.get("country"),
+                    city: r.get("city"),
+                    isp: r.get("isp"),
+                    detected: r.get("detected"),
+                    added: r.get("added"),
+                    incoming: r.get("incoming"),
+                    scanned: None,
+                })
+                .collect();
+
+            return Ok(nodes);
+        }
+
         // Texto del usuario literal en ILIKE: se escapan los comodines (\\, %, _).
         // La longitud la limita el manejador.
         let escaped = query
@@ -2075,6 +2135,7 @@ impl Database {
                 detected: r.detected,
                 added: r.added,
                 incoming: r.incoming,
+                scanned: None,
             })
             .collect();
 
