@@ -9,7 +9,7 @@ const { points = [], width = 600, height = 120, label = 'Sparkline' } = Astro.pr
 const valid = points.filter((p) => p.v != null);
 const PAD = 4;
 
-let polyline = '';
+let segments = [];
 let caption = '';
 if (valid.length >= 2) {
   const values = valid.map((p) => p.v);
@@ -17,7 +17,14 @@ if (valid.length >= 2) {
   if (lo === hi) { lo -= 1; hi += 1; }
   const X = (i) => PAD + (i / (valid.length - 1)) * (width - PAD * 2);
   const Y = (v) => PAD + (1 - (v - lo) / (hi - lo)) * (height - PAD * 2);
-  polyline = valid.map((p, i) => `${X(i).toFixed(2)},${Y(p.v).toFixed(2)}`).join(' ');
+  // Break the line at measurement gaps (null points) instead of bridging them.
+  let i = 0, cur = [];
+  for (const p of points) {
+    if (p.v == null) { if (cur.length) segments.push(cur); cur = []; continue; }
+    cur.push(`${X(i).toFixed(2)},${Y(p.v).toFixed(2)}`); i++;
+  }
+  if (cur.length) segments.push(cur);
+  segments = segments.filter((s) => s.length >= 2).map((s) => s.join(' '));
   const day = (t) => String(t).slice(0, 10);
   const first = valid[0], last = valid[valid.length - 1];
   caption = `${n(first.v)} on ${day(first.t)} → ${n(last.v)} on ${day(last.t)}`;
@@ -44,13 +51,13 @@ if (valid.length >= 2) {
         stroke-width="1"
         vector-effect="non-scaling-stroke"
       />
-      <polyline
-        points={polyline}
+      {segments.map((seg) => <polyline
+        points={seg}
         fill="none"
         stroke="var(--signal)"
         stroke-width="2"
         vector-effect="non-scaling-stroke"
-      />
+      />)}
     </svg>
     <figcaption class="muted spark-cap">{caption}</figcaption>
   </figure>

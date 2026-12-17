@@ -25,6 +25,7 @@ const next = idx >= 0 && idx < listed.length - 1 ? listed[idx + 1] : null;
 
 const points = snapshot.history?.country_90d?.[c.country] ?? [];
 const valid = points.filter((p) => p.v != null);
+const enough = valid.length >= 14; // under two weeks of data the chart says nothing
 const delta = valid.length >= 2 ? valid[valid.length - 1].v - valid[0].v : null;
 const signed = (v) => (v == null ? '–' : `${v > 0 ? '+' : v < 0 ? '−' : ''}${n(Math.abs(v))}`);
 
@@ -56,15 +57,13 @@ const jsonLd = {
     That ranks {Country} <span class="num">{rank > 0 ? n(rank) : '–'}</span> of <span class="num">{n(allCountries.length)}</span> countries.
   </p>
 
-  <section>
+  {enough && <section>
     <h2>Last 90 days</h2>
     <Sparkline points={points} label={`Reachable nodes in ${Country}, last 90 days`} />
     {valid.length >= 2 ? (
       <p class="muted">Change between the first and last valid point: <span class="num">{signed(delta)}</span>.</p>
-    ) : (
-      <p class="muted">No usable 90-day history for this country yet: –</p>
-    )}
-  </section>
+    ) : null}
+  </section>}
 
   <p class="note">
     Nodes on Tor and I2P have no location, so they are not counted per country. The shares above are
