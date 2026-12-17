@@ -1,12 +1,15 @@
 ---
 import Base from '../layouts/Base.astro';
 import ConcentrationMap from '../components/ConcentrationMap.astro';
-import { snapshot, n, pct, asOf, countryName } from '../lib/snapshot.js';
+import { snapshot, n, pct, asOf, countryName, pageCountries, slug } from '../lib/snapshot.js';
 
 const D = snapshot.decentralization ?? {};
 const countries = D.countries ?? [];
 const providers = D.providers ?? [];
 const top = countries[0];
+const countrySlugs = Object.fromEntries(
+  pageCountries().map((c) => [c.country, slug(countryName(c.country))]),
+);
 
 const description = `${top ? countryName(top.country) : '–'} holds ${pct(top?.share)} of located Bitcoin nodes, and ${pct(D.hosting_share)} of located nodes run in data centres. Data from ${asOf()}.`;
 
@@ -60,7 +63,7 @@ const jsonLd = {
             <th scope="col" class="r">Share</th>
           </tr>
         </thead>
-        <tbody id="countries-body">
+        <tbody id="countries-body" data-slugs={JSON.stringify(countrySlugs)}>
           {countries.length === 0 ? (
             <tr><td colspan="3" class="muted">No data yet.</td></tr>
           ) : (
@@ -200,6 +203,14 @@ const jsonLd = {
     return String(code);
   }
 
+  const countrySlugs = (() => {
+    try {
+      return JSON.parse(el('countries-body')?.dataset.slugs ?? '{}') ?? {};
+    } catch {
+      return {};
+    }
+  })();
+
   function renderTable(tbody, rows, cells) {
     tbody.textContent = '';
     if (!rows.length) {
@@ -220,6 +231,44 @@ const jsonLd = {
         td.textContent = text;
         tr.appendChild(td);
       }
+      tbody.appendChild(tr);
+    }
+  }
+
+  function renderCountryRows(tbody, rows) {
+    tbody.textContent = '';
+    if (!rows.length) {
+      const tr = document.createElement('tr');
+      const td = document.createElement('td');
+      td.colSpan = 3;
+      td.className = 'muted';
+      td.textContent = 'No data yet.';
+      tr.appendChild(td);
+      tbody.appendChild(tr);
+      return;
+    }
+    for (const row of rows) {
+      const tr = document.createElement('tr');
+      const name = document.createElement('td');
+      const label = countryName(row.country);
+      const page = countrySlugs[row.country];
+      if (page) {
+        const a = document.createElement('a');
+        a.href = `/nodes/${page}`;
+        a.textContent = label;
+        name.appendChild(a);
+      } else {
+        name.textContent = label;
+      }
+      tr.appendChild(name);
+      const nodes = document.createElement('td');
+      nodes.className = 'r num';
+      nodes.textContent = formatNumber(row.nodes);
+      tr.appendChild(nodes);
+      const share = document.createElement('td');
+      share.className = 'r num';
+      share.textContent = formatPct(row.share);
+      tr.appendChild(share);
       tbody.appendChild(tr);
     }
   }
@@ -246,15 +295,7 @@ const jsonLd = {
     el('located').textContent = formatNumber(data.geolocated);
     el('reachable').textContent = formatNumber(data.reachable);
 
-    renderTable(
-      el('countries-body'),
-      data.countries ?? [],
-      (c) => [
-        [countryName(c.country)],
-        [formatNumber(c.nodes), true],
-        [formatPct(c.share), true],
-      ],
-    );
+    renderCountryRows(el('countries-body'), data.countries ?? []);
     wireShowAll('show-all-countries', el('countries-body'), 20);
 
     renderTable(

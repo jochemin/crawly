@@ -1,10 +1,13 @@
 ---
 import Base from '../layouts/Base.astro';
 import SoftwareField from '../components/SoftwareField.astro';
-import { snapshot, n, pct, asOf } from '../lib/snapshot.js';
+import { snapshot, n, pct, asOf, slug } from '../lib/snapshot.js';
 
 const SW = snapshot.software;
 const clients = SW.clients ?? [];
+const clientSlugs = Object.fromEntries(
+  clients.filter((c) => c.nodes >= 20).map((c) => [c.client, slug(c.client)]),
+);
 const majors = SW.core_majors ?? [];
 const versions = SW.versions ?? [];
 const latest = SW.core_latest_major;
@@ -34,7 +37,7 @@ const jsonLd = {
 
   <section>
     <h2>Clients</h2>
-    <ul class="list barlist" id="clients-list">
+    <ul class="list barlist" id="clients-list" data-slugs={JSON.stringify(clientSlugs)}>
       {clients.length === 0 ? (
         <li class="empty muted">No data yet.</li>
       ) : (
@@ -170,11 +173,26 @@ const jsonLd = {
 
   const el = (id) => document.getElementById(id);
 
-  function barRow(name, nodes, share, tag) {
+  const clientSlugs = (() => {
+    try {
+      return JSON.parse(el('clients-list')?.dataset.slugs ?? '{}') ?? {};
+    } catch {
+      return {};
+    }
+  })();
+
+  function barRow(name, nodes, share, tag, link) {
     const li = document.createElement('li');
     const nm = document.createElement('span');
     nm.className = 'bar-name';
-    nm.textContent = name;
+    if (link) {
+      const a = document.createElement('a');
+      a.href = `/software/${link}`;
+      a.textContent = name;
+      nm.appendChild(a);
+    } else {
+      nm.textContent = name;
+    }
     li.appendChild(nm);
     if (tag) {
       const t = document.createElement('span');
@@ -249,7 +267,7 @@ const jsonLd = {
     const core = clients.find((c) => c.client === 'Bitcoin Core');
     if (core) el('core-share').textContent = formatPct(core.share);
 
-    fillList(el('clients-list'), clients, (c) => barRow(c.client, c.nodes, c.share));
+    fillList(el('clients-list'), clients, (c) => barRow(c.client, c.nodes, c.share, null, clientSlugs[c.client]));
     if (clients.length > 8) {
       const list = el('clients-list');
       [...list.children].slice(8).forEach((li) => { li.hidden = true; });
