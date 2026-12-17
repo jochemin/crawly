@@ -251,7 +251,7 @@ address,port,network,client,version,protocol_version,services,start_height,count
 
 ## `GET /api/v2/export/snapshots.json`
 
-Raw network snapshots (no downsampling) as a JSON array.
+Hourly network snapshots as a JSON array. `24h`, `7d` and `30d` return every snapshot; `90d` returns one every 6 hours and `1y` one per day. Responses are cached for 10 minutes.
 
 Query parameters:
 

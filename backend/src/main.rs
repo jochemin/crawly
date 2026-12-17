@@ -2153,8 +2153,16 @@ async fn export_snapshots_json_api(
         }
     };
 
+    // Cada foto horaria ocupa ~10 KB: en rangos largos se exporta una de cada
+    // 6 horas (90d) o una al día (1y) para acotar el tamaño de la respuesta.
+    let step = match range.as_str() {
+        "90d" => 6,
+        "1y" => 24,
+        _ => 1,
+    };
     let points: Vec<serde_json::Value> = snapshots
         .iter()
+        .step_by(step)
         .map(|(time, data)| json!({ "t": time.to_rfc3339(), "data": data }))
         .collect();
 
