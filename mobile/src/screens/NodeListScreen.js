@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useMemo } from 'react';
+import React, { useEffect, useState, useMemo, useRef } from 'react';
 import { View, Text, StyleSheet, FlatList, ActivityIndicator, TouchableOpacity, TextInput } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
@@ -31,46 +31,67 @@ const NodeListScreen = () => {
     const styles = useMemo(() => makeStyles(theme), [theme]);
     const [nodes, setNodes] = useState([]);
     const [loading, setLoading] = useState(false);
-    const [page, setPage] = useState(1);
+    const [refreshing, setRefreshing] = useState(false);
     const [hasMore, setHasMore] = useState(true);
     const [searchQuery, setSearchQuery] = useState('');
     const [isSearching, setIsSearching] = useState(false);
+    const cursorRef = useRef(null);
+    const requestId = useRef(0);
 
-    const loadNodes = async (pageNum = 1, shouldRefresh = false) => {
+    const loadNodes = async (shouldRefresh = false) => {
         if (loading) return;
+        const id = ++requestId.current;
         setLoading(true);
+        if (shouldRefresh) {
+            cursorRef.current = null;
+            setRefreshing(true);
+        }
         try {
-            const newNodes = await fetchRecentNodes(20, pageNum);
+            const newNodes = await fetchRecentNodes(20, cursorRef.current);
+            if (id !== requestId.current) return;
             if (shouldRefresh) {
                 setNodes(newNodes);
             } else {
-                setNodes(prev => [...prev, ...newNodes]);
+                setNodes(prev => {
+                    const known = new Set(prev.map((item) => item.address));
+                    return [...prev, ...newNodes.filter((node) => !known.has(node.address))];
+                });
             }
             setHasMore(newNodes.length === 20);
-            setPage(pageNum);
+            if (newNodes.length > 0) {
+                cursorRef.current = newNodes[newNodes.length - 1].scanned;
+            }
         } catch (error) {
             console.error(error);
         } finally {
-            setLoading(false);
+            if (id === requestId.current) {
+                setLoading(false);
+                setRefreshing(false);
+            }
         }
     };
 
     const handleSearch = async () => {
         if (!searchQuery.trim()) {
             setIsSearching(false);
-            loadNodes(1, true);
+            loadNodes(true);
             return;
         }
+        const id = ++requestId.current;
         setLoading(true);
+        setRefreshing(false);
         setIsSearching(true);
         try {
             const results = await searchNodes(searchQuery);
+            if (id !== requestId.current) return;
             setNodes(results);
             setHasMore(false);
         } catch (error) {
             console.error(error);
         } finally {
-            setLoading(false);
+            if (id === requestId.current) {
+                setLoading(false);
+            }
         }
     };
 
@@ -113,7 +134,7 @@ const NodeListScreen = () => {
             <View style={styles.searchContainer}>
                 <TextInput
                     style={styles.searchInput}
-                    placeholder="Search IP or software"
+                    placeholder="Search IP, Bitcoin Core, Knots 29…"
                     placeholderTextColor={theme.colors.ink2}
                     value={searchQuery}
                     onChangeText={setSearchQuery}
@@ -129,7 +150,7 @@ const NodeListScreen = () => {
                 ItemSeparatorComponent={renderSeparator}
                 onEndReached={() => {
                     if (hasMore && !loading && !isSearching) {
-                        loadNodes(page + 1);
+                        loadNodes();
                     }
                 }}
                 onEndReachedThreshold={0.5}
@@ -141,12 +162,12 @@ const NodeListScreen = () => {
                         </View>
                     ) : null
                 }
-                refreshing={loading && page === 1}
+                refreshing={refreshing}
                 onRefresh={() => {
                     if (isSearching) {
                         handleSearch();
                     } else {
-                        loadNodes(1, true);
+                        loadNodes(true);
                     }
                 }}
             />
