@@ -2,6 +2,18 @@
 
 A comprehensive, high-performance Bitcoin P2P network crawler and analyzer designed to discover, monitor, and visualize Bitcoin nodes across multiple networks (IPv4, IPv6, Tor, I2P, CJDNS, Yggdrasil).
 
+## 📱 Get the app
+
+- **Google Play**: [com.crawly.app](https://play.google.com/store/apps/details?id=com.crawly.app)
+- **Without Google Play**: download the APK from the [latest release](https://github.com/jochemin/crawly/releases/latest), or add this repository to [Obtainium](https://github.com/ImranR98/Obtainium) to get updates.
+  The APK contains no Google Play Services, no analytics and no trackers. It is signed with a different key than the Play version, so to switch between them you have to uninstall first. Certificate SHA-256:
+  `57:F0:2A:A8:5D:20:A2:2B:E1:1D:A1:40:F0:32:A6:A0:8D:A1:B4:9E:E6:5C:76:77:07:62:DA:40:D2:83:EC:15`
+- **Website**: [crawly.watch](https://crawly.watch)
+
+## 🤖 How this code is written
+
+Part of the code is written by a local AI model (commits marked `[qwen]`) and every change is reviewed by Claude before it ships. The "(pendiente de revisión)" in those commit messages means "pending review" at the time of writing; nothing reaches production without that review.
+
 ## 🚀 Features
 
 - **Advanced P2P Crawling**: Implements AddrV2 (BIP 155) for modern node discovery.
