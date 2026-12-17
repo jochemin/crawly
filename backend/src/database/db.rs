@@ -835,6 +835,16 @@ impl Database {
                      FROM bnetwork
                      WHERE incoming = TRUE AND start_height > 0)
                 ) AS h
+            ), bucket_tip AS MATERIALIZED (
+                -- Punta en cada tramo de 10 min: percentil 0.9 de la altura que
+                -- dieron los nodos visitados con éxito en ese tramo. Así no se
+                -- supone un bloque cada 600 s (los bloques a veces van lentos).
+                SELECT date_bin('10 minutes', scanned, TIMESTAMPTZ '2000-01-01') AS bucket,
+                       percentile_disc(0.9) WITHIN GROUP (ORDER BY start_height) AS h,
+                       COUNT(*) AS n
+                FROM bnetwork
+                WHERE incoming = TRUE AND start_height > 0 AND consecutive_failures = 0
+                GROUP BY 1
             )
             SELECT
                 COUNT(*) AS "listening_nodes!",
@@ -862,14 +872,20 @@ impl Database {
                                  AND (a.lag IS NULL OR a.lag < -a.tol)) AS "ahead_or_invalid!"
             FROM bnetwork b
             CROSS JOIN tip t
+            LEFT JOIN bucket_tip bt
+                ON bt.bucket = date_bin('10 minutes', b.scanned, TIMESTAMPTZ '2000-01-01')
+               AND bt.n >= 20
             CROSS JOIN LATERAL (
-                -- start_height es la altura en la última visita: se descuentan
-                -- los bloques salidos desde entonces (~1 cada 600 s), con una
-                -- tolerancia que crece con el tiempo transcurrido.
+                -- start_height es la altura en la última visita: se compara con
+                -- la punta de ese mismo tramo de 10 min (tolerancia de 3 bloques).
+                -- Si el tramo tiene pocos nodos, se estima como antes (~1 bloque
+                -- cada 600 s, con tolerancia creciente).
                 SELECT
-                    (t.h - b.start_height
-                        - FLOOR(GREATEST(EXTRACT(EPOCH FROM (now() - b.scanned)), 0) / 600))::INT AS lag,
-                    (6 + FLOOR(GREATEST(EXTRACT(EPOCH FROM (now() - b.scanned)), 0) / 4800))::INT AS tol
+                    (COALESCE(bt.h, t.h - FLOOR(GREATEST(EXTRACT(EPOCH FROM (now() - b.scanned)), 0) / 600)::INT)
+                        - b.start_height)::INT AS lag,
+                    (CASE WHEN bt.h IS NULL
+                          THEN 6 + FLOOR(GREATEST(EXTRACT(EPOCH FROM (now() - b.scanned)), 0) / 4800)
+                          ELSE 3 END)::INT AS tol
             ) a
             WHERE b.incoming = TRUE
             "#
@@ -1502,6 +1518,16 @@ impl Database {
                      FROM bnetwork
                      WHERE incoming = TRUE AND start_height > 0)
                 ) AS h
+            ), bucket_tip AS MATERIALIZED (
+                -- Punta en cada tramo de 10 min: percentil 0.9 de la altura que
+                -- dieron los nodos visitados con éxito en ese tramo. Así no se
+                -- supone un bloque cada 600 s (los bloques a veces van lentos).
+                SELECT date_bin('10 minutes', scanned, TIMESTAMPTZ '2000-01-01') AS bucket,
+                       percentile_disc(0.9) WITHIN GROUP (ORDER BY start_height) AS h,
+                       COUNT(*) AS n
+                FROM bnetwork
+                WHERE incoming = TRUE AND start_height > 0 AND consecutive_failures = 0
+                GROUP BY 1
             )
             SELECT
                 COUNT(*) FILTER (WHERE b.incoming = TRUE) AS reachable,
@@ -1527,14 +1553,20 @@ impl Database {
                                  AND a.lag BETWEEN -a.tol AND a.tol) AS synced_nodes
             FROM bnetwork b
             CROSS JOIN tip t
+            LEFT JOIN bucket_tip bt
+                ON bt.bucket = date_bin('10 minutes', b.scanned, TIMESTAMPTZ '2000-01-01')
+               AND bt.n >= 20
             CROSS JOIN LATERAL (
-                -- start_height es la altura en la última visita: se descuentan
-                -- los bloques salidos desde entonces (~1 cada 600 s), con una
-                -- tolerancia que crece con el tiempo transcurrido.
+                -- start_height es la altura en la última visita: se compara con
+                -- la punta de ese mismo tramo de 10 min (tolerancia de 3 bloques).
+                -- Si el tramo tiene pocos nodos, se estima como antes (~1 bloque
+                -- cada 600 s, con tolerancia creciente).
                 SELECT
-                    (t.h - b.start_height
-                        - FLOOR(GREATEST(EXTRACT(EPOCH FROM (now() - b.scanned)), 0) / 600))::INT AS lag,
-                    (6 + FLOOR(GREATEST(EXTRACT(EPOCH FROM (now() - b.scanned)), 0) / 4800))::INT AS tol
+                    (COALESCE(bt.h, t.h - FLOOR(GREATEST(EXTRACT(EPOCH FROM (now() - b.scanned)), 0) / 600)::INT)
+                        - b.start_height)::INT AS lag,
+                    (CASE WHEN bt.h IS NULL
+                          THEN 6 + FLOOR(GREATEST(EXTRACT(EPOCH FROM (now() - b.scanned)), 0) / 4800)
+                          ELSE 3 END)::INT AS tol
             ) a
             "#,
         )
