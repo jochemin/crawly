@@ -1,0 +1,42 @@
+// Downloads the public Crawly API data the site renders at build time into src/data/snapshot.json.
+// Run before `astro build` on the build server: node scripts/snapshot.mjs
+// Base URL: CRAWLY_API_BASE (default https://crawly.watch). If the API cannot be reached the previous
+// snapshot is kept (exit 0 with a warning) so a build never ends up without data.
+import { writeFileSync, renameSync, existsSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+
+const BASE = (process.env.CRAWLY_API_BASE || "https://crawly.watch").replace(/\/$/, "");
+const OUT = fileURLToPath(new URL("../src/data/snapshot.json", import.meta.url));
+const MIN_COUNTRY_NODES = 20; // countries below this get no page of their own
+
+async function get(path) {
+  const ctrl = new AbortController();
+  const t = setTimeout(() => ctrl.abort(), 30000);
+  try {
+    const res = await fetch(BASE + path, { signal: ctrl.signal, headers: { Accept: "application/json" } });
+    if (!res.ok) throw new Error(`${path}: HTTP ${res.status}`);
+    return await res.json();
+  } finally { clearTimeout(t); }
+}
+
+try {
+  const [summary, software, decentralization, features, historyReachable] = await Promise.all([
+    get("/api/v2/summary"), get("/api/v2/software"), get("/api/v2/decentralization"),
+    get("/api/v2/features"), get("/api/v2/history?metric=reachable&range=1y"),
+  ]);
+  const countryHistory = {};
+  for (const c of decentralization.countries ?? []) {
+    if (c.nodes < MIN_COUNTRY_NODES) continue;
+    const h = await get(`/api/v2/history?metric=${encodeURIComponent("country:" + c.country)}&range=90d`);
+    countryHistory[c.country] = h.points ?? [];
+  }
+  const snap = { generated_at: new Date().toISOString(), source: BASE, min_country_nodes: MIN_COUNTRY_NODES,
+    summary, software, decentralization, features, history: { reachable_1y: historyReachable.points ?? [], country_90d: countryHistory } };
+  if (!(snap.summary?.reachable > 0)) throw new Error("summary.reachable is empty");
+  writeFileSync(OUT + ".tmp", JSON.stringify(snap));
+  renameSync(OUT + ".tmp", OUT);
+  console.log(`snapshot: ${snap.summary.reachable} reachable nodes, ${Object.keys(countryHistory).length} countries -> ${OUT}`);
+} catch (e) {
+  console.warn(`snapshot: WARNING, keeping the previous snapshot (${e.message})`);
+  if (!existsSync(OUT)) process.exit(1);
+}

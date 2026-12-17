@@ -2,6 +2,25 @@
 import Base from '../layouts/Base.astro';
 import LineChart from '../components/LineChart.astro';
 import NetworkHero from '../components/NetworkHero.astro';
+import { snapshot, n, pct, asOf } from '../lib/snapshot.js';
+
+// Values rendered into the HTML at build time (replaced by live data in the browser).
+const S = snapshot.summary;
+const R = S.reachable || 0;
+const signed = (v) => (v == null ? '–' : `${v > 0 ? '+' : v < 0 ? '−' : ''}${n(Math.abs(v))}`);
+const jsonLd = {
+  '@context': 'https://schema.org', '@type': 'Dataset',
+  name: 'Reachable Bitcoin nodes',
+  description: 'Number of Bitcoin nodes that accept incoming connections, by network (IPv4, IPv6, Tor, I2P, CJDNS, Yggdrasil), measured continuously by the Crawly crawler.',
+  url: new URL('/', Astro.site).toString(),
+  creator: { '@type': 'Organization', name: 'Crawly', url: new URL('/', Astro.site).toString() },
+  license: 'https://opensource.org/licenses/MIT',
+  isAccessibleForFree: true,
+  temporalCoverage: `${snapshot.history.reachable_1y[0]?.t?.slice(0, 10) ?? ''}/..`,
+  dateModified: snapshot.generated_at,
+  variableMeasured: 'Reachable Bitcoin nodes',
+  distribution: [{ '@type': 'DataDownload', encodingFormat: 'text/csv', contentUrl: new URL('/api/v2/export/nodes.csv', Astro.site).toString() }],
+};
 
 const NETWORKS = [
   { key: 'ipv4', name: 'IPv4', color: 'var(--net-ipv4)' },
@@ -12,21 +31,25 @@ const NETWORKS = [
   { key: 'yggdrasil', name: 'Yggdrasil', color: 'var(--net-yggdrasil)' },
 ];
 ---
-<Base title="Crawly: live map of the Bitcoin network" description="How many Bitcoin nodes are reachable right now, on which networks and how that changes over time.">
+<Base title="How many Bitcoin nodes are there? Live map of the Bitcoin network | Crawly" description={`${n(R)} Bitcoin nodes were reachable on ${asOf()}. How many nodes accept connections right now, on IPv4, IPv6, Tor and I2P, and how that changes over time.`} jsonLd={jsonLd}>
   <div id="error" class="error" role="alert" hidden>Couldn't reach the Crawly server. Reload to retry.</div>
 
   <NetworkHero />
 
   <section>
     <h2>Nodes by network</h2>
-    <div id="cable" class="cable" role="img" aria-label="Share of reachable nodes by network" data-networks={JSON.stringify(NETWORKS)}></div>
+    <div id="cable" class="cable" role="img" aria-label="Share of reachable nodes by network" data-networks={JSON.stringify(NETWORKS)}>
+      {R > 0 && NETWORKS.filter((net) => S.networks?.[net.key] > 0).map((net) => (
+        <div style={`width: ${(S.networks[net.key] / R) * 100}%; background: ${net.color}`}></div>
+      ))}
+    </div>
     <ul id="legend" class="legend">
-      {NETWORKS.map((n) => (
-        <li data-net={n.key} hidden>
-          <span class="dot" style={`background: ${n.color}`}></span>
-          <span class="net-name">{n.name}</span>
-          <span class="num" data-count>–</span>
-          <span class="muted" data-pct>–</span>
+      {NETWORKS.map((net) => (
+        <li data-net={net.key} hidden={!(S.networks?.[net.key] > 0)}>
+          <span class="dot" style={`background: ${net.color}`}></span>
+          <span class="net-name">{net.name}</span>
+          <span class="num" data-count>{n(S.networks?.[net.key])}</span>
+          <span class="muted" data-pct>{R ? pct((S.networks?.[net.key] ?? 0) / R * 100) : '–'}</span>
         </li>
       ))}
     </ul>
@@ -35,21 +58,21 @@ const NETWORKS = [
   <section class="stats">
     <div class="stat">
       <p class="stat-label muted">Since yesterday</p>
-      <p class="stat-value num" id="delta-24h">–</p>
-      <p class="hint muted"><span id="delta-7d">–</span><br /><span id="delta-30d">–</span></p>
+      <p class="stat-value num" id="delta-24h">{S.change?.['24h'] == null ? '–' : `${signed(S.change['24h'])} nodes`}</p>
+      <p class="hint muted"><span id="delta-7d">{S.change?.['7d'] == null ? '–' : `${signed(S.change['7d'])} in 7 days`}</span><br /><span id="delta-30d">{S.change?.['30d'] == null ? '–' : `${signed(S.change['30d'])} in 30 days`}</span></p>
     </div>
     <div class="stat">
       <p class="stat-label muted">Chain tip</p>
-      <p class="stat-value num" id="tip">–</p>
+      <p class="stat-value num" id="tip">{n(S.tip_height)}</p>
     </div>
     <div class="stat">
       <p class="stat-label muted">Known addresses</p>
-      <p class="stat-value num" id="known">–</p>
+      <p class="stat-value num" id="known">{n(S.total_known)}</p>
       <p class="hint muted">Every address Crawly has heard of, reachable or not</p>
     </div>
     <div class="stat">
       <p class="stat-label muted">Last 24 h</p>
-      <p class="stat-value num" id="churn">–</p>
+      <p class="stat-value num" id="churn">{S.churn_24h ? `${n(S.churn_24h.joined)} joined · ${n(S.churn_24h.left)} left` : '–'}</p>
     </div>
   </section>
 
