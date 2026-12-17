@@ -1,0 +1,142 @@
+---
+import Base from '../layouts/Base.astro';
+import Sparkline from '../components/Sparkline.astro';
+import { snapshot, n, pct, asOf, countryName } from '../lib/snapshot.js';
+
+const path = '/how-many-bitcoin-nodes';
+
+const S = snapshot.summary ?? {};
+const NET = S.networks ?? {};
+const R = S.reachable ?? 0;
+const publicIps = (NET.ipv4 ?? 0) + (NET.ipv6 ?? 0);
+const privateNets = (NET.onion ?? 0) + (NET.i2p ?? 0) + (NET.cjdns ?? 0) + (NET.yggdrasil ?? 0);
+
+// One-year history of reachable nodes: highest and lowest valid values with their dates.
+const history = snapshot.history?.reachable_1y ?? [];
+const validHistory = history.filter((p) => p.v != null);
+const hi = validHistory.length ? validHistory.reduce((a, b) => (b.v > a.v ? b : a)) : null;
+const lo = validHistory.length ? validHistory.reduce((a, b) => (b.v < a.v ? b : a)) : null;
+
+const topCountry = (snapshot.decentralization?.countries ?? [])[0] ?? null;
+const clients = snapshot.software?.clients ?? [];
+const core = clients.find((c) => c.client === 'Bitcoin Core') ?? null;
+const knots = clients.find((c) => c.client === 'Bitcoin Knots') ?? null;
+
+const description = `${n(R)} Bitcoin nodes were reachable on ${asOf()}: ${n(publicIps)} on public IP addresses and ${n(privateNets)} on Tor, I2P and other private networks.`;
+
+const faq = [
+  {
+    q: 'How many Bitcoin nodes are there?',
+    a: `Crawly could reach ${n(R)} Bitcoin nodes on ${asOf()}. Crawly has heard of ${n(S.total_known)} addresses in total, but only nodes that accept incoming connections can be counted directly, so this is a lower bound on the real number of running nodes. See how we measure for the full method and its limits.`,
+  },
+  {
+    q: 'How many Bitcoin nodes run on Tor?',
+    a: `${n(NET.onion ?? 0)} reachable nodes run on Tor, ${pct(R ? ((NET.onion ?? 0) / R) * 100 : null)} of the nodes Crawly could reach. Tor hidden-service nodes are reachable but cannot be geolocated, so they do not appear in per-country counts.`,
+  },
+  {
+    q: 'Which country has the most Bitcoin nodes?',
+    a: topCountry
+      ? `${countryName(topCountry.country)} has the most located Bitcoin nodes, with ${n(topCountry.nodes)} (${pct(topCountry.share)} of the ${n(snapshot.decentralization?.geolocated ?? null)} nodes Crawly could geolocate). Nodes on Tor and I2P have no location, so the real leader may differ.`
+      : '–',
+  },
+  {
+    q: 'How many nodes run Bitcoin Core vs Bitcoin Knots?',
+    a: core && knots
+      ? `Of the nodes Crawly could identify software on, ${n(core.nodes)} run Bitcoin Core (${pct(core.share)}) and ${n(knots.nodes)} run Bitcoin Knots (${pct(knots.share)}).`
+      : `–`,
+  },
+];
+
+const jsonLd = [
+  {
+    '@context': 'https://schema.org',
+    '@type': 'FAQPage',
+    mainEntity: faq.map((f) => ({
+      '@type': 'Question',
+      name: f.q,
+      acceptedAnswer: { '@type': 'Answer', text: f.a },
+    })),
+  },
+  {
+    '@context': 'https://schema.org', '@type': 'Dataset',
+    name: 'Reachable Bitcoin nodes',
+    description: 'Number of Bitcoin nodes that accept incoming connections, by network (IPv4, IPv6, Tor, I2P, CJDNS, Yggdrasil), measured continuously by the Crawly crawler.',
+    url: new URL(path, Astro.site).toString(),
+    creator: { '@type': 'Organization', name: 'Crawly', url: new URL('/', Astro.site).toString() },
+    license: 'https://opensource.org/licenses/MIT',
+    isAccessibleForFree: true,
+    temporalCoverage: `${history[0]?.t?.slice(0, 10) ?? ''}/..`,
+    dateModified: snapshot.generated_at,
+    variableMeasured: 'Reachable Bitcoin nodes',
+    distribution: [{ '@type': 'DataDownload', encodingFormat: 'text/csv', contentUrl: new URL('/api/v2/export/nodes.csv', Astro.site).toString() }],
+  },
+];
+---
+
+<Base title="How many Bitcoin nodes are there? | Crawly" description={description} path={path} jsonLd={jsonLd}>
+  <h1>How many Bitcoin nodes are there?</h1>
+
+  <p class="lead">
+    <span class="num">{n(R)}</span> Bitcoin nodes were reachable on {asOf()}:{' '}
+    <span class="num">{n(publicIps)}</span> on public IP addresses and{' '}
+    <span class="num">{n(privateNets)}</span> on Tor, I2P and other private networks. That is out of the{' '}
+    <span class="num">{n(S.total_known)}</span> addresses Crawly has heard of — nodes that do not accept
+    incoming connections cannot be counted directly.
+  </p>
+
+  <section>
+    <h2>Reachable nodes over the last year</h2>
+    <Sparkline points={history} label="Reachable Bitcoin nodes, last year" />
+    {hi && lo ? (
+      <p class="muted">
+        Highest: <span class="num">{n(hi.v)}</span> on {asOf(hi.t)}. Lowest: <span class="num">{n(lo.v)}</span> on {asOf(lo.t)}.
+      </p>
+    ) : (
+      <p class="muted">No usable one-year history yet: –</p>
+    )}
+  </section>
+
+  <section>
+    <h2>Why different sites give different numbers</h2>
+    <p>
+      Every count of "Bitcoin nodes" uses a different definition, and the numbers differ for three reasons:
+    </p>
+    <ul class="reasons">
+      <li>
+        <strong>Only accepting nodes can be counted.</strong> A node that never accepts incoming connections is
+        invisible to a crawler. Crawly counts the <span class="num">{n(R)}</span> nodes that completed a handshake,
+        not every node running Bitcoin.
+      </li>
+      <li>
+        <strong>Heard of vs reachable.</strong> Crawly has heard of{' '}
+        <span class="num">{n(S.total_known)}</span> addresses, but only <span class="num">{n(R)}</span> of them were
+        reachable at measurement time. Addresses that stop responding, move behind NAT, or run only outbound are
+        part of that gap.
+      </li>
+      <li>
+        <strong>Measurement windows differ.</strong> Node counts change constantly — in the last 24 hours{' '}
+        <span class="num">{S.churn_24h ? n(S.churn_24h.joined) : '–'}</span> addresses joined and{' '}
+        <span class="num">{S.churn_24h ? n(S.churn_24h.left) : '–'}</span> left — so two snapshots taken a day apart
+        disagree. See <a href="/methodology">how Crawly measures</a> for the exact method and its limits.
+      </li>
+    </ul>
+  </section>
+
+  <section>
+    <h2>Frequently asked questions</h2>
+    {faq.map((f) => (
+      <div class="faq-item">
+        <h3>{f.q}</h3>
+        <p>{f.a}</p>
+      </div>
+    ))}
+  </section>
+</Base>
+
+<style is:global>
+  .lead { max-width: 640px; }
+  .reasons { margin: 12px 0 0; padding-left: 20px; max-width: 640px; display: flex; flex-direction: column; gap: 10px; }
+  .faq-item { max-width: 640px; margin-bottom: 20px; }
+  .faq-item h3 { margin: 0 0 4px; font-size: 17px; }
+  .faq-item p { margin: 0; }
+</style>
