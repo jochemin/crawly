@@ -69,7 +69,7 @@ const jsonLd = {
           ) : (
             countries.map((c, i) => (
               <tr hidden={i >= 20}>
-                <td>{countryName(c.country)}</td>
+                <td>{countrySlugs[c.country] ? <a href={`/nodes/${countrySlugs[c.country]}`}>{countryName(c.country)}</a> : countryName(c.country)}</td>
                 <td class="r num">{n(c.nodes)}</td>
                 <td class="r num">{pct(c.share)}</td>
               </tr>

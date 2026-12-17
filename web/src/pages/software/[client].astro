@@ -19,7 +19,7 @@ const versions = (SW.versions ?? []).filter((v) => v.client === Client).sort((a,
 const isCore = Client === 'Bitcoin Core';
 const coreMajors = isCore ? SW.core_majors ?? [] : [];
 
-const description = `${n(c.nodes)} reachable Bitcoin nodes run ${Client}, ${pct(c.share)} of the nodes Crawly could locate, as of ${asOf()}.`;
+const description = `${n(c.nodes)} reachable Bitcoin nodes run ${Client}, ${pct(c.share)} of all reachable nodes, as of ${asOf()}.`;
 
 const jsonLd = {
   '@context': 'https://schema.org',
@@ -42,7 +42,7 @@ const jsonLd = {
 
   <p class="lead">
     Crawly can reach <span class="num" id="node-count">{n(c.nodes)}</span> Bitcoin nodes running {Client},{' '}
-    <span class="num" id="share">{pct(c.share)}</span> of the nodes Crawly could locate, as of {asOf()}.{' '}
+    <span class="num" id="share">{pct(c.share)}</span> of all reachable nodes, as of {asOf()}.{' '}
     That ranks {Client} <span class="num">{rank > 0 ? n(rank) : '–'}</span> of <span class="num">{n(clients.length)}</span> clients.
   </p>
 
@@ -81,8 +81,7 @@ const jsonLd = {
       <h2>Major versions</h2>
       <p>
         Bitcoin Core <span class="num">{n(SW.core_latest_major)}</span> is the latest major version.{' '}
-        <span class="num" id="core-eol-nodes">{n(SW.core_eol_nodes)}</span> nodes{' '}
-        <span class="num" id="core-eol-share">{pct(SW.core_eol_share)}</span> run a major version without security patches.
+        <span class="num" id="core-eol-nodes">{n(SW.core_eol_nodes)}</span> nodes (<span class="num" id="core-eol-share">{pct(SW.core_eol_share)}</span> of all reachable nodes) run a major version that no longer receives security fixes.
       </p>
       <div class="table-wrap">
         <table>
@@ -90,7 +89,7 @@ const jsonLd = {
             <tr>
               <th scope="col">Major</th>
               <th scope="col" class="r">Nodes</th>
-              <th scope="col" class="r">Share</th>
+              <th scope="col" class="r">Share of Core</th>
             </tr>
           </thead>
           <tbody id="majors-body">
@@ -120,7 +119,7 @@ const jsonLd = {
   <nav class="clientnav" aria-label="Client pages">
     <a href="/software">All software</a>
     {clients
-      .filter((x) => x.client !== Client)
+      .filter((x) => x.client !== Client && x.nodes >= 20)
       .map((x) => (
         <a href={`/software/${slug(x.client)}`}>{x.client}</a>
       ))}
@@ -176,7 +175,7 @@ const jsonLd = {
     }
 
     if (data.core_majors && el('majors-body')) {
-      const majors = [...data.core_majors].sort((a, b) => b.nodes - a.nodes);
+      const majors = data.core_majors;
       if (majors.length) {
         el('majors-body').replaceChildren(
           ...majors.map((m) => {

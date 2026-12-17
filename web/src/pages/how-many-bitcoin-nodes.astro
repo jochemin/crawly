@@ -42,7 +42,7 @@ const faq = [
   {
     q: 'How many nodes run Bitcoin Core vs Bitcoin Knots?',
     a: core && knots
-      ? `Of the nodes Crawly could identify software on, ${n(core.nodes)} run Bitcoin Core (${pct(core.share)}) and ${n(knots.nodes)} run Bitcoin Knots (${pct(knots.share)}).`
+      ? `Of the ${n(R)} reachable nodes, ${n(core.nodes)} run Bitcoin Core (${pct(core.share)}) and ${n(knots.nodes)} run Bitcoin Knots (${pct(knots.share)}).`
       : `–`,
   },
 ];

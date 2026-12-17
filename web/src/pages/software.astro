@@ -43,7 +43,7 @@ const jsonLd = {
       ) : (
         clients.map((c, i) => (
           <li hidden={clients.length > 8 && i >= 8}>
-            <span class="bar-name">{c.client}</span>
+            <span class="bar-name">{clientSlugs[c.client] ? <a href={`/software/${clientSlugs[c.client]}`}>{c.client}</a> : c.client}</span>
             <span class="bar-track">
               <span class="bar-fill" style={`width: ${Math.max(0, Math.min(100, c.share ?? 0))}%`}></span>
             </span>
