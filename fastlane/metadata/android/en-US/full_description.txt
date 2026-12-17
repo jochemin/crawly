@@ -1,0 +1,15 @@
+Crawly maps the Bitcoin peer-to-peer network. It connects to Bitcoin nodes over IPv4, IPv6, Tor and I2P around the clock and shows what it finds.
+
+<b>What you can see</b>
+<ul>
+<li>How many nodes accept connections right now, by network, and how that changed over time.</li>
+<li>Which software they run, including Bitcoin Core versions that no longer get security fixes.</li>
+<li>How concentrated the network is by country and hosting provider.</li>
+<li>A live check for your own node: is it reachable from the internet?</li>
+<li>How Crawly measures, what it can't see and how the estimates work.</li>
+</ul>
+
+<b>Privacy</b>
+Crawly has no account, no ads, no analytics and no trackers, and it doesn't need Google Play Services. It only talks to the project's own server at crawly.watch, whose code is in the same repository. It never asks for a wallet, keys or seeds.
+
+The same data is on the website: https://crawly.watch

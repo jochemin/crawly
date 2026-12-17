@@ -90,3 +90,7 @@ venv/
 
 # Sensitive Scripts
 generate-aab.ps1
+
+# Proyecto nativo generado por expo prebuild (no se versiona)
+/mobile/android/
+!fastlane/**/*.txt

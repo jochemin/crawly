@@ -1,0 +1,1 @@
+Crawly 2.1: a redesigned app with light and dark themes. New Network, Software, Explore and Map tabs, history charts, a live check for your own node and a page on how Crawly measures the network.
