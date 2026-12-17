@@ -1,15 +1,26 @@
 ---
 // Portada: corte de la red. Arriba, nodos que se pueden situar (por país, 1 punto = 10 nodos);
 // línea de flotación con Crawly; abajo, nodos solo por Tor/I2P/CJDNS/Yggdrasil (sin ubicación posible).
+import { snapshot, n } from '../lib/snapshot.js';
+
+// Números iniciales desde el snapshot; el script del navegador los sobrescribe con datos en vivo.
+const S = snapshot.summary;
+const nets = S.networks || {};
+const hidden = ['onion', 'i2p', 'cjdns', 'yggdrasil'].reduce((a, k) => a + (nets[k] || 0), 0);
+const unlocated = Math.max((S.reachable ?? 0) - (snapshot.decentralization.geolocated ?? 0) - hidden, 0);
+const unlocatedText = unlocated > 0 ? `${n(unlocated)} more use a public address Crawly couldn't locate.` : '';
+const updated = S.updated_at
+  ? new Date(S.updated_at).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', timeZone: 'UTC' })
+  : '–';
 ---
 <section class="wl" data-waterline aria-labelledby="wl-title">
   <div class="wl-inner">
     <h1 id="wl-title" class="wl-title">
-      Right now <span class="wl-n" data-total>–</span> Bitcoin nodes accept connections from Crawly.
+      Right now <span class="wl-n" data-total>{n(S.reachable)}</span> Bitcoin nodes accept connections from Crawly.
     </h1>
     <div class="wl-map">
       <canvas data-map aria-hidden="true"></canvas>
-      <p class="wl-caption wl-seen"><span class="wl-n" data-located>–</span> of them can be placed on a map.</p>
+      <p class="wl-caption wl-seen"><span class="wl-n" data-located>{n(snapshot.decentralization.geolocated)}</span> of them can be placed on a map.</p>
     </div>
     <div class="wl-line" aria-hidden="true">
       <picture class="wl-crab">
@@ -18,11 +29,11 @@
       </picture>
     </div>
     <div class="wl-deep">
-      <p class="wl-caption wl-hidden"><span class="wl-n" data-hidden>–</span> can only be reached through Tor and I2P. Nobody can tell where they are.</p>
+      <p class="wl-caption wl-hidden"><span class="wl-n" data-hidden>{n(hidden)}</span> can only be reached through Tor and I2P. Nobody can tell where they are.</p>
       <canvas data-deep aria-hidden="true"></canvas>
     </div>
     <p class="wl-foot">
-      One dot is 10 nodes. <span data-unlocated></span> Updated <span data-updated>–</span>.
+      One dot is 10 nodes. <span data-unlocated>{unlocatedText}</span> Updated <span data-updated>{updated}</span>.
     </p>
   </div>
 </section>
