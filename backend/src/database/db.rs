@@ -2104,7 +2104,6 @@ impl Database {
                 "software": [],
                 "debug": {
                     "total_rows_in_table": total_count,
-                    "range": range,
                     "message": "No data found for the specified range"
                 }
             }));

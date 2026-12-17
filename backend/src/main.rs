@@ -484,6 +484,11 @@ async fn main() -> anyhow::Result<()> {
         .route("/api/v2/donate", get(donate::donate_api))
         .route("/api/v2/donate/qr.svg", get(donate::donate_qr_api))
         .route("/api/nodes/search", get(search_nodes_api))
+        // Ninguna petición HTTP puede ocupar una conexión de la BD más de 30 s.
+        .layer(tower_http::timeout::TimeoutLayer::with_status_code(
+            axum::http::StatusCode::REQUEST_TIMEOUT,
+            std::time::Duration::from_secs(30),
+        ))
         .layer(CorsLayer::permissive())
         .layer(axum::Extension(app_state))
         .layer(axum::Extension(stats_cache.clone()))
@@ -1568,7 +1573,8 @@ async fn get_recent_nodes_api(
     axum::Extension(db): axum::Extension<Arc<db::Database>>,
 ) -> Json<Vec<db::NodeInfo>> {
     let limit = params.limit.unwrap_or(20).clamp(1, 100);
-    let page = params.page.unwrap_or(1).max(1);
+    // Página acotada: evita desbordar el cálculo y los OFFSET enormes.
+    let page = params.page.unwrap_or(1).clamp(1, 1000);
     let offset = (page - 1) * limit;
 
     let nodes = db.get_recent_nodes(limit, offset).await.unwrap_or_default();
@@ -1971,10 +1977,31 @@ async fn get_history_v2_api(
 /// Escapa un campo CSV según la RFC 4180: los campos con comas, comillas o
 /// saltos de línea se entrecomillan y las comillas internas se duplican.
 fn escape_csv_field(field: &str) -> String {
+    // Un campo que empieza por = + - @ tabulador o retorno se interpretaría
+    // como fórmula al abrir el CSV en una hoja de cálculo: se antepone '.
+    let field = if field.starts_with(['=', '+', '-', '@', '\t', '\r']) {
+        format!("'{}", field)
+    } else {
+        field.to_string()
+    };
     if field.contains([',', '"', '\n', '\r']) {
         format!("\"{}\"", field.replace('"', "\"\""))
     } else {
-        field.to_string()
+        field
+    }
+}
+
+#[cfg(test)]
+mod csv_tests {
+    use super::escape_csv_field;
+
+    #[test]
+    fn csv_neutraliza_formulas() {
+        assert_eq!(escape_csv_field("/Satoshi:28.0.0/"), "/Satoshi:28.0.0/");
+        assert_eq!(escape_csv_field("=cmd|'/c calc'!A0"), "'=cmd|'/c calc'!A0");
+        assert_eq!(escape_csv_field("+1"), "'+1");
+        assert_eq!(escape_csv_field("@x,y"), "\"'@x,y\"");
+        assert_eq!(escape_csv_field("a\"b"), "\"a\"\"b\"");
     }
 }
 
@@ -2070,15 +2097,41 @@ async fn export_nodes_csv_api(
 /// Export JSON de los snapshots de red en /api/v2/export/snapshots.json:
 /// los mismos rangos que /api/v2/history (máximo 1 año) pero sin
 /// submuestrear, como `[{"t": .., "data": {..}}, ..]`.
+/// Caché del export de snapshots: 10 minutos por rango, y una sola
+/// reconstrucción a la vez (el rango de un año es la consulta más cara).
+static SNAPSHOTS_EXPORT_CACHE: std::sync::OnceLock<
+    tokio::sync::Mutex<std::collections::HashMap<String, (std::time::Instant, axum::body::Bytes)>>,
+> = std::sync::OnceLock::new();
+const SNAPSHOTS_EXPORT_TTL: std::time::Duration = std::time::Duration::from_secs(600);
+
 async fn export_snapshots_json_api(
     Query(params): Query<ExportSnapshotsParams>,
     axum::Extension(db): axum::Extension<Arc<db::Database>>,
-) -> impl axum::response::IntoResponse {
+) -> axum::response::Response {
+    use axum::response::IntoResponse;
+
     let requested = params.range.as_deref().unwrap_or("30d");
     let range = match requested {
         "24h" | "7d" | "30d" | "90d" | "1y" => requested.to_string(),
         _ => "30d".to_string(),
     };
+
+    let json_response = |body: axum::body::Bytes| {
+        (
+            [(axum::http::header::CONTENT_TYPE, "application/json")],
+            body,
+        )
+            .into_response()
+    };
+
+    let cache = SNAPSHOTS_EXPORT_CACHE
+        .get_or_init(|| tokio::sync::Mutex::new(std::collections::HashMap::new()));
+    let mut cache = cache.lock().await;
+    if let Some((built, body)) = cache.get(&range) {
+        if built.elapsed() < SNAPSHOTS_EXPORT_TTL {
+            return json_response(body.clone());
+        }
+    }
 
     let now = chrono::Utc::now();
     let since = match range.as_str() {
@@ -2096,7 +2149,7 @@ async fn export_snapshots_json_api(
                 "Fallo al obtener los snapshots para el export JSON: {:?}",
                 e
             );
-            return Json(json!([]));
+            return Json(json!([])).into_response();
         }
     };
 
@@ -2105,7 +2158,15 @@ async fn export_snapshots_json_api(
         .map(|(time, data)| json!({ "t": time.to_rfc3339(), "data": data }))
         .collect();
 
-    Json(serde_json::Value::Array(points))
+    let body = match serde_json::to_vec(&points) {
+        Ok(v) => axum::body::Bytes::from(v),
+        Err(e) => {
+            tracing::error!("Fallo al serializar el export de snapshots: {:?}", e);
+            return Json(json!([])).into_response();
+        }
+    };
+    cache.insert(range, (std::time::Instant::now(), body.clone()));
+    json_response(body)
 }
 
 #[derive(Deserialize)]

@@ -275,7 +275,10 @@ where
 
         match reply.payload() {
             message::NetworkMessage::Version(x) => {
-                let soft = &x.user_agent;
+                // Bitcoin Core limita el user agent a 256 caracteres; se recorta igual
+                // para que un nodo no pueda guardar cadenas enormes en la BD.
+                let soft_recortado: String = x.user_agent.chars().take(256).collect();
+                let soft = &soft_recortado;
                 let services = &x.services.to_string();
                 let protocol_version = x.version as i32;
                 let start_height = x.start_height;
@@ -400,7 +403,12 @@ where
             message::NetworkMessage::AddrV2(ref addrv2_messages) => {
                 tracing::debug!(target: "p2p", "Recibido AddrV2 ({} nodos) de {}", addrv2_messages.len(), address_str);
 
-                let messages_to_process: Vec<_> = addrv2_messages.iter().cloned().collect();
+                // Mismo tope que `addr`: no se clonan más de 1000 entradas por mensaje.
+                const MAX_ADDRV2_ENTRIES: usize = 1000;
+                if addrv2_messages.len() > MAX_ADDRV2_ENTRIES {
+                    tracing::warn!(target: "p2p", "El mensaje AddrV2 de {} contiene {} entradas (máximo permitido: {}); se ignoran {}.", address_str, addrv2_messages.len(), MAX_ADDRV2_ENTRIES, addrv2_messages.len() - MAX_ADDRV2_ENTRIES);
+                }
+                let messages_to_process: Vec<_> = addrv2_messages.iter().take(MAX_ADDRV2_ENTRIES).cloned().collect();
 
                 let mut nodes_to_insert: HashMap<String, crate::db::DiscoveredNode> =
                     HashMap::with_capacity(messages_to_process.len());

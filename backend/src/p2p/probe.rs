@@ -314,6 +314,11 @@ impl RateLimiter {
                 now.duration_since(*start)
                     .map_or(true, |age| age < self.window)
             });
+            // Si sigue llena, no se admiten clientes nuevos: la tabla no
+            // puede crecer sin límite con IPs distintas.
+            if entries.len() >= MAX_TRACKED_CLIENTS && !entries.contains_key(&ip) {
+                return false;
+            }
         }
 
         match entries.entry(ip) {
@@ -530,7 +535,7 @@ mod tests {
         // Se llena la tabla con otros clientes después de la ventana: la
         // entrada de `client` se poda y este puede comprobarse de nuevo.
         let later = base + Duration::from_secs(7200);
-        for i in 0..MAX_TRACKED_CLIENTS {
+        for i in 0..MAX_TRACKED_CLIENTS - 1 {
             let octets = [
                 ((i >> 24) & 0xFF) as u8,
                 ((i >> 16) & 0xFF) as u8,
@@ -541,5 +546,20 @@ mod tests {
         }
 
         assert!(limiter.allow(client, later));
+    }
+
+    #[test]
+    fn rate_limiter_no_crece_por_encima_del_tope() {
+        let limiter = RateLimiter::new(20, Duration::from_secs(3600));
+        let base = base_time();
+        for i in 0..MAX_TRACKED_CLIENTS {
+            let octets = [10, ((i >> 16) & 0xFF) as u8, ((i >> 8) & 0xFF) as u8, (i & 0xFF) as u8];
+            assert!(limiter.allow(IpAddr::V4(Ipv4Addr::from(octets)), base));
+        }
+        // Tabla llena con entradas vigentes: un cliente nuevo se rechaza...
+        assert!(!limiter.allow(ip(250), base));
+        // ...pero uno ya registrado sigue contando con normalidad.
+        assert!(limiter.allow(IpAddr::V4(Ipv4Addr::new(10, 0, 0, 1)), base));
+        assert!(limiter.entries.lock().unwrap().len() <= MAX_TRACKED_CLIENTS);
     }
 }
