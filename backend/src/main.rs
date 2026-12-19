@@ -30,6 +30,8 @@ pub mod p2p;
 pub mod probe;
 #[path = "p2p/inbound.rs"]
 pub mod inbound;
+#[path = "p2p/watch.rs"]
+pub mod watch;
 pub mod donate;
 use crate::db::NodeToScan;
 
