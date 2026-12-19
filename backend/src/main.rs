@@ -33,6 +33,7 @@ pub mod inbound;
 #[path = "p2p/watch.rs"]
 pub mod watch;
 pub mod donate;
+pub mod blocks;
 use crate::db::NodeToScan;
 
 #[derive(Serialize)]
@@ -475,6 +476,8 @@ async fn main() -> anyhow::Result<()> {
         .route("/api/v2/summary", get(get_summary_v2_api))
         .route("/api/v2/nonlistening", get(get_nonlistening_v2_api))
         .route("/api/v2/events/stats", get(get_events_stats_v2_api))
+        .route("/api/v2/blocks", get(blocks::blocks_api))
+        .route("/api/v2/propagation", get(blocks::propagation_api))
         .route("/api/v2/node/{address}", get(find_node_v2_api))
         .route("/api/v2/history", get(get_history_v2_api))
         .route("/api/v2/export/nodes.csv", get(export_nodes_csv_api))
