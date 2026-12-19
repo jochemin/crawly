@@ -629,6 +629,12 @@ async fn run_db_cleanup_task(db: db::Database, mut shutdown_rx: broadcast::Recei
                         e
                     );
                 }
+                if let Err(e) = db.clean_block_announcements().await {
+                    tracing::error!(
+                        "[Mantenimiento] Fallo al limpiar block_announcements: {}",
+                        e
+                    );
+                }
             }
             _ = shutdown_rx.recv() => {
                 tracing::info!("[Mantenimiento] Tarea de limpieza terminando...");
