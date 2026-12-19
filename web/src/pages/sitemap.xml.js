@@ -1,7 +1,7 @@
 // Static sitemap of the public pages, with absolute URLs from the configured site.
 import { snapshot, countryName, slug, pageCountries } from '../lib/snapshot.js';
 
-const STATIC_PAGES = ['/', '/nodes', '/software', '/decentralization', '/how-many-bitcoin-nodes', '/check', '/methodology', '/donate', '/app'];
+const STATIC_PAGES = ['/', '/nodes', '/software', '/decentralization', '/how-many-bitcoin-nodes', '/blocks', '/check', '/methodology', '/donate', '/app'];
 
 export function GET({ site }) {
   const base = site ? site.origin : 'https://example.invalid';
