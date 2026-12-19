@@ -36,6 +36,14 @@ fn clamp(v: Option<i64>, default: i64, min: i64, max: i64) -> i64 {
     v.unwrap_or(default).clamp(min, max)
 }
 
+fn snap_days(d: i64) -> i64 {
+    match d {
+        ..=1 => 1,
+        2..=7 => 7,
+        _ => 30,
+    }
+}
+
 #[derive(Deserialize)]
 pub struct BlocksParams {
     limit: Option<i64>,
@@ -185,12 +193,13 @@ pub async fn blocks_api(
     }
 }
 
-/// GET /api/v2/propagation?days=N (7 por defecto, 1..30).
+/// GET /api/v2/propagation?days=N (7 por defecto; se redondea a 1, 7 o 30).
 pub async fn propagation_api(
     Query(params): Query<PropagationParams>,
     axum::Extension(db): axum::Extension<Arc<Database>>,
 ) -> Json<Value> {
-    let days = clamp(params.days, 7, 1, 30);
+    // Solo 1, 7 o 30 días: limita las variantes caras en caché.
+    let days = snap_days(clamp(params.days, 7, 1, 30));
     let key = format!("propagation:{}", days);
     if let Some(v) = cached(&key) {
         return Json(v);
@@ -220,6 +229,15 @@ mod tests {
         assert_eq!(clamp(Some(0), 20, 1, 100), 1);
         assert_eq!(clamp(Some(500), 20, 1, 100), 100);
         assert_eq!(clamp(Some(-3), 7, 1, 30), 1);
+    }
+
+    #[test]
+    fn periodos_de_propagacion() {
+        assert_eq!(snap_days(1), 1);
+        assert_eq!(snap_days(3), 7);
+        assert_eq!(snap_days(7), 7);
+        assert_eq!(snap_days(8), 30);
+        assert_eq!(snap_days(30), 30);
     }
 
     #[test]
