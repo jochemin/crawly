@@ -210,6 +210,181 @@ fn block_hashes_from(msg: &NetworkMessage) -> Vec<String> {
     }
 }
 
+// ---------------------------------------------------------------------------
+// Gestor: mantiene N conexiones de vigilancia y guarda los anuncios.
+// ---------------------------------------------------------------------------
+
+use std::collections::{HashMap, VecDeque};
+use std::convert::TryFrom;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+
+const REFILL_EVERY: Duration = Duration::from_secs(5 * 60);
+const FAILED_BACKOFF: Duration = Duration::from_secs(60 * 60);
+const DEDUP_WINDOW: Duration = Duration::from_secs(2 * 60 * 60);
+const FLUSH_EVERY: Duration = Duration::from_secs(5);
+const FLUSH_ROWS: usize = 500;
+const MAX_BUFFER: usize = 20_000;
+
+/// Reparto por red: 60 % IPv4, 20 % IPv6, 20 % Tor (redondeo hacia abajo; el resto a IPv4).
+fn split_targets(total: usize) -> [(&'static str, usize); 3] {
+    let v6 = total * 20 / 100;
+    let onion = total * 20 / 100;
+    [("ipv4", total - v6 - onion), ("ipv6", v6), ("onionv3", onion)]
+}
+
+fn peer_key(t: &WatchTarget) -> String {
+    if t.network == "ipv6" {
+        format!("[{}]:{}", t.address, t.port)
+    } else {
+        format!("{}:{}", t.address, t.port)
+    }
+}
+
+/// Tarea de fondo (CRAWLY_WATCH_PEERS). Con total 0 no hace nada.
+pub async fn run_watch_task(db: crate::db::Database, total: usize) {
+    if total == 0 {
+        return;
+    }
+    let targets = split_targets(total);
+    tracing::info!("[Vigilancia] {} conexiones de vigilancia de bloques: {:?}", total, targets);
+
+    // "dirección:puerto" -> red, de las conexiones abiertas.
+    let open: Arc<Mutex<HashMap<String, &'static str>>> = Arc::new(Mutex::new(HashMap::new()));
+    let failed: Arc<Mutex<HashMap<String, Instant>>> = Arc::new(Mutex::new(HashMap::new()));
+    let (tx, rx) = tokio::sync::mpsc::channel::<SeenBlock>(10_000);
+    let stored = Arc::new(AtomicU64::new(0));
+
+    tokio::spawn(collect(db.clone(), rx, stored.clone()));
+
+    let mut refill = tokio::time::interval(REFILL_EVERY);
+    let hour = Duration::from_secs(3600);
+    let mut report = tokio::time::interval_at(Instant::now() + hour, hour);
+    loop {
+        tokio::select! {
+            _ = refill.tick() => {
+                failed.lock().unwrap().retain(|_, t| t.elapsed() < FAILED_BACKOFF);
+                for (network, target) in targets {
+                    let have = open.lock().unwrap().values().filter(|n| **n == network).count();
+                    if have >= target {
+                        continue;
+                    }
+                    let missing = target - have;
+                    let candidates = match db.select_watch_peers(network, (missing * 2) as i64).await {
+                        Ok(c) => c,
+                        Err(e) => {
+                            tracing::warn!("[Vigilancia] No se pudieron elegir pares {}: {:#}", network, e);
+                            continue;
+                        }
+                    };
+                    let mut started = 0;
+                    for (address, port, _soft) in candidates {
+                        if started >= missing {
+                            break;
+                        }
+                        let Ok(port) = u16::try_from(port) else { continue };
+                        let wt = WatchTarget { address, port, network: network.to_string() };
+                        let key = peer_key(&wt);
+                        {
+                            let mut o = open.lock().unwrap();
+                            if o.contains_key(&key) || failed.lock().unwrap().contains_key(&key) {
+                                continue;
+                            }
+                            o.insert(key.clone(), network);
+                        }
+                        started += 1;
+                        let (open, failed, tx) = (open.clone(), failed.clone(), tx.clone());
+                        tokio::spawn(async move {
+                            let res = watch_peer(wt, tx).await;
+                            open.lock().unwrap().remove(&key);
+                            if let Err(e) = res {
+                                tracing::debug!(target: "p2p", "[Vigilancia] {} terminó: {:#}", key, e);
+                                failed.lock().unwrap().insert(key, Instant::now());
+                            }
+                        });
+                    }
+                }
+            }
+            _ = report.tick() => {
+                let (v4, v6, onion) = {
+                    let o = open.lock().unwrap();
+                    let c = |n: &str| o.values().filter(|v| **v == n).count();
+                    (c("ipv4"), c("ipv6"), c("onionv3"))
+                };
+                tracing::info!(
+                    "[Vigilancia] Abiertas: ipv4={}, ipv6={}, onionv3={}; anuncios guardados en la última hora: {}",
+                    v4, v6, onion, stored.swap(0, Ordering::Relaxed)
+                );
+            }
+        }
+    }
+}
+
+/// Recoge lo que ven las conexiones, quita repetidos (hash, par) de las últimas
+/// 2 h y guarda por lotes cada 5 s o cada 500 filas. Si la BD falla, conserva el
+/// búfer (máx. 20 000 filas, descartando las más antiguas) y reintenta.
+async fn collect(
+    db: crate::db::Database,
+    mut rx: tokio::sync::mpsc::Receiver<SeenBlock>,
+    stored: Arc<AtomicU64>,
+) {
+    let vantage = crate::inbound::vantage().to_string();
+    let mut seen: HashMap<(String, String), Instant> = HashMap::new();
+    let mut buffer: VecDeque<crate::db::BlockAnnouncement> = VecDeque::new();
+    let mut flush = tokio::time::interval(FLUSH_EVERY);
+    let mut prune = tokio::time::interval(Duration::from_secs(600));
+    loop {
+        tokio::select! {
+            msg = rx.recv() => {
+                let Some(s) = msg else { break };
+                let k = (s.block_hash.clone(), s.peer.clone());
+                if seen.contains_key(&k) {
+                    continue;
+                }
+                seen.insert(k, Instant::now());
+                buffer.push_back(crate::db::BlockAnnouncement {
+                    block_hash: s.block_hash,
+                    vantage: vantage.clone(),
+                    peer: s.peer,
+                    network: s.network,
+                    software: s.software,
+                    announced_at: s.at,
+                });
+                while buffer.len() > MAX_BUFFER {
+                    buffer.pop_front();
+                }
+                if buffer.len() >= FLUSH_ROWS {
+                    store(&db, &mut buffer, &stored).await;
+                }
+            }
+            _ = flush.tick() => store(&db, &mut buffer, &stored).await,
+            _ = prune.tick() => seen.retain(|_, t| t.elapsed() < DEDUP_WINDOW),
+        }
+    }
+}
+
+async fn store(
+    db: &crate::db::Database,
+    buffer: &mut VecDeque<crate::db::BlockAnnouncement>,
+    stored: &AtomicU64,
+) {
+    if buffer.is_empty() {
+        return;
+    }
+    let rows: Vec<_> = buffer.make_contiguous().to_vec();
+    match db.insert_block_announcements(&rows).await {
+        Ok(n) => {
+            buffer.clear();
+            stored.fetch_add(n, Ordering::Relaxed);
+        }
+        Err(e) => tracing::warn!(
+            "[Vigilancia] No se pudieron guardar {} anuncios (se reintentará): {:#}",
+            rows.len(),
+            e
+        ),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -243,5 +418,12 @@ mod tests {
     #[test]
     fn ping_no_da_nada() {
         assert!(block_hashes_from(&NetworkMessage::Ping(7)).is_empty());
+    }
+
+    #[test]
+    fn reparto_por_red() {
+        assert_eq!(split_targets(100), [("ipv4", 60), ("ipv6", 20), ("onionv3", 20)]);
+        assert_eq!(split_targets(7), [("ipv4", 5), ("ipv6", 1), ("onionv3", 1)]);
+        assert_eq!(split_targets(0), [("ipv4", 0), ("ipv6", 0), ("onionv3", 0)]);
     }
 }

@@ -578,6 +578,7 @@ async fn main() -> anyhow::Result<()> {
         asn_reader.clone(),
     ));
     tokio::spawn(run_inbound_flush_task((*db).clone()));
+    tokio::spawn(crate::watch::run_watch_task((*db).clone(), watch_peers_from_env()));
 
     // Rotación de la dirección de donación cuando recibe fondos
     // (solo si la clave de la cuenta está configurada).
@@ -1106,6 +1107,9 @@ async fn run_listener_mode(db: Arc<crate::db::Database>) -> anyhow::Result<()> {
         run_inbound_flush_task(crate::db::Database(db_clone_flush.0.clone())).await;
     });
 
+    // Vigilancia de bloques (propagación) también desde este punto de vista.
+    tokio::spawn(crate::watch::run_watch_task(crate::db::Database(db.0.clone()), watch_peers_from_env()));
+
     match tokio::signal::ctrl_c().await {
         Ok(()) => tracing::info!("Recibida señal de terminación (Ctrl+C)"),
         Err(err) => tracing::error!("Error escuchando señal de terminación: {}", err),
@@ -1164,6 +1168,18 @@ async fn run_announcer_task(db: db::Database) {
 
 /// Reintenta cada 60 s los registros de pares entrantes que quedaron
 /// pendientes en la cola de inbound.rs (la BBDD falló al registrarlos).
+/// CRAWLY_WATCH_PEERS: nº de conexiones de vigilancia de bloques (0 = desactivado).
+fn watch_peers_from_env() -> usize {
+    match env::var("CRAWLY_WATCH_PEERS") {
+        Err(_) => 0,
+        Ok(v) if v.trim().is_empty() => 0,
+        Ok(v) => v.trim().parse().unwrap_or_else(|_| {
+            tracing::warn!("CRAWLY_WATCH_PEERS no válido ({:?}): vigilancia de bloques desactivada", v);
+            0
+        }),
+    }
+}
+
 async fn run_inbound_flush_task(db: db::Database) {
     let mut interval = tokio::time::interval(Duration::from_secs(60));
     loop {

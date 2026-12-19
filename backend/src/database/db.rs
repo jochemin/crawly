@@ -644,6 +644,7 @@ impl Database {
             FROM bnetwork
             WHERE type = $1
               AND incoming = TRUE
+              AND port IS NOT NULL
               AND consecutive_failures = 0
               AND scanned > NOW() - INTERVAL '6 hours'
             ORDER BY random()
