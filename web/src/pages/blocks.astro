@@ -26,6 +26,35 @@ const description =
     sees, and Crawly never downloads the blocks. More detail in <a href="/methodology">How we measure</a>.
   </p>
 
+  <section aria-labelledby="spread-title">
+    <h2 id="spread-title">How fast blocks spread</h2>
+
+    <div class="switch" role="group" aria-label="Time range">
+      <button type="button" data-days="1" aria-pressed="false">24 h</button>
+      <button type="button" data-days="7" aria-pressed="true">7 days</button>
+      <button type="button" data-days="30" aria-pressed="false">30 days</button>
+    </div>
+
+    <p class="legend muted">
+      Solid: half of the nodes. Light: 90 % of the nodes. Time since the first node announced the block.
+    </p>
+
+    <p id="spread-error" class="error" role="alert" hidden>Couldn't reach the Crawly server. Reload to retry.</p>
+
+    <div class="spread-group">
+      <h3>By network</h3>
+      <div id="spread-network"><p class="spread-empty muted">–</p></div>
+    </div>
+    <div class="spread-group">
+      <h3>By software</h3>
+      <div id="spread-software"><p class="spread-empty muted">–</p></div>
+    </div>
+    <div class="spread-group">
+      <h3>By measuring server</h3>
+      <div id="spread-vantage"><p class="spread-empty muted">–</p></div>
+    </div>
+  </section>
+
   <section>
     <h2>Latest blocks</h2>
     <div class="table-wrap">
@@ -61,6 +90,36 @@ const description =
   }
 
   .about { margin: 0 0 4px; max-width: 640px; }
+
+  .switch { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 12px; }
+  .switch button {
+    font: inherit; font-size: 14px; font-weight: 500; color: var(--ink);
+    background: var(--surface); border: 1px solid var(--line); border-radius: 999px;
+    padding: 9px 16px; min-height: 44px; cursor: pointer;
+  }
+  .switch button[aria-pressed='true'] {
+    background: var(--signal); border-color: var(--signal); color: var(--on-signal); font-weight: 600;
+  }
+  .switch button:focus-visible { outline: 2px solid var(--signal); outline-offset: 2px; }
+
+  .legend { font-size: 13px; margin: 0 0 20px; max-width: 72ch; }
+
+  .spread-group { margin: 0 0 24px; }
+  .spread-empty { margin: 8px 0; font-size: 14px; }
+  .spread-row {
+    display: flex; flex-wrap: wrap; align-items: center; column-gap: 10px; row-gap: 2px;
+    padding: 7px 0; border-bottom: 1px solid var(--line);
+  }
+  .spread-group .spread-row:last-child { border-bottom: none; }
+  .spread-label { flex: 0 0 110px; font-size: 14px; font-weight: 500; }
+  .spread-bar {
+    position: relative; flex: 1 1 120px; height: 10px;
+    background: var(--line); border-radius: 5px; overflow: hidden;
+  }
+  .spread-solid, .spread-light { position: absolute; top: 0; bottom: 0; }
+  .spread-light { opacity: 0.45; }
+  .spread-values { font-size: 13px; white-space: nowrap; }
+  .spread-count { font-size: 12px; white-space: nowrap; }
 
   .table-wrap {
     background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-list);
@@ -116,6 +175,124 @@ const description =
   const seconds = (ms) => (ms == null ? '–' : (ms / 1000).toFixed(1));
   const secondsCell = (ms) => (ms == null ? '–' : `${(ms / 1000).toFixed(1)} s`);
 
+  const NETWORK_LABELS = { ipv4: 'IPv4', ipv6: 'IPv6', onionv3: 'Tor' };
+  const VANTAGE_LABELS = { main: 'Toronto (with Tor)', crawlyback: 'Second server' };
+
+  function spreadEmpty(text) {
+    for (const id of ['spread-network', 'spread-software', 'spread-vantage']) {
+      const box = el(id);
+      box.textContent = '';
+      const p = document.createElement('p');
+      p.className = 'spread-empty muted';
+      p.textContent = text;
+      box.appendChild(p);
+    }
+  }
+
+  function spreadGroup(id, rows, labelOf, colorOf) {
+    const box = el(id);
+    box.textContent = '';
+    const list = Array.isArray(rows) ? rows : [];
+    let max = 0;
+    for (const r of list) if (Number.isFinite(r.p90_ms) && r.p90_ms > max) max = r.p90_ms;
+    if (!list.length || max <= 0) {
+      const p = document.createElement('p');
+      p.className = 'spread-empty muted';
+      p.textContent = 'Not enough measurements yet.';
+      box.appendChild(p);
+      return;
+    }
+    const frag = document.createDocumentFragment();
+    for (const r of list) {
+      const label = labelOf(r);
+      const color = colorOf(r);
+      const p50 = Number.isFinite(r.p50_ms) ? r.p50_ms : null;
+      const p90 = Number.isFinite(r.p90_ms) ? r.p90_ms : null;
+      const t50 = secondsCell(p50);
+      const t90 = secondsCell(p90);
+
+      const row = document.createElement('div');
+      row.className = 'spread-row';
+
+      const lab = document.createElement('span');
+      lab.className = 'spread-label';
+      lab.textContent = label;
+
+      const bar = document.createElement('div');
+      bar.className = 'spread-bar';
+      bar.setAttribute('role', 'img');
+      bar.setAttribute(
+        'aria-label',
+        `${label}: ${t50} for half of the nodes, ${t90} for 90 % of the nodes.`
+      );
+      const p50pct = p50 == null ? 0 : Math.min(100, (p50 / max) * 100);
+      const p90pct = p90 == null ? 0 : Math.min(100, (p90 / max) * 100);
+      const solid = document.createElement('span');
+      solid.className = 'spread-solid';
+      solid.style.width = `${p50pct}%`;
+      solid.style.background = color;
+      const light = document.createElement('span');
+      light.className = 'spread-light';
+      light.style.left = `${p50pct}%`;
+      light.style.width = `${Math.max(0, p90pct - p50pct)}%`;
+      light.style.background = color;
+      bar.append(solid, light);
+
+      const vals = document.createElement('span');
+      vals.className = 'spread-values num';
+      vals.textContent = `${t50} / ${t90}`;
+
+      const count = document.createElement('span');
+      count.className = 'spread-count muted';
+      count.textContent =
+        r.announcements == null ? '–' : `${formatNumber(r.announcements)} announcements`;
+
+      row.append(lab, bar, vals, count);
+      frag.appendChild(row);
+    }
+    box.appendChild(frag);
+  }
+
+  function renderSpread(prop) {
+    const p = prop || {};
+    spreadGroup(
+      'spread-network',
+      p.by_network,
+      (r) => NETWORK_LABELS[r.network] ?? r.network,
+      (r) => (r.network === 'onionv3' ? 'var(--net-onion)' : 'var(--signal)')
+    );
+    spreadGroup(
+      'spread-software',
+      p.by_software,
+      (r) => r.software ?? 'Other',
+      (r) => (r.software === 'Bitcoin Knots' ? 'var(--net-ipv6)' : 'var(--signal)')
+    );
+    spreadGroup(
+      'spread-vantage',
+      p.by_vantage,
+      (r) => VANTAGE_LABELS[r.vantage] ?? r.vantage,
+      () => 'var(--signal)'
+    );
+  }
+
+  const switchButtons = Array.from(document.querySelectorAll('.switch button'));
+  let spreadDays = 7;
+  for (const btn of switchButtons) {
+    btn.addEventListener('click', async () => {
+      const days = Number(btn.dataset.days);
+      if (days === spreadDays) return;
+      spreadDays = days;
+      for (const b of switchButtons) b.setAttribute('aria-pressed', String(b === btn));
+      try {
+        renderSpread(await api(`/api/v2/propagation?days=${days}`));
+        el('spread-error').hidden = true;
+      } catch {
+        spreadEmpty('–');
+        el('spread-error').hidden = false;
+      }
+    });
+  }
+
   function cell(text, numeric, title) {
     const td = document.createElement('td');
     if (numeric) td.className = 'r num';
@@ -165,6 +342,8 @@ const description =
       el('p90').textContent = seconds(prop.p90_ms);
       el('nblocks').textContent = formatNumber(prop.blocks);
     }
+
+    renderSpread(prop);
 
     const tbody = el('blocks-body');
     tbody.textContent = '';
