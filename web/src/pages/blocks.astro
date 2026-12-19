@@ -1,0 +1,188 @@
+---
+import Base from '../layouts/Base.astro';
+
+const title = 'Bitcoin block propagation and latest blocks | Crawly';
+const description =
+  'How fast new Bitcoin blocks reach the nodes Crawly watches, plus the latest blocks with their fees and miners.';
+---
+
+<Base title={title} description={description}>
+  <section class="band bl" aria-labelledby="bl-title">
+    <div class="band-inner">
+      <h1 id="bl-title" class="band-title">
+        New blocks reach half of the nodes Crawly watches in <span id="p50">–</span> seconds
+      </h1>
+      <p class="band-foot" id="bl-sub">
+        and 90 % of them in <span id="p90">–</span> s, over the last 7 days (<span id="nblocks">–</span> blocks).
+      </p>
+    </div>
+  </section>
+
+  <div id="error" class="error" role="alert" hidden>Couldn't reach the Crawly server. Reload to retry.</div>
+
+  <p class="about">
+    Crawly keeps long-lived connections to listening Bitcoin nodes from two servers and records
+    when each node announces a new block. The delay is counted from the first announcement Crawly
+    sees, and Crawly never downloads the blocks. More detail in <a href="/methodology">How we measure</a>.
+  </p>
+
+  <section>
+    <h2>Latest blocks</h2>
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th scope="col" class="r">Height</th>
+            <th scope="col">Mined</th>
+            <th scope="col">Miner</th>
+            <th scope="col" class="r">Transactions</th>
+            <th scope="col" class="r">Fees</th>
+            <th scope="col" class="r">Median fee</th>
+            <th scope="col" class="r">Size</th>
+            <th scope="col" class="r">Half of nodes</th>
+            <th scope="col" class="r">90 % of nodes</th>
+            <th scope="col" class="r">Nodes</th>
+          </tr>
+        </thead>
+        <tbody id="blocks-body">
+          <tr><td colspan="10" class="muted">No data yet.</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+</Base>
+
+<style is:global>
+  .bl .band-title { max-width: 26ch; }
+
+  .error {
+    background: var(--surface); border: 1px solid var(--down); color: var(--down);
+    border-radius: var(--radius-list); padding: 12px 16px; margin-bottom: 20px; font-weight: 500;
+  }
+
+  .about { margin: 0 0 4px; max-width: 640px; }
+
+  .table-wrap {
+    background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-list);
+    overflow: clip;
+  }
+  @media (max-width: 640px) {
+    .table-wrap { overflow-x: auto; }
+  }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  th, td { text-align: left; padding: 7px 8px; border-bottom: 1px solid var(--line); }
+  thead th {
+    position: sticky; top: 0; z-index: 1; background: var(--surface);
+    font-size: 12px; font-weight: 600; color: var(--ink2);
+  }
+  tbody tr:last-child td { border-bottom: none; }
+  th.r, td.r { text-align: right; }
+  td.r { font-family: 'Barlow Semi Condensed', Barlow, sans-serif; font-weight: 600; font-variant-numeric: tabular-nums; }
+</style>
+
+<script>
+  import { api, formatNumber } from '../lib/api.js';
+
+  const el = (id) => document.getElementById(id);
+
+  const rtf = new Intl.RelativeTimeFormat('en', { numeric: 'auto', style: 'narrow' });
+
+  const REL_UNITS = [
+    [31536000, 'year'],
+    [2592000, 'month'],
+    [86400, 'day'],
+    [3600, 'hour'],
+    [60, 'minute'],
+    [1, 'second'],
+  ];
+
+  function relativeTime(iso) {
+    const dt = new Date(iso);
+    if (Number.isNaN(dt.getTime())) return '–';
+    const diff = (dt.getTime() - Date.now()) / 1000;
+    const abs = Math.abs(diff);
+    for (const [size, unit] of REL_UNITS) {
+      if (abs >= size) return rtf.format(Math.round(diff / size), unit);
+    }
+    return 'now';
+  }
+
+  function utcTitle(iso) {
+    const dt = new Date(iso);
+    if (Number.isNaN(dt.getTime())) return '';
+    return `${dt.toISOString().slice(0, 19).replace('T', ' ')} UTC`;
+  }
+
+  const seconds = (ms) => (ms == null ? '–' : (ms / 1000).toFixed(1));
+  const secondsCell = (ms) => (ms == null ? '–' : `${(ms / 1000).toFixed(1)} s`);
+
+  function cell(text, numeric, title) {
+    const td = document.createElement('td');
+    if (numeric) td.className = 'r num';
+    if (title) td.title = title;
+    td.textContent = text;
+    return td;
+  }
+
+  function blockRow(b) {
+    const tr = document.createElement('tr');
+
+    const height = document.createElement('td');
+    height.className = 'r num';
+    const link = document.createElement('a');
+    link.href = `https://mempool.space/block/${b.hash}`;
+    link.rel = 'noopener';
+    link.textContent = formatNumber(b.height);
+    height.appendChild(link);
+    tr.appendChild(height);
+
+    tr.appendChild(cell(relativeTime(b.time), false, utcTitle(b.time)));
+    tr.appendChild(cell(b.miner ?? 'Unknown'));
+    tr.appendChild(cell(formatNumber(b.tx_count), true));
+    tr.appendChild(cell(b.total_fee_sat == null ? '–' : `${(b.total_fee_sat / 1e8).toFixed(3)} BTC`, true));
+    tr.appendChild(cell(b.feerate?.p50 == null ? '–' : `${formatNumber(b.feerate.p50)} sat/vB`, true));
+    tr.appendChild(cell(b.size == null ? '–' : `${(b.size / 1e6).toFixed(2)} MB`, true));
+
+    const p = b.propagation;
+    tr.appendChild(cell(p ? secondsCell(p.p50_ms) : '–', true));
+    tr.appendChild(cell(p ? secondsCell(p.p90_ms) : '–', true));
+    tr.appendChild(cell(p ? formatNumber(p.peers) : '–', true));
+
+    return tr;
+  }
+
+  async function load() {
+    const [prop, blocks] = await Promise.all([
+      api('/api/v2/propagation?days=7'),
+      api('/api/v2/blocks?limit=20'),
+    ]);
+
+    if (!prop || !prop.blocks) {
+      el('bl-title').textContent = 'Not enough measurements yet.';
+      el('bl-sub').hidden = true;
+    } else {
+      el('p50').textContent = seconds(prop.p50_ms);
+      el('p90').textContent = seconds(prop.p90_ms);
+      el('nblocks').textContent = formatNumber(prop.blocks);
+    }
+
+    const tbody = el('blocks-body');
+    tbody.textContent = '';
+    const list = Array.isArray(blocks) ? blocks : [];
+    if (!list.length) {
+      const tr = document.createElement('tr');
+      const td = document.createElement('td');
+      td.colSpan = 10;
+      td.className = 'muted';
+      td.textContent = 'No data yet.';
+      tr.appendChild(td);
+      tbody.appendChild(tr);
+      return;
+    }
+    const frag = document.createDocumentFragment();
+    for (const b of list) frag.appendChild(blockRow(b));
+    tbody.appendChild(frag);
+  }
+
+  load().catch(() => { el('error').hidden = false; });
+</script>
