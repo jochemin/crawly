@@ -1,14 +1,12 @@
 ---
 import '../styles/global.css';
-import { LOCALES, LOCALE_NAMES, INTL, DEFAULT_LOCALE, useT, allTexts, lp, splitPath } from '../i18n/index.js';
+import { LOCALES, LOCALE_NAMES, INTL, useT, allTexts, lp, splitPath } from '../i18n/index.js';
 interface Props {
   title: string; description: string; path?: string; jsonLd?: object | object[];
   /** Page language; by default taken from the URL (/es/..., /eu/...). */
   lang?: string;
-  /** Extra texts for the page's browser script (read them with T() from lib/api.js). */
-  client?: Record<string, string>;
 }
-const { title, description, path, jsonLd, client = {} } = Astro.props;
+const { title, description, path, jsonLd } = Astro.props;
 const fromUrl = splitPath(Astro.url.pathname.replace(/\.html$/, ''));
 const lang = Astro.props.lang ?? fromUrl.lang;
 // `path` is the page's English path (the same in every language); localized URLs come from lp().
@@ -30,7 +28,6 @@ const common = allTexts(lang, 'common');
 const clientTexts = Object.fromEntries(
   Object.entries(common).filter(([k]) => k.startsWith('error.') || k.startsWith('time.')),
 );
-Object.assign(clientTexts, client);
 ---
 <!doctype html>
 <html lang={lang} data-intl={INTL[lang]}>
@@ -87,7 +84,7 @@ Object.assign(clientTexts, client);
       <p><a href={lp(lang, '/how-many-bitcoin-nodes')}>{t('footer.howMany')}</a> · <a href={lp(lang, '/nodes')}>{t('footer.byCountry')}</a></p>
       <p set:html={t('footer.app', { app: lp(lang, '/app') })} />
     </footer>
-    <script type="application/json" id="i18n-client" set:html={JSON.stringify(clientTexts).replace(/</g, '\\u003c')} />
+    <script type="application/json" data-i18n set:html={JSON.stringify(clientTexts).replace(/</g, '\\u003c')} />
   </body>
 </html>
 <style>

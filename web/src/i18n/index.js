@@ -29,6 +29,15 @@ export function useT(lang, ns) {
 /** All texts of a namespace for a language (English filled in), e.g. to hand to a browser script. */
 export const allTexts = (lang, ns) => ({ ...dict(DEFAULT_LOCALE, ns), ...dict(lang, ns) });
 
+/**
+ * Texts for browser scripts: the "js.*" keys of a namespace as escaped JSON. Put in the page or component:
+ *   <script type="application/json" data-i18n set:html={jsTexts(lang, 'blocks')} />
+ * and read them in the script with T('js.key') from lib/api.js.
+ */
+export const jsTexts = (lang, ns) => JSON.stringify(
+  Object.fromEntries(Object.entries(allTexts(lang, ns)).filter(([k]) => k.startsWith('js.'))),
+).replace(/</g, '\\u003c');
+
 /** Localized path: lp('es', '/software') -> '/es/software'; lp('en', '/') -> '/'. */
 export function lp(lang, path = '/') {
   const p = path.startsWith('/') ? path : `/${path}`;

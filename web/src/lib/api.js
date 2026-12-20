@@ -23,9 +23,13 @@ export async function api(path, { timeoutMs = 15000 } = {}) {
 // Page language (set by Base.astro on <html>) and the texts it handed to browser scripts.
 export const LANG = document.documentElement.lang || 'en';
 const TAG = document.documentElement.dataset.intl || 'en-US';
-let texts = {};
-try { texts = JSON.parse(document.getElementById('i18n-client')?.textContent || '{}'); } catch { texts = {}; }
-/** Text for a browser script: T('error.api'), T('time.minAgo', { n: 4 }). Keys come from Base's `client` prop. */
+// Texts come from <script type="application/json" data-i18n> blocks (see jsTexts in i18n/index.js);
+// module scripts run after the page is parsed, so all of them are there.
+const texts = {};
+for (const el of document.querySelectorAll('script[type="application/json"][data-i18n]')) {
+  try { Object.assign(texts, JSON.parse(el.textContent || '{}')); } catch { /* ignore */ }
+}
+/** Text for a browser script: T('error.api'), T('time.minAgo', { n: 4 }). Keys come from the data-i18n blocks of the page. */
 export const T = (key, vars) =>
   String(texts[key] ?? key).replace(/\{(\w+)\}/g, (m, k) => (vars && k in vars ? vars[k] : m));
 
