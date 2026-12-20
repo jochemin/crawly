@@ -1,0 +1,81 @@
+---
+import Base from '../layouts/Base.astro';
+import { snapshot } from '../lib/snapshot.js';
+import { useT, lp } from '../i18n/index.js';
+
+interface Props { lang: string }
+const { lang } = Astro.props;
+const t = useT(lang, 'methodology');
+
+const sections = [
+  { id: 'reachable-nodes', k: 'reachable', ps: ['p1', 'p2'] },
+  { id: 'how-the-crawl-works', k: 'crawl', ps: ['p1', 'p2'] },
+  { id: 'known-addresses', k: 'known', ps: ['p1', 'p2'] },
+  { id: 'one-node-several-addresses', k: 'several', ps: ['p1', 'p2'] },
+  { id: 'nodes-that-dont-accept-connections', k: 'nonlistening', ps: ['p1'] },
+  { id: 'software-and-versions', k: 'software', ps: ['p1', 'p2'] },
+  { id: 'location-and-providers', k: 'location', ps: ['p1', 'p2'] },
+  { id: 'block-propagation', k: 'blocks', ps: ['p1', 'p2', 'p3'] },
+  { id: 'data-and-privacy', k: 'privacy', ps: ['p1', 'p2'] },
+  { id: 'data-and-api', k: 'api', ps: ['p1'] },
+];
+
+const jsonLd = {
+  '@context': 'https://schema.org',
+  '@type': 'TechArticle',
+  headline: t('headline'),
+  inLanguage: lang,
+  about: 'Bitcoin network measurement',
+  dateModified: snapshot.generated_at,
+  author: { '@type': 'Organization', name: 'Crawly', url: new URL(lp(lang, '/'), Astro.site).toString() },
+};
+---
+
+<Base lang={lang} path="/methodology" title={t('title')} description={t('description')} jsonLd={jsonLd}>
+  <div class="layout">
+    <nav class="toc" aria-label={t('tocLabel')}>
+      <h2 class="toc-title">{t('toc')}</h2>
+      <ol>
+        {sections.map((s) => (
+          <li><a href={`#${s.id}`}>{t(`${s.k}.h`)}</a></li>
+        ))}
+      </ol>
+    </nav>
+
+    <article>
+      <h1>{t('h1')}</h1>
+      <p class="intro">{t('intro')}</p>
+      {sections.map((s) => (
+        <section id={s.id}>
+          <h2>{t(`${s.k}.h`)}</h2>
+          {s.ps.map((p) => <p set:html={t(`${s.k}.${p}`)} />)}
+        </section>
+      ))}
+    </article>
+  </div>
+</Base>
+
+<style>
+  .layout { display: grid; gap: 32px; }
+  @media (min-width: 900px) {
+    .layout { grid-template-columns: 220px minmax(0, 1fr); gap: 48px; align-items: start; }
+  }
+
+  .toc { font-size: 14px; }
+  @media (min-width: 900px) {
+    .toc { position: sticky; top: 24px; }
+  }
+  .toc-title { margin: 0 0 8px; font-size: 14px; font-weight: 600; color: var(--ink2); }
+  .toc ol { margin: 0; padding-left: 18px; display: grid; gap: 6px; }
+  .toc a { color: var(--ink2); text-decoration: none; }
+  .toc a:hover { color: var(--ink); }
+  .toc a:focus-visible { outline: 2px solid var(--signal); outline-offset: 2px; border-radius: 2px; }
+
+  article { max-width: 68ch; min-width: 0; }
+  article section { margin-top: 32px; }
+  article section:first-of-type { margin-top: 24px; }
+  article h2 { scroll-margin-top: 24px; }
+  article p { margin: 0 0 12px; color: var(--ink2); }
+  .intro { font-size: 17px; }
+  article a:focus-visible { outline: 2px solid var(--signal); outline-offset: 2px; border-radius: 2px; }
+</style>

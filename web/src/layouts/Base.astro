@@ -1,21 +1,36 @@
 ---
 import '../styles/global.css';
-interface Props { title: string; description: string; path?: string; jsonLd?: object | object[] }
-const { title, description, path = '', jsonLd } = Astro.props;
-const canonical = new URL(path || Astro.url.pathname, Astro.site).toString();
+import { LOCALES, LOCALE_NAMES, INTL, useT, allTexts, lp, splitPath } from '../i18n/index.js';
+interface Props {
+  title: string; description: string; path?: string; jsonLd?: object | object[];
+  /** Page language; by default taken from the URL (/es/..., /eu/...). */
+  lang?: string;
+}
+const { title, description, path, jsonLd } = Astro.props;
+const fromUrl = splitPath(Astro.url.pathname.replace(/\.html$/, ''));
+const lang = Astro.props.lang ?? fromUrl.lang;
+// `path` is the page's English path (the same in every language); localized URLs come from lp().
+const basePath = path ?? fromUrl.path;
+const t = useT(lang, 'common');
+const canonical = new URL(lp(lang, basePath), Astro.site).toString();
+const alternates = LOCALES.map((l) => ({ l, href: new URL(lp(l, basePath), Astro.site).toString() }));
 const ogImage = new URL("/og-image.png", Astro.site).toString();
 const nav = [
-  { href: '/', label: 'Network' },
-  { href: '/software', label: 'Software' },
-  { href: '/decentralization', label: 'Decentralization' },
-  { href: '/blocks', label: 'Blocks' },
-  { href: '/check', label: 'Check my node' },
-  { href: '/methodology', label: 'How we measure' },
-  { href: '/donate', label: 'Support' },
+  { href: '/', key: 'nav.network' },
+  { href: '/software', key: 'nav.software' },
+  { href: '/decentralization', key: 'nav.decentralization' },
+  { href: '/blocks', key: 'nav.blocks' },
+  { href: '/check', key: 'nav.check' },
+  { href: '/methodology', key: 'nav.methodology' },
+  { href: '/donate', key: 'nav.donate' },
 ];
+const common = allTexts(lang, 'common');
+const clientTexts = Object.fromEntries(
+  Object.entries(common).filter(([k]) => k.startsWith('error.') || k.startsWith('time.')),
+);
 ---
 <!doctype html>
-<html lang="en">
+<html lang={lang} data-intl={INTL[lang]}>
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
@@ -27,9 +42,12 @@ const nav = [
     <link rel="icon" href="/favicon-32.png" type="image/png" />
     <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
     <link rel="canonical" href={canonical} />
+    {alternates.map((a) => <link rel="alternate" hreflang={a.l} href={a.href} />)}
+    <link rel="alternate" hreflang="x-default" href={alternates[0].href} />
     <meta property="og:title" content={title} />
     <meta property="og:description" content={description} />
     <meta property="og:type" content="website" />
+    <meta property="og:locale" content={INTL[lang].replace('-', '_')} />
     <meta property="og:url" content={canonical} />
     <meta property="og:image" content={ogImage} />
     <meta property="og:image:width" content="1200" />
@@ -41,26 +59,32 @@ const nav = [
   <body>
     <header class="site-header">
       <div class="wrap bar">
-        <a class="brand" href="/">
+        <a class="brand" href={lp(lang, '/')}>
           <picture>
             <source srcset="/crawly-96.webp 1x, /crawly-192.webp 2x" type="image/webp" />
             <img src="/crawly-96.png" alt="" width="96" height="74" />
           </picture>
           Crawly
         </a>
-        <nav aria-label="Main">
+        <nav aria-label={t('nav.label')}>
           {nav.map((n) => (
-            <a href={n.href} aria-current={Astro.url.pathname === n.href ? 'page' : undefined}>{n.label}</a>
+            <a href={lp(lang, n.href)} aria-current={basePath === n.href ? 'page' : undefined}>{t(n.key)}</a>
           ))}
         </nav>
+        <ul class="langs" aria-label={t('lang.label')}>
+          {LOCALES.map((l) => (
+            <li><a href={lp(l, basePath)} hreflang={l} lang={l} aria-current={l === lang ? 'true' : undefined}>{LOCALE_NAMES[l]}</a></li>
+          ))}
+        </ul>
       </div>
     </header>
     <main class="wrap"><slot /></main>
     <footer class="wrap site-footer muted">
-      <p>Crawly maps the Bitcoin peer-to-peer network. Data refreshes continuously; figures are estimates with the limits explained in <a href="/methodology">How we measure</a>.</p>
-      <p><a href="/how-many-bitcoin-nodes">How many Bitcoin nodes?</a> · <a href="/nodes">Nodes by country</a></p>
-      <p><a href="/app">Crawly for Android</a>, with or without Google Play.</p>
+      <p set:html={t('footer.about', { methodology: lp(lang, '/methodology') })} />
+      <p><a href={lp(lang, '/how-many-bitcoin-nodes')}>{t('footer.howMany')}</a> · <a href={lp(lang, '/nodes')}>{t('footer.byCountry')}</a></p>
+      <p set:html={t('footer.app', { app: lp(lang, '/app') })} />
     </footer>
+    <script type="application/json" data-i18n set:html={JSON.stringify(clientTexts).replace(/</g, '\\u003c')} />
   </body>
 </html>
 <style>
@@ -71,10 +95,15 @@ const nav = [
   nav { display: flex; gap: 20px; flex-wrap: wrap; }
   nav a { color: var(--ink2); text-decoration: none; font-weight: 500; padding: 18px 0 14px; border-bottom: 3px solid transparent; }
   nav a[aria-current='page'] { color: var(--ink); border-bottom-color: var(--signal); }
+  .langs { list-style: none; margin: 0 0 0 auto; padding: 0; display: flex; gap: 12px; font-size: 14px; }
+  .langs a { color: var(--ink2); text-decoration: none; }
+  .langs a[aria-current='true'] { color: var(--ink); font-weight: 600; }
+  .langs a:hover { text-decoration: underline; }
   @media (max-width: 720px) {
     .bar { gap: 0; padding-top: 10px; }
     nav { flex-wrap: nowrap; overflow-x: auto; width: 100%; gap: 18px; scrollbar-width: none; }
     nav a { white-space: nowrap; padding: 12px 0 10px; }
+    .langs { order: -1; margin-left: auto; }
   }
   main { padding-top: 32px; padding-bottom: 48px; }
   .site-footer { border-top: 1px solid var(--line); padding-top: 20px; padding-bottom: 40px; font-size: 14px; }
