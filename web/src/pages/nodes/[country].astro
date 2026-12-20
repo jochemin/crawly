@@ -59,7 +59,7 @@ const jsonLd = {
 
   {enough && <section>
     <h2>Last 90 days</h2>
-    <Sparkline points={points} label={`Reachable nodes in ${Country}, last 90 days`} />
+    <Sparkline points={points} label={`Reachable nodes in ${Country}, last 90 days`} lang="en" />
     {valid.length >= 2 ? (
       <p class="muted">Change between the first and last valid point: <span class="num">{signed(delta)}</span>.</p>
     ) : null}

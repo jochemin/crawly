@@ -2,9 +2,12 @@
 // Server-rendered sparkline: inline SVG line chart, no JavaScript.
 // Points with v = null (measurement gaps) are skipped; with fewer than
 // 2 valid points the component renders nothing.
-import { n } from '../lib/snapshot.js';
+import { useT, fmt } from '../i18n/index.js';
 
-const { points = [], width = 600, height = 120, label = 'Sparkline' } = Astro.props;
+let { points = [], width = 600, height = 120, label, lang } = Astro.props;
+const t = useT(lang, 'sparkline');
+const f = fmt(lang);
+if (label == null) label = t('label');
 
 const valid = points.filter((p) => p.v != null);
 const PAD = 4;
@@ -27,7 +30,7 @@ if (valid.length >= 2) {
   segments = segments.filter((s) => s.length >= 2).map((s) => s.join(' '));
   const day = (t) => String(t).slice(0, 10);
   const first = valid[0], last = valid[valid.length - 1];
-  caption = `${n(first.v)} on ${day(first.t)} → ${n(last.v)} on ${day(last.t)}`;
+  caption = t('caption', { first: f.n(first.v), firstDay: day(first.t), last: f.n(last.v), lastDay: day(last.t) });
 }
 ---
 

@@ -1,13 +1,16 @@
 ---
 // Interactive line chart. Static markup only; the data is fetched client-side
 // from /api/v2/history and drawn into an SVG by the <script> below.
-const { metric, title, initialRange = '30d' } = Astro.props;
+import { useT, jsTexts } from '../i18n/index.js';
+
+const { metric, title, initialRange = '30d', lang } = Astro.props;
+const t = useT(lang, 'linechart');
 const RANGES = [
   { value: '7d', label: '7d' },
   { value: '30d', label: '30d' },
   { value: '90d', label: '90d' },
   { value: '1y', label: '1y' },
-  { value: 'all', label: 'All' },
+  { value: 'all', label: t('all') },
 ];
 const selected = RANGES.some((r) => r.value === initialRange) ? initialRange : '30d';
 ---
@@ -20,7 +23,7 @@ const selected = RANGES.some((r) => r.value === initialRange) ? initialRange : '
 >
   <div class="lc-head">
     <h2 class="lc-title">{title}</h2>
-    <div class="lc-ranges" role="group" aria-label="Chart time range">
+    <div class="lc-ranges" role="group" aria-label={t('rangeGroup')}>
       {RANGES.map((r) => (
         <button
           type="button"
@@ -79,10 +82,12 @@ const selected = RANGES.some((r) => r.value === initialRange) ? initialRange : '
   }
 </style>
 
-<script>
-  import { api, formatNumber } from '../lib/api.js';
+<script type="application/json" data-i18n set:html={jsTexts(lang, 'linechart')} />
 
-  const NET_NAMES = { onion: 'Tor', i2p: 'I2P', ipv4: 'IPv4', ipv6: 'IPv6', cjdns: 'CJDNS', yggdrasil: 'Yggdrasil', clearnet: 'the internet' };
+<script>
+  import { api, T, formatNumber } from '../lib/api.js';
+
+  const NET_NAMES = { onion: 'Tor', i2p: 'I2P', ipv4: 'IPv4', ipv6: 'IPv6', cjdns: 'CJDNS', yggdrasil: 'Yggdrasil', clearnet: T('js.netInternet') };
   let W = 800; const H = 236, PAD_L = 8, PAD_R = 64, PAD_T = 12, PAD_B = 28;
 
   // Curva monótona (Fritsch–Carlson) sobre puntos [x, y] en coordenadas de pantalla.
@@ -122,7 +127,7 @@ const selected = RANGES.some((r) => r.value === initialRange) ? initialRange : '
     function draw() {
       svg.replaceChildren();
       const vals = points.filter((p) => p.v != null).map((p) => p.v);
-      if (vals.length < 2) { plot.hidden = true; status.hidden = false; status.textContent = 'Not enough history yet. The chart fills in as Crawly collects hourly snapshots.'; return; }
+      if (vals.length < 2) { plot.hidden = true; status.hidden = false; status.textContent = T('js.notEnough'); return; }
       plot.hidden = false;
       W = Math.max(svg.clientWidth || 800, 280);
       svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
@@ -163,7 +168,7 @@ const selected = RANGES.some((r) => r.value === initialRange) ? initialRange : '
       svg.append(hair, dot);
 
       const last = points.filter((p) => p.v != null).pop();
-      plot.setAttribute('aria-label', `Latest ${formatNumber(last.v)}; range ${formatNumber(Math.min(...vals))} to ${formatNumber(Math.max(...vals))}`);
+      plot.setAttribute('aria-label', T('js.aria', { latest: formatNumber(last.v), min: formatNumber(Math.min(...vals)), max: formatNumber(Math.max(...vals)) }));
       status.hidden = true; plot.hidden = false;
 
       // Puntero: línea vertical, punto y burbuja dentro del gráfico.
@@ -194,7 +199,7 @@ const selected = RANGES.some((r) => r.value === initialRange) ? initialRange : '
       const day = (s) => new Date(s).toLocaleDateString(undefined, { day: 'numeric', month: 'short' });
       for (const g of (gaps || []).filter((g) => new Date(g.end) - new Date(g.start) >= 3600e3)) {
         const li = document.createElement('li');
-        li.textContent = `No data ${day(g.start)}–${day(g.end)}: Crawly lost its connection to ${NET_NAMES[g.network] || g.network} (our outage, not the network's).`;
+        li.textContent = T('js.gap', { start: day(g.start), end: day(g.end), net: NET_NAMES[g.network] || g.network });
         gapsList.append(li);
       }
       gapsList.hidden = !gapsList.children.length;
@@ -211,7 +216,7 @@ const selected = RANGES.some((r) => r.value === initialRange) ? initialRange : '
         draw(); showGaps(r.gaps);
       } catch {
         if (my !== req) return;
-        plot.hidden = true; status.hidden = false; status.textContent = "Couldn't reach the Crawly server. Reload to retry.";
+        plot.hidden = true; status.hidden = false; status.textContent = T('error.api');
       }
     }
 
