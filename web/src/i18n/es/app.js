@@ -1,0 +1,15 @@
+export default {
+  'title': 'Crawly para Android | Crawly',
+  'description': 'Descarga Crawly para Android desde Google Play, o el APK sin Google Play. Sin anuncios, sin analítica y sin rastreadores.',
+  'h1': 'Crawly para Android, con o sin Google Play.',
+  'btnPlay': 'Descárgala en Google Play',
+  'btnApk': 'Descargar el APK',
+  'foot': 'Es la misma app en los dos casos: sin anuncios, sin analítica y sin rastreadores.',
+  'withoutPlay.h': 'Sin Google Play',
+  'withoutPlay.p1': 'El APK se publica en GitHub con cada versión, compilado a partir del mismo código que la versión de Play. No necesita los servicios de Google Play.',
+  'withoutPlay.p2': 'Para recibir las actualizaciones automáticamente, añade <code>github.com/jochemin/crawly</code> a <a href="https://github.com/ImranR98/Obtainium">Obtainium</a>.',
+  'withoutPlay.p3': 'El código fuente está en <a href="https://github.com/jochemin/crawly">GitHub</a> con licencia MIT.',
+  'signature.h': 'Comprobar la firma',
+  'signature.p1': 'El APK está firmado con su propia clave. El SHA-256 de su certificado es:',
+  'signature.p2': 'Google firma la versión de Play con otra clave, así que Android no actualiza una con la otra. Para cambiar, desinstala Crawly primero.',
+};

@@ -1,0 +1,15 @@
+export default {
+  'title': 'Crawly Androiderako | Crawly',
+  'description': 'Deskargatu Crawly Androiderako Google Playtik, edo APKa Google Play gabe. Iragarkirik, analitikarik eta jarraitzailerik gabe.',
+  'h1': 'Crawly Androiderako, Google Playrekin edo gabe.',
+  'btnPlay': 'Eskuratu Google Playn',
+  'btnApk': 'Deskargatu APKa',
+  'foot': 'Aplikazio bera da bi kasuetan: iragarkirik, analitikarik eta jarraitzailerik gabe.',
+  'withoutPlay.h': 'Google Play gabe',
+  'withoutPlay.p1': 'APKa bertsio bakoitzarekin argitaratzen da GitHuben, Playko bertsioaren kode beretik konpilatuta. Ez du Google Play zerbitzurik behar.',
+  'withoutPlay.p2': 'Eguneraketak automatikoki jasotzeko, gehitu <code>github.com/jochemin/crawly</code> <a href="https://github.com/ImranR98/Obtainium">Obtainium</a>-en.',
+  'withoutPlay.p3': 'Iturburu-kodea <a href="https://github.com/jochemin/crawly">GitHuben</a> dago, MIT lizentziarekin.',
+  'signature.h': 'Egiaztatu sinadura',
+  'signature.p1': 'APKa bere gako propioarekin sinatuta dago. Haren ziurtagiriaren SHA-256 hau da:',
+  'signature.p2': 'Googlek beste gako batekin sinatzen du Playko bertsioa; beraz, Androidek ez du bata bestearekin eguneratzen. Aldatzeko, desinstalatu Crawly lehenik.',
+};
