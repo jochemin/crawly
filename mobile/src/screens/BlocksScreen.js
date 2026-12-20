@@ -10,13 +10,44 @@ import {
   Linking,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { fetchBlocks } from '../services/api';
+import { fetchBlocks, fetchPropagation } from '../services/api';
 import { useTheme } from '../theme';
 import { formatNumber, timeAgo } from '../utils/format';
 
 const BLOCKS_LIMIT = 20;
 
 const ERROR_TEXT = 'Could not reach the Crawly server. Pull to refresh.';
+
+const PROP_RANGES = [
+  { days: 1, label: '24 h' },
+  { days: 7, label: '7 days' },
+  { days: 30, label: '30 days' },
+];
+
+const NETWORK_LABELS = {
+  ipv4: 'IPv4',
+  ipv6: 'IPv6',
+  onionv3: 'Tor',
+  i2p: 'I2P',
+};
+
+const VANTAGE_LABELS = {
+  main: 'Toronto (with Tor)',
+  crawlyback: 'Second server',
+};
+
+const toSeconds = (ms) => (ms / 1000).toFixed(1);
+
+const normalizeRows = (rows, labelOf) =>
+  Array.isArray(rows)
+    ? rows
+        .filter((row) => row && Number.isFinite(row.p90_ms))
+        .map((row) => ({
+          label: labelOf(row),
+          p50: Number.isFinite(row.p50_ms) ? row.p50_ms : 0,
+          p90: row.p90_ms,
+        }))
+    : [];
 
 const propagationLine = (propagation) => {
   if (
@@ -38,6 +69,10 @@ const BlocksScreen = () => {
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState(null);
+  const [propDays, setPropDays] = useState(7);
+  const [propData, setPropData] = useState(null);
+  const [propLoading, setPropLoading] = useState(true);
+  const [propError, setPropError] = useState(null);
 
   const loadBlocks = async () => {
     try {
