@@ -53,6 +53,14 @@ export function splitPath(pathname) {
 }
 
 /** Build-time formatters for a language. */
+// Basque year suffix: -eko after years whose last word ends in a consonant
+// (bat, bost, hamar, hamabost: yy % 20 in 1, 5, 10, 15), otherwise -ko.
+export function euDate(s) {
+  return s
+    .replace(/(\d{4})\(e\)ko/, (_, y) => y + ([1, 5, 10, 15].includes((y % 100) % 20) ? 'eko' : 'ko'))
+    .replace(/\(a\)/g, 'a');
+}
+
 export function fmt(lang) {
   const tag = INTL[lang] ?? INTL.en;
   const num = new Intl.NumberFormat(tag);
@@ -65,7 +73,11 @@ export function fmt(lang) {
     pct: (v, digits = 1) =>
       v == null || Number.isNaN(Number(v)) ? '–'
         : new Intl.NumberFormat(tag, { style: 'percent', minimumFractionDigits: digits, maximumFractionDigits: digits }).format(Number(v) / 100),
-    date: (iso) => new Date(iso).toLocaleDateString(tag, { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' }),
+    date: (iso) => {
+      const s = new Date(iso).toLocaleDateString(tag, { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' });
+      // ICU writes Basque dates generically ("2026(e)ko abenduaren 17(a)"): pick the right suffixes.
+      return lang === 'eu' ? euDate(s) : s;
+    },
     country: (code) => { try { return region.of(code) || code; } catch { return code; } },
   };
 }

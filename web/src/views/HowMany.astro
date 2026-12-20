@@ -1,0 +1,117 @@
+---
+import Base from '../layouts/Base.astro';
+import Sparkline from '../components/Sparkline.astro';
+import { snapshot } from '../lib/snapshot.js';
+import { useT, fmt, lp } from '../i18n/index.js';
+
+interface Props { lang: string }
+const { lang } = Astro.props;
+const t = useT(lang, 'howmany');
+const { n, pct, date, country } = fmt(lang);
+const path = '/how-many-bitcoin-nodes';
+
+const S = snapshot.summary ?? {};
+const NET = S.networks ?? {};
+const R = S.reachable ?? 0;
+const publicIps = (NET.ipv4 ?? 0) + (NET.ipv6 ?? 0);
+const privateNets = (NET.onion ?? 0) + (NET.i2p ?? 0) + (NET.cjdns ?? 0) + (NET.yggdrasil ?? 0);
+const day = date(snapshot.generated_at);
+
+// One-year history of reachable nodes: highest and lowest valid values with their dates.
+const history = snapshot.history?.reachable_1y ?? [];
+const validHistory = history.filter((p) => p.v != null);
+const hi = validHistory.length ? validHistory.reduce((a, b) => (b.v > a.v ? b : a)) : null;
+const lo = validHistory.length ? validHistory.reduce((a, b) => (b.v < a.v ? b : a)) : null;
+
+const topCountry = (snapshot.decentralization?.countries ?? [])[0] ?? null;
+const clients = snapshot.software?.clients ?? [];
+const core = clients.find((c) => c.client === 'Bitcoin Core') ?? null;
+const knots = clients.find((c) => c.client === 'Bitcoin Knots') ?? null;
+
+const common = { r: n(R), date: day, publicIps: n(publicIps), privateNets: n(privateNets), totalKnown: n(S.total_known) };
+const description = t('description', common);
+
+const faq = [
+  { q: t('faq.q1'), a: t('faq.a1', common) },
+  { q: t('faq.q2'), a: t('faq.a2', { onion: n(NET.onion ?? 0), share: pct(R ? ((NET.onion ?? 0) / R) * 100 : null) }) },
+  {
+    q: t('faq.q3'),
+    a: topCountry
+      ? t('faq.a3', { country: country(topCountry.country), nodes: n(topCountry.nodes), share: pct(topCountry.share), geolocated: n(snapshot.decentralization?.geolocated ?? null) })
+      : t('faq.none'),
+  },
+  {
+    q: t('faq.q4'),
+    a: core && knots
+      ? t('faq.a4', { r: n(R), core: n(core.nodes), coreShare: pct(core.share), knots: n(knots.nodes), knotsShare: pct(knots.share) })
+      : t('faq.none'),
+  },
+];
+
+const jsonLd = [
+  {
+    '@context': 'https://schema.org',
+    '@type': 'FAQPage',
+    inLanguage: lang,
+    mainEntity: faq.map((f) => ({ '@type': 'Question', name: f.q, acceptedAnswer: { '@type': 'Answer', text: f.a } })),
+  },
+  {
+    '@context': 'https://schema.org', '@type': 'Dataset',
+    name: t('jsonld.dataset.name'),
+    description: t('jsonld.dataset.description'),
+    url: new URL(lp(lang, path), Astro.site).toString(),
+    creator: { '@type': 'Organization', name: 'Crawly', url: new URL('/', Astro.site).toString() },
+    license: 'https://opensource.org/licenses/MIT',
+    isAccessibleForFree: true,
+    temporalCoverage: `${history[0]?.t?.slice(0, 10) ?? ''}/..`,
+    dateModified: snapshot.generated_at,
+    variableMeasured: t('jsonld.dataset.variableMeasured'),
+    distribution: [{ '@type': 'DataDownload', encodingFormat: 'text/csv', contentUrl: new URL('/api/v2/export/nodes.csv', Astro.site).toString() }],
+  },
+];
+const churn = S.churn_24h;
+---
+
+<Base lang={lang} title={t('title')} description={description} path={path} jsonLd={jsonLd}>
+  <h1>{t('h1')}</h1>
+
+  <p class="lead" set:html={t('lead', common)} />
+
+  <section>
+    <h2>{t('chart.h')}</h2>
+    <Sparkline points={history} label={t('chart.label')} lang={lang} />
+    {hi && lo ? (
+      <p class="muted" set:html={t('chart.highLow', { hi: n(hi.v), hiDate: date(hi.t), lo: n(lo.v), loDate: date(lo.t) })} />
+    ) : (
+      <p class="muted">{t('chart.none')}</p>
+    )}
+  </section>
+
+  <section>
+    <h2>{t('reasons.h')}</h2>
+    <p>{t('reasons.intro')}</p>
+    <ul class="reasons">
+      <li set:html={t('reasons.p1', { r: n(R) })} />
+      <li set:html={t('reasons.p2', { r: n(R), totalKnown: n(S.total_known) })} />
+      <li set:html={t('reasons.p3', { joined: churn ? n(churn.joined) : '–', left: churn ? n(churn.left) : '–', methodology: lp(lang, '/methodology') })} />
+    </ul>
+  </section>
+
+  <section>
+    <h2>{t('faq.h')}</h2>
+    {faq.map((f) => (
+      <div class="faq-item">
+        <h3>{f.q}</h3>
+        <p>{f.a}</p>
+      </div>
+    ))}
+  </section>
+</Base>
+
+<style is:global>
+  .lead { max-width: 640px; }
+  .reasons { margin: 12px 0 0; padding-left: 20px; max-width: 640px; display: flex; flex-direction: column; gap: 10px; }
+  .faq-item { max-width: 640px; margin-bottom: 20px; }
+  .faq-item h3 { margin: 0 0 4px; font-size: 17px; }
+  .faq-item p { margin: 0; }
+</style>

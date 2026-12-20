@@ -5,6 +5,6 @@ export default {
   'rangeGroup': 'Chart time range',
   'js.notEnough': 'Not enough history yet. The chart fills in as Crawly collects hourly snapshots.',
   'js.aria': 'Latest {latest}; range {min} to {max}',
-  'js.gap': "No data {start}–{end}: Crawly lost its connection to {net} (our outage, not the network').",
+  'js.gap': "No data {start}–{end}: Crawly lost its connection to {net} (our outage, not the network).",
   'js.netInternet': 'the internet',
 };
