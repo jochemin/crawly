@@ -522,6 +522,18 @@ const DashboardScreen = ({ navigation }) => {
         <NetworkHealthCard data={features} />
 
         <TouchableOpacity
+          style={styles.blocksCard}
+          onPress={() => navigation.navigate('Blocks')}
+          accessibilityRole="button"
+          accessibilityLabel="Blocks: how fast new blocks spread, and the latest blocks with fees and miners"
+        >
+          <Text style={styles.blocksTitle}>Blocks</Text>
+          <Text style={styles.blocksText}>
+            How fast new blocks spread, and the latest blocks with fees and miners.
+          </Text>
+        </TouchableOpacity>
+
+        <TouchableOpacity
           style={styles.checkNodeButton}
           onPress={() => navigation.navigate('CheckNode')}
           accessibilityRole="button"
@@ -720,6 +732,23 @@ const makeStyles = (theme) =>
       ...theme.typography.section,
       color: theme.colors.ink,
       marginBottom: theme.spacing.sm,
+    },
+    blocksCard: {
+      backgroundColor: theme.colors.surface,
+      borderRadius: theme.radius.panel,
+      borderWidth: 1,
+      borderColor: theme.colors.line,
+      padding: theme.spacing.lg,
+      marginTop: theme.spacing.xl,
+    },
+    blocksTitle: {
+      ...theme.typography.section,
+      color: theme.colors.ink,
+      marginBottom: theme.spacing.sm,
+    },
+    blocksText: {
+      ...theme.typography.body,
+      color: theme.colors.ink2,
     },
     chipRow: {
       flexDirection: 'row',

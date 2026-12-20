@@ -15,6 +15,7 @@ import DecentralizationScreen from './src/screens/DecentralizationScreen';
 import SoftwareScreen from './src/screens/SoftwareScreen';
 import MyNodesScreen from './src/screens/MyNodesScreen';
 import MethodologyScreen from './src/screens/MethodologyScreen';
+import BlocksScreen from './src/screens/BlocksScreen';
 import { FavoritesProvider } from './src/services/FavoritesContext';
 import { ThemeProvider, useTheme } from './src/theme';
 
@@ -49,6 +50,7 @@ function NetworkStack() {
       />
       <Stack.Screen name="CheckNode" component={CheckNodeScreen} options={{ title: 'Check Node' }} />
       <Stack.Screen name="NodeDetail" component={NodeDetailScreen} options={{ title: 'Node Details' }} />
+      <Stack.Screen name="Blocks" component={BlocksScreen} options={{ title: 'Blocks' }} />
       <Stack.Screen
         name="Methodology"
         component={MethodologyScreen}
