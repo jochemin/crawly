@@ -19,6 +19,16 @@ async function get(path) {
   } finally { clearTimeout(t); }
 }
 
+// Optional downloads never fail the snapshot: on error they warn and resolve to null.
+async function getOptional(path) {
+  try {
+    return await get(path);
+  } catch (e) {
+    console.warn(`snapshot: optional ${path} failed (${e.message}), storing null`);
+    return null;
+  }
+}
+
 try {
   const [summary, software, decentralization, features, historyReachable] = await Promise.all([
     get("/api/v2/summary"), get("/api/v2/software"), get("/api/v2/decentralization"),
@@ -30,8 +40,13 @@ try {
     const h = await get(`/api/v2/history?metric=${encodeURIComponent("country:" + c.country)}&range=90d`);
     countryHistory[c.country] = h.points ?? [];
   }
+  const [blocks, propagation] = await Promise.all([
+    getOptional("/api/v2/blocks?limit=10"),
+    getOptional("/api/v2/propagation?days=7"),
+  ]);
   const snap = { generated_at: new Date().toISOString(), source: BASE, min_country_nodes: MIN_COUNTRY_NODES,
-    summary, software, decentralization, features, history: { reachable_1y: historyReachable.points ?? [], country_90d: countryHistory } };
+    summary, software, decentralization, features, blocks, propagation,
+    history: { reachable_1y: historyReachable.points ?? [], country_90d: countryHistory } };
   if (!(snap.summary?.reachable > 0)) throw new Error("summary.reachable is empty");
   writeFileSync(OUT + ".tmp", JSON.stringify(snap));
   renameSync(OUT + ".tmp", OUT);
