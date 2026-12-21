@@ -1,0 +1,92 @@
+---
+// Server-rendered skeleton only; the browser <script> below fetches
+// GET /api/v2/propagation?days=30 and draws the bars into the inline SVG.
+---
+
+<section class="pd" aria-labelledby="pd-title">
+  <h2 id="pd-title">Propagation day by day</h2>
+  <p class="muted pd-desc">
+    Median and 90th percentile time for a new block to reach the watched nodes, last 30 days.
+  </p>
+  <svg
+    id="pd-svg"
+    width="100%"
+    viewBox="0 0 600 160"
+    role="img"
+    aria-label="Daily block propagation, last 30 days"
+  >
+    <title>Daily block propagation, last 30 days</title>
+  </svg>
+  <p class="muted pd-cap" id="pd-caption">–</p>
+</section>
+
+<style>
+  .pd svg { display: block; width: 100%; height: auto; }
+  .pd-desc { margin: 0 0 16px; max-width: 72ch; font-size: 14px; }
+  .pd-cap { margin: 12px 0 0; font-size: 13px; }
+</style>
+
+<script>
+  import { api } from '../lib/api.js';
+
+  const NS = 'http://www.w3.org/2000/svg';
+  const W = 600;
+  const H = 160;
+
+  const svg = document.getElementById('pd-svg');
+  const caption = document.getElementById('pd-caption');
+
+  function rect(x, y, w, h, fill, opacity) {
+    const r = document.createElementNS(NS, 'rect');
+    r.setAttribute('x', x.toFixed(2));
+    r.setAttribute('y', y.toFixed(2));
+    r.setAttribute('width', w.toFixed(2));
+    r.setAttribute('height', h.toFixed(2));
+    r.setAttribute('fill', fill);
+    if (opacity != null) r.setAttribute('opacity', String(opacity));
+    return r;
+  }
+
+  async function load() {
+    try {
+      const data = await api('/api/v2/propagation?days=30');
+      const daily = Array.isArray(data?.daily) ? data.daily : [];
+      const days = daily.filter(
+        (d) => d && Number.isFinite(d.p90_ms) && d.p90_ms > 0
+      );
+
+      if (daily.length < 2 || days.length < 2) {
+        svg.hidden = true;
+        caption.textContent = 'Not enough days yet.';
+        return;
+      }
+
+      const max = Math.max(...days.map((d) => d.p90_ms));
+      const slot = W / days.length;
+      const gap = slot * 0.3;
+      const barW = Math.max(1, slot - gap);
+
+      const frag = document.createDocumentFragment();
+      for (let i = 0; i < days.length; i++) {
+        const d = days[i];
+        const x = i * slot + gap / 2;
+        const h90 = (d.p90_ms / max) * H;
+        frag.appendChild(rect(x, H - h90, barW, h90, 'var(--muted, #999)', 0.4));
+        if (Number.isFinite(d.p50_ms)) {
+          const h50 = (d.p50_ms / max) * H;
+          frag.appendChild(rect(x, H - h50, barW, h50, 'var(--accent, currentColor)', null));
+        }
+      }
+      svg.appendChild(frag);
+
+      const latest = days[days.length - 1];
+      const p50 = Number.isFinite(latest.p50_ms) ? (latest.p50_ms / 1000).toFixed(1) : '–';
+      caption.textContent =
+        `Latest day: median ${p50} s, 90% ${(latest.p90_ms / 1000).toFixed(1)} s`;
+    } catch {
+      caption.textContent = "Couldn't load the data.";
+    }
+  }
+
+  load();
+</script>

@@ -1,6 +1,7 @@
 ---
 import Base from '../layouts/Base.astro';
 import { snapshot, n } from '../lib/snapshot.js';
+import PropagationDaily from '../components/PropagationDaily.astro';
 
 const P = snapshot.propagation ?? null;
 
@@ -64,6 +65,8 @@ const description =
       <div id="spread-vantage"><p class="spread-empty muted">–</p></div>
     </div>
   </section>
+
+  <PropagationDaily />
 
   <section>
     <h2>Latest blocks</h2>
