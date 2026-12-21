@@ -1,0 +1,18 @@
+export default {
+  'title': 'Bitcoin node software: Bitcoin Core vs Knots, versions | Crawly',
+  'description': 'Live breakdown of the software Bitcoin nodes run: client versions, adoption shares, and how fast the network upgrades.',
+  'error': 'The software data could not be loaded.',
+  'lead': 'These are the software versions Bitcoin nodes report to Crawly. A node running this software tells us which client and version it uses, so we can see what the network actually runs. As of {asOf}, {coreShare}% of nodes run Bitcoin Core.',
+  'clients': 'Clients',
+  'showAll': 'Show all',
+  'coreMajors': 'Bitcoin Core major versions',
+  'coreMajorsNote': 'Each major version is supported until the next major release. Older majors still run, but they no longer receive security fixes.',
+  'versions': 'Versions',
+  'versionTableClient': 'Client',
+  'versionTableVersion': 'Version',
+  'versionTableNodes': 'Nodes',
+  'versionTableShare': 'Share',
+  'about': 'Counts are distinct nodes seen by Crawly in the last 30 days. Percentages are shares of all nodes seen. Data updates as Crawly reconnects to the network.',
+  'js.noData': 'No data yet.',
+  'js.noSecurityFixes': 'No security fixes',
+};
