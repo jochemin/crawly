@@ -1,5 +1,8 @@
 ---
 import Base from '../layouts/Base.astro';
+import { snapshot, n } from '../lib/snapshot.js';
+
+const P = snapshot.propagation ?? null;
 
 const title = 'Bitcoin block propagation and latest blocks | Crawly';
 const description =
@@ -25,6 +28,13 @@ const description =
     when each node announces a new block. The delay is counted from the first announcement Crawly
     sees, and Crawly never downloads the blocks. More detail in <a href="/methodology">How we measure</a>.
   </p>
+
+  {P && P.p50_ms != null && P.p90_ms != null && (
+    <p class="muted">
+      Over the last 7 days, half of the watched nodes heard of each new block within {(P.p50_ms / 1000).toFixed(1)} s
+      and 90% within {(P.p90_ms / 1000).toFixed(1)} s ({n(P.blocks)} blocks measured).
+    </p>
+  )}
 
   <section aria-labelledby="spread-title">
     <h2 id="spread-title">How fast blocks spread</h2>
