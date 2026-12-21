@@ -1,21 +1,25 @@
 ---
+import { useT, jsTexts } from '../i18n/index.js';
+
 // Server-rendered skeleton only; the browser <script> below fetches
 // GET /api/v2/propagation?days=30 and draws the bars into the inline SVG.
+const { lang = 'en' } = Astro.props;
+const t = useT(lang, 'propagationdaily');
 ---
 
 <section class="pd" aria-labelledby="pd-title">
-  <h2 id="pd-title">Propagation day by day</h2>
+  <h2 id="pd-title">{t('title')}</h2>
   <p class="muted pd-desc">
-    Median and 90th percentile time for a new block to reach the watched nodes, last 30 days.
+    {t('desc')}
   </p>
   <svg
     id="pd-svg"
     width="100%"
     viewBox="0 0 600 160"
     role="img"
-    aria-label="Daily block propagation, last 30 days"
+    aria-label={t('aria')}
   >
-    <title>Daily block propagation, last 30 days</title>
+    <title>{t('aria')}</title>
   </svg>
   <p class="muted pd-cap" id="pd-caption">–</p>
 </section>
@@ -26,8 +30,10 @@
   .pd-cap { margin: 12px 0 0; font-size: 13px; }
 </style>
 
+<script type="application/json" data-i18n set:html={jsTexts(lang, 'propagationdaily')} />
+
 <script>
-  import { api } from '../lib/api.js';
+  import { api, T } from '../lib/api.js';
 
   const NS = 'http://www.w3.org/2000/svg';
   const W = 600;
@@ -57,7 +63,7 @@
 
       if (daily.length < 2 || days.length < 2) {
         svg.hidden = true;
-        caption.textContent = 'Not enough days yet.';
+        caption.textContent = T('js.notEnough');
         return;
       }
 
@@ -81,10 +87,12 @@
 
       const latest = days[days.length - 1];
       const p50 = Number.isFinite(latest.p50_ms) ? (latest.p50_ms / 1000).toFixed(1) : '–';
-      caption.textContent =
-        `Latest day: median ${p50} s, 90% ${(latest.p90_ms / 1000).toFixed(1)} s`;
+      caption.textContent = T('js.latest', {
+        p50,
+        p90: (latest.p90_ms / 1000).toFixed(1),
+      });
     } catch {
-      caption.textContent = "Couldn't load the data.";
+      caption.textContent = T('js.error');
     }
   }
 
