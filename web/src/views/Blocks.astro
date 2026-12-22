@@ -1,0 +1,399 @@
+---
+import Base from '../layouts/Base.astro';
+import PropagationDaily from '../components/PropagationDaily.astro';
+import { snapshot } from '../lib/snapshot.js';
+import { useT, jsTexts, lp, fmt } from '../i18n/index.js';
+
+interface Props { lang: string }
+const { lang } = Astro.props;
+const t = useT(lang, 'blocks');
+const { n, dec } = fmt(lang);
+
+// Figures written into the HTML at build time (hourly rebuild); the browser script refreshes them.
+const P = snapshot.propagation ?? null;
+const hasP = !!(P && P.blocks && P.p50_ms != null && P.p90_ms != null);
+const s = (ms) => (ms == null ? '–' : dec(ms / 1000));
+const B = Array.isArray(snapshot.blocks) ? snapshot.blocks : [];
+const utc = (iso) => {
+  const d = new Date(iso);
+  return Number.isNaN(d.getTime()) ? '–' : `${d.toISOString().slice(0, 16).replace('T', ' ')} UTC`;
+};
+const btc = (sat) => (sat == null ? '–' : `${dec(sat / 1e8, 3)} BTC`);
+const mb = (b) => (b == null ? '–' : `${dec(b / 1e6, 2)} MB`);
+---
+
+<Base lang={lang} path="/blocks" title={t('title')} description={t('description')}>
+  <section class="band bl" aria-labelledby="bl-title">
+    <div class="band-inner">
+      <h1 id="bl-title" class="band-title">
+        {t('h1.before')}<span id="p50">{hasP ? s(P.p50_ms) : '–'}</span>{t('h1.after')}
+      </h1>
+      <p class="band-foot" id="bl-sub">
+        {t('sub.before')}<span id="p90">{hasP ? s(P.p90_ms) : '–'}</span>{t('sub.middle')}<span id="nblocks">{hasP ? n(P.blocks) : '–'}</span>{t('sub.after')}
+      </p>
+    </div>
+  </section>
+
+  <div id="error" class="error" role="alert" hidden>{t('error')}</div>
+
+  <p class="about">
+    {t('about')} <a href={lp(lang, '/methodology')}>{t('aboutLink')}</a>.
+  </p>
+
+  <section aria-labelledby="spread-title">
+    <h2 id="spread-title">{t('spread.title')}</h2>
+
+    <div class="switch" role="group" aria-label={t('spread.range')}>
+      <button type="button" data-days="1" aria-pressed="false">{t('spread.24h')}</button>
+      <button type="button" data-days="7" aria-pressed="true">{t('spread.7d')}</button>
+      <button type="button" data-days="30" aria-pressed="false">{t('spread.30d')}</button>
+    </div>
+
+    <p class="legend muted">{t('spread.legend')}</p>
+
+    <p id="spread-error" class="error" role="alert" hidden>{t('error')}</p>
+
+    <div class="spread-group">
+      <h3>{t('spread.network')}</h3>
+      <div id="spread-network"><p class="spread-empty muted">–</p></div>
+    </div>
+    <div class="spread-group">
+      <h3>{t('spread.software')}</h3>
+      <div id="spread-software"><p class="spread-empty muted">–</p></div>
+    </div>
+    <div class="spread-group">
+      <h3>{t('spread.vantage')}</h3>
+      <div id="spread-vantage"><p class="spread-empty muted">–</p></div>
+    </div>
+  </section>
+
+  <PropagationDaily lang={lang} />
+
+  <section>
+    <h2>{t('latest.title')}</h2>
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th scope="col" class="r">{t('col.height')}</th>
+            <th scope="col">{t('col.mined')}</th>
+            <th scope="col">{t('col.miner')}</th>
+            <th scope="col" class="r">{t('col.tx')}</th>
+            <th scope="col" class="r">{t('col.fees')}</th>
+            <th scope="col" class="r">{t('col.medianFee')}</th>
+            <th scope="col" class="r">{t('col.size')}</th>
+            <th scope="col" class="r">{t('col.half')}</th>
+            <th scope="col" class="r">{t('col.p90')}</th>
+            <th scope="col" class="r">{t('col.nodes')}</th>
+          </tr>
+        </thead>
+        <tbody id="blocks-body">
+          {B.length ? B.map((b) => (
+            <tr>
+              <td class="r num"><a href={`https://mempool.space/block/${b.hash}`} rel="noopener">{n(b.height)}</a></td>
+              <td>{utc(b.time)}</td>
+              <td>{b.miner ?? t('unknownMiner')}</td>
+              <td class="r num">{n(b.tx_count)}</td>
+              <td class="r num">{btc(b.total_fee_sat)}</td>
+              <td class="r num">{b.feerate?.p50 == null ? '–' : `${n(b.feerate.p50)} sat/vB`}</td>
+              <td class="r num">{mb(b.size)}</td>
+              <td class="r num">{b.propagation ? `${s(b.propagation.p50_ms)} s` : '–'}</td>
+              <td class="r num">{b.propagation ? `${s(b.propagation.p90_ms)} s` : '–'}</td>
+              <td class="r num">{b.propagation ? n(b.propagation.peers) : '–'}</td>
+            </tr>
+          )) : (
+            <tr><td colspan="10" class="muted">{t('noData')}</td></tr>
+          )}
+        </tbody>
+      </table>
+    </div>
+  </section>
+</Base>
+
+<script type="application/json" data-i18n set:html={jsTexts(lang, 'blocks')} />
+
+<style is:global>
+  .bl .band-title { max-width: 26ch; }
+  .bl-note { font-size: 14px; margin: 8px 0 0; }
+
+  .error {
+    background: var(--surface); border: 1px solid var(--down); color: var(--down);
+    border-radius: var(--radius-list); padding: 12px 16px; margin-bottom: 20px; font-weight: 500;
+  }
+
+  .about { margin: 0 0 4px; max-width: 640px; }
+
+  .switch { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 12px; }
+  .switch button {
+    font: inherit; font-size: 14px; font-weight: 500; color: var(--ink);
+    background: var(--surface); border: 1px solid var(--line); border-radius: 999px;
+    padding: 9px 16px; min-height: 44px; cursor: pointer;
+  }
+  .switch button[aria-pressed='true'] {
+    background: var(--signal); border-color: var(--signal); color: var(--on-signal); font-weight: 600;
+  }
+  .switch button:focus-visible { outline: 2px solid var(--signal); outline-offset: 2px; }
+
+  .legend { font-size: 13px; margin: 0 0 20px; max-width: 72ch; }
+
+  .spread-group { margin: 0 0 24px; }
+  .spread-empty { margin: 8px 0; font-size: 14px; }
+  .spread-row {
+    display: flex; flex-wrap: wrap; align-items: center; column-gap: 10px; row-gap: 2px;
+    padding: 7px 0; border-bottom: 1px solid var(--line);
+  }
+  .spread-group .spread-row:last-child { border-bottom: none; }
+  .spread-label { flex: 0 0 110px; font-size: 14px; font-weight: 500; }
+  .spread-bar {
+    position: relative; flex: 1 1 120px; height: 10px;
+    background: var(--line); border-radius: 5px; overflow: hidden;
+  }
+  .spread-solid, .spread-light { position: absolute; top: 0; bottom: 0; }
+  .spread-light { opacity: 0.45; }
+  .spread-values { font-size: 13px; white-space: nowrap; }
+  .spread-count { font-size: 12px; white-space: nowrap; }
+
+  .table-wrap {
+    background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-list);
+    overflow: clip;
+  }
+  @media (max-width: 640px) {
+    .table-wrap { overflow-x: auto; }
+  }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  th, td { text-align: left; padding: 7px 8px; border-bottom: 1px solid var(--line); }
+  thead th {
+    position: sticky; top: 0; z-index: 1; background: var(--surface);
+    font-size: 12px; font-weight: 600; color: var(--ink2);
+  }
+  tbody tr:last-child td { border-bottom: none; }
+  th.r, td.r { text-align: right; }
+  #blocks-body td:nth-child(2) { white-space: nowrap; }
+  td.r { font-family: 'Barlow Semi Condensed', Barlow, sans-serif; font-weight: 600; font-variant-numeric: tabular-nums; }
+</style>
+
+<script>
+  import { api, formatNumber, formatDecimal, T, LANG } from '../lib/api.js';
+
+  const el = (id) => document.getElementById(id);
+
+  const rtf = new Intl.RelativeTimeFormat(document.documentElement.dataset.intl || LANG, { numeric: 'auto', style: 'narrow' });
+
+  const REL_UNITS = [
+    [31536000, 'year'],
+    [2592000, 'month'],
+    [86400, 'day'],
+    [3600, 'hour'],
+    [60, 'minute'],
+    [1, 'second'],
+  ];
+
+  function relativeTime(iso) {
+    const dt = new Date(iso);
+    if (Number.isNaN(dt.getTime())) return '–';
+    const diff = (dt.getTime() - Date.now()) / 1000;
+    const abs = Math.abs(diff);
+    for (const [size, unit] of REL_UNITS) {
+      if (abs >= size) return rtf.format(Math.round(diff / size), unit);
+    }
+    return rtf.format(0, 'second');
+  }
+
+  function utcTitle(iso) {
+    const dt = new Date(iso);
+    if (Number.isNaN(dt.getTime())) return '';
+    return `${dt.toISOString().slice(0, 19).replace('T', ' ')} UTC`;
+  }
+
+  const seconds = (ms) => (ms == null ? '–' : formatDecimal(ms / 1000));
+  const secondsCell = (ms) => (ms == null ? '–' : `${formatDecimal(ms / 1000)} s`);
+
+  const NETWORK_LABELS = { ipv4: 'IPv4', ipv6: 'IPv6', onionv3: 'Tor' };
+  const VANTAGE_LABELS = { main: T('js.vantage.main'), crawlyback: T('js.vantage.crawlyback') };
+
+  function spreadEmpty(text) {
+    for (const id of ['spread-network', 'spread-software', 'spread-vantage']) {
+      const box = el(id);
+      box.textContent = '';
+      const p = document.createElement('p');
+      p.className = 'spread-empty muted';
+      p.textContent = text;
+      box.appendChild(p);
+    }
+  }
+
+  function spreadGroup(id, rows, labelOf, colorOf) {
+    const box = el(id);
+    box.textContent = '';
+    const list = Array.isArray(rows) ? rows : [];
+    let max = 0;
+    for (const r of list) if (Number.isFinite(r.p90_ms) && r.p90_ms > max) max = r.p90_ms;
+    if (!list.length || max <= 0) {
+      const p = document.createElement('p');
+      p.className = 'spread-empty muted';
+      p.textContent = T('js.notEnough');
+      box.appendChild(p);
+      return;
+    }
+    const frag = document.createDocumentFragment();
+    for (const r of list) {
+      const label = labelOf(r);
+      const color = colorOf(r);
+      const p50 = Number.isFinite(r.p50_ms) ? r.p50_ms : null;
+      const p90 = Number.isFinite(r.p90_ms) ? r.p90_ms : null;
+      const t50 = secondsCell(p50);
+      const t90 = secondsCell(p90);
+
+      const row = document.createElement('div');
+      row.className = 'spread-row';
+
+      const lab = document.createElement('span');
+      lab.className = 'spread-label';
+      lab.textContent = label;
+
+      const bar = document.createElement('div');
+      bar.className = 'spread-bar';
+      bar.setAttribute('role', 'img');
+      bar.setAttribute('aria-label', T('js.barAria', { label, p50: t50, p90: t90 }));
+      const p50pct = p50 == null ? 0 : Math.min(100, (p50 / max) * 100);
+      const p90pct = p90 == null ? 0 : Math.min(100, (p90 / max) * 100);
+      const solid = document.createElement('span');
+      solid.className = 'spread-solid';
+      solid.style.width = `${p50pct}%`;
+      solid.style.background = color;
+      const light = document.createElement('span');
+      light.className = 'spread-light';
+      light.style.left = `${p50pct}%`;
+      light.style.width = `${Math.max(0, p90pct - p50pct)}%`;
+      light.style.background = color;
+      bar.append(solid, light);
+
+      const vals = document.createElement('span');
+      vals.className = 'spread-values num';
+      vals.textContent = `${t50} / ${t90}`;
+
+      const count = document.createElement('span');
+      count.className = 'spread-count muted';
+      count.textContent =
+        r.announcements == null ? '–' : T('js.announcements', { n: formatNumber(r.announcements) });
+
+      row.append(lab, bar, vals, count);
+      frag.appendChild(row);
+    }
+    box.appendChild(frag);
+  }
+
+  function renderSpread(prop) {
+    const p = prop || {};
+    spreadGroup(
+      'spread-network',
+      p.by_network,
+      (r) => NETWORK_LABELS[r.network] ?? r.network,
+      (r) => (r.network === 'onionv3' ? 'var(--net-onion)' : 'var(--signal)')
+    );
+    spreadGroup(
+      'spread-software',
+      p.by_software,
+      (r) => (r.software == null || r.software === 'Other' ? T('js.other') : r.software),
+      (r) => (r.software === 'Bitcoin Knots' ? 'var(--knots)' : 'var(--signal)')
+    );
+    spreadGroup(
+      'spread-vantage',
+      p.by_vantage,
+      (r) => VANTAGE_LABELS[r.vantage] ?? r.vantage,
+      () => 'var(--signal)'
+    );
+  }
+
+  const switchButtons = Array.from(document.querySelectorAll('.switch button'));
+  let spreadDays = 7;
+  for (const btn of switchButtons) {
+    btn.addEventListener('click', async () => {
+      const days = Number(btn.dataset.days);
+      if (days === spreadDays) return;
+      spreadDays = days;
+      for (const b of switchButtons) b.setAttribute('aria-pressed', String(b === btn));
+      try {
+        renderSpread(await api(`/api/v2/propagation?days=${days}`));
+        el('spread-error').hidden = true;
+      } catch {
+        spreadEmpty('–');
+        el('spread-error').hidden = false;
+      }
+    });
+  }
+
+  function cell(text, numeric, title) {
+    const td = document.createElement('td');
+    if (numeric) td.className = 'r num';
+    if (title) td.title = title;
+    td.textContent = text;
+    return td;
+  }
+
+  function blockRow(b) {
+    const tr = document.createElement('tr');
+
+    const height = document.createElement('td');
+    height.className = 'r num';
+    const link = document.createElement('a');
+    link.href = `https://mempool.space/block/${b.hash}`;
+    link.rel = 'noopener';
+    link.textContent = formatNumber(b.height);
+    height.appendChild(link);
+    tr.appendChild(height);
+
+    tr.appendChild(cell(relativeTime(b.time), false, utcTitle(b.time)));
+    tr.appendChild(cell(b.miner ?? T('js.unknownMiner')));
+    tr.appendChild(cell(formatNumber(b.tx_count), true));
+    tr.appendChild(cell(b.total_fee_sat == null ? '–' : `${formatDecimal(b.total_fee_sat / 1e8, 3)} BTC`, true));
+    tr.appendChild(cell(b.feerate?.p50 == null ? '–' : `${formatNumber(b.feerate.p50)} sat/vB`, true));
+    tr.appendChild(cell(b.size == null ? '–' : `${formatDecimal(b.size / 1e6, 2)} MB`, true));
+
+    const p = b.propagation;
+    tr.appendChild(cell(p ? secondsCell(p.p50_ms) : '–', true));
+    tr.appendChild(cell(p ? secondsCell(p.p90_ms) : '–', true));
+    tr.appendChild(cell(p ? formatNumber(p.peers) : '–', true));
+
+    return tr;
+  }
+
+  async function load() {
+    const [prop, blocks] = await Promise.all([
+      api('/api/v2/propagation?days=7'),
+      api('/api/v2/blocks?limit=20'),
+    ]);
+
+    if (!prop || !prop.blocks) {
+      el('bl-title').textContent = T('js.notEnough');
+      el('bl-sub').hidden = true;
+    } else {
+      el('p50').textContent = seconds(prop.p50_ms);
+      el('p90').textContent = seconds(prop.p90_ms);
+      el('nblocks').textContent = formatNumber(prop.blocks);
+    }
+
+    renderSpread(prop);
+
+    const tbody = el('blocks-body');
+    const list = Array.isArray(blocks) ? blocks : [];
+    if (!list.length) {
+      if (tbody.querySelector('a')) return; // keep the rows written at build time
+      tbody.textContent = '';
+      const tr = document.createElement('tr');
+      const td = document.createElement('td');
+      td.colSpan = 10;
+      td.className = 'muted';
+      td.textContent = T('js.noData');
+      tr.appendChild(td);
+      tbody.appendChild(tr);
+      return;
+    }
+    tbody.textContent = '';
+    const frag = document.createDocumentFragment();
+    for (const b of list) frag.appendChild(blockRow(b));
+    tbody.appendChild(frag);
+  }
+
+  load().catch(() => { el('error').hidden = false; });
+</script>
