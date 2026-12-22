@@ -23,7 +23,7 @@ const t = useT(lang, 'concentrationmap');
 <script type="application/json" data-i18n set:html={jsTexts(lang, 'concentrationmap')} />
 
 <script>
-  import { api, T, LANG, formatNumber, formatPct } from '../lib/api.js';
+  import { api, T, LANG, formatNumber, formatPct, INTL_TAG } from '../lib/api.js';
   import grid from '../data/world-grid.json';
 
   const root = document.querySelector('[data-concentration]');
@@ -80,7 +80,7 @@ const t = useT(lang, 'concentrationmap');
     noteEl.append(T('js.rest', { n: formatNumber(list.length - n) }));
     if (d.anonymous_share != null) root.querySelector('[data-anon]').textContent = formatPct(d.anonymous_share, 0);
     if (d.nakamoto_asn) root.querySelector('[data-providers]').textContent = T('js.providers', { asn: formatNumber(d.nakamoto_asn) });
-    if (d.updated_at) root.querySelector('[data-updated]').textContent = new Date(d.updated_at).toLocaleTimeString(document.documentElement.dataset.intl || [], { hour: '2-digit', minute: '2-digit' });
+    if (d.updated_at) root.querySelector('[data-updated]').textContent = new Date(d.updated_at).toLocaleTimeString(INTL_TAG, { hour: '2-digit', minute: '2-digit' });
     draw();
   }
 

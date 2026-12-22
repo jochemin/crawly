@@ -27,7 +27,7 @@ const t = useT(lang, 'softwarefield');
 <script type="application/json" data-i18n set:html={jsTexts(lang, 'softwarefield')} />
 
 <script>
-  import { api, formatNumber, formatPct, T } from '../lib/api.js';
+  import { api, formatNumber, formatPct, T, INTL_TAG } from '../lib/api.js';
 
   const PER_DOT = 10;
   const root = document.querySelector('[data-software-field]');
@@ -86,7 +86,7 @@ const t = useT(lang, 'softwarefield');
       { name: T('js.other'), nodes: other, color: col('--other') },
     ].filter((g) => g.nodes > 0).map((g) => ({ ...g, dots: Math.round(g.nodes / PER_DOT) }));
     root.querySelector('[data-eol-share]').textContent = formatPct(s.core_eol_share ?? (eol / s.reachable) * 100, 0);
-    if (s.updated_at) root.querySelector('[data-updated]').textContent = new Date(s.updated_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    if (s.updated_at) root.querySelector('[data-updated]').textContent = new Date(s.updated_at).toLocaleTimeString(INTL_TAG, { hour: '2-digit', minute: '2-digit' });
     legend(s.reachable);
     draw();
   }

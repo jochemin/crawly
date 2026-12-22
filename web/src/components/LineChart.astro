@@ -85,7 +85,7 @@ const selected = RANGES.some((r) => r.value === initialRange) ? initialRange : '
 <script type="application/json" data-i18n set:html={jsTexts(lang, 'linechart')} />
 
 <script>
-  import { api, T, formatNumber } from '../lib/api.js';
+  import { api, T, formatNumber, INTL_TAG } from '../lib/api.js';
 
   const NET_NAMES = { onion: 'Tor', i2p: 'I2P', ipv4: 'IPv4', ipv6: 'IPv6', cjdns: 'CJDNS', yggdrasil: 'Yggdrasil', clearnet: T('js.netInternet') };
   let W = 800; const H = 236, PAD_L = 8, PAD_R = 64, PAD_T = 12, PAD_B = 28;
@@ -113,7 +113,7 @@ const selected = RANGES.some((r) => r.value === initialRange) ? initialRange : '
     return d;
   }
 
-  const fmtDate = (d, range) => d.toLocaleDateString(undefined, range === '24h' ? { hour: '2-digit', minute: '2-digit' } : range === '1y' || range === 'all' ? { month: 'short', year: 'numeric' } : { day: 'numeric', month: 'short' });
+  const fmtDate = (d, range) => d.toLocaleDateString(INTL_TAG, range === '24h' ? { hour: '2-digit', minute: '2-digit' } : range === '1y' || range === 'all' ? { month: 'short', year: 'numeric' } : { day: 'numeric', month: 'short' });
   const svgEl = (tag, attrs) => { const e = document.createElementNS('http://www.w3.org/2000/svg', tag); for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v); return e; };
 
   function setup(root) {
@@ -182,7 +182,7 @@ const selected = RANGES.some((r) => r.value === initialRange) ? initialRange : '
         hair.setAttribute('x1', px); hair.setAttribute('x2', px); hair.setAttribute('visibility', 'visible');
         dot.setAttribute('cx', px); dot.setAttribute('cy', py); dot.setAttribute('visibility', 'visible');
         bValue.textContent = formatNumber(best.v);
-        bDate.textContent = new Date(best.t).toLocaleString(undefined, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+        bDate.textContent = new Date(best.t).toLocaleString(INTL_TAG, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
         bubble.hidden = false;
         const bw = bubble.offsetWidth, sx = (px / W) * r.width, sy = (py / H) * r.height;
         bubble.style.left = `${Math.min(Math.max(sx - bw / 2, 0), r.width - bw)}px`;
@@ -196,7 +196,7 @@ const selected = RANGES.some((r) => r.value === initialRange) ? initialRange : '
 
     function showGaps(gaps) {
       gapsList.replaceChildren();
-      const day = (s) => new Date(s).toLocaleDateString(undefined, { day: 'numeric', month: 'short' });
+      const day = (s) => new Date(s).toLocaleDateString(INTL_TAG, { day: 'numeric', month: 'short' });
       for (const g of (gaps || []).filter((g) => new Date(g.end) - new Date(g.start) >= 3600e3)) {
         const li = document.createElement('li');
         li.textContent = T('js.gap', { start: day(g.start), end: day(g.end), net: NET_NAMES[g.network] || g.network });
