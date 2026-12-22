@@ -225,25 +225,42 @@ mod tests {
 
     #[test]
     fn limites_de_parametros() {
+        // None -> valor por defecto.
         assert_eq!(clamp(None, 20, 1, 100), 20);
+        // Por debajo del mínimo -> mínimo.
         assert_eq!(clamp(Some(0), 20, 1, 100), 1);
-        assert_eq!(clamp(Some(500), 20, 1, 100), 100);
         assert_eq!(clamp(Some(-3), 7, 1, 30), 1);
+        // Por encima del máximo -> máximo.
+        assert_eq!(clamp(Some(500), 20, 1, 100), 100);
+        // Dentro del rango -> sin cambios.
+        assert_eq!(clamp(Some(50), 20, 1, 100), 50);
     }
 
     #[test]
     fn periodos_de_propagacion() {
+        // Se redondea a 1, 7 o 30.
+        assert_eq!(snap_days(0), 1);
         assert_eq!(snap_days(1), 1);
+        assert_eq!(snap_days(2), 7);
         assert_eq!(snap_days(3), 7);
+        assert_eq!(snap_days(5), 7);
         assert_eq!(snap_days(7), 7);
         assert_eq!(snap_days(8), 30);
+        assert_eq!(snap_days(10), 30);
+        assert_eq!(snap_days(20), 30);
         assert_eq!(snap_days(30), 30);
+        assert_eq!(snap_days(365), 30);
     }
 
     #[test]
     fn sql_sin_marcadores() {
-        assert!(!blocks_sql().contains('{'));
-        assert!(!propagation_sql().contains("{DELAYS}"));
-        assert!(!propagation_sql().contains("{FILTER}"));
+        let blocks = blocks_sql();
+        assert!(!blocks.is_empty());
+        assert!(!blocks.contains('{'));
+        assert!(!blocks.contains("{FILTER}"));
+        let propagation = propagation_sql();
+        assert!(!propagation.is_empty());
+        assert!(!propagation.contains("{DELAYS}"));
+        assert!(!propagation.contains("{FILTER}"));
     }
 }

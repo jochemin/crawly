@@ -1,14 +1,16 @@
 ---
 // Toda la red como un campo de puntos (1 punto = 10 nodos), agrupados por software.
+import { useT, jsTexts } from '../i18n/index.js';
+
+const { lang = 'en' } = Astro.props;
+const t = useT(lang, 'softwarefield');
 ---
 <section class="band sf" data-software-field aria-labelledby="sf-title">
   <div class="band-inner">
-    <h1 id="sf-title" class="band-title">
-      <span class="sf-pct" data-eol-share>–</span> of reachable nodes run a Bitcoin Core version that no longer gets security fixes.
-    </h1>
+    <h1 id="sf-title" class="band-title" set:html={t('title', { share: '<span class="sf-pct" data-eol-share>–</span>' })} />
     <canvas data-field aria-hidden="true"></canvas>
     <ul class="sf-legend" data-legend></ul>
-    <p class="band-foot">One dot is 10 nodes. Bitcoin Core gets security fixes for its three newest major versions. Updated <span data-updated>–</span>.</p>
+    <p class="band-foot" set:html={t('foot', { time: '<span data-updated>–</span>' })} />
   </div>
 </section>
 
@@ -22,8 +24,10 @@
   .sf-legend .p { color: var(--text2); }
 </style>
 
+<script type="application/json" data-i18n set:html={jsTexts(lang, 'softwarefield')} />
+
 <script>
-  import { api, formatNumber, formatPct } from '../lib/api.js';
+  import { api, formatNumber, formatPct, T } from '../lib/api.js';
 
   const PER_DOT = 10;
   const root = document.querySelector('[data-software-field]');
@@ -76,10 +80,10 @@
     const other = Math.max(s.reachable - core - knots, 0);
     const coreRest = Math.max(core - supported - eol, 0); // Core sin versión mayor reconocible
     groups = [
-      { name: `Bitcoin Core ${oldest}–${latest}`, nodes: supported + coreRest, color: col('--seen') },
-      { name: `Bitcoin Core ${oldest - 1} and older, no security fixes`, nodes: eol, color: col('--seen'), hollow: true },
-      { name: 'Bitcoin Knots', nodes: knots, color: col('--knots') },
-      { name: 'Other software', nodes: other, color: col('--other') },
+      { name: T('js.coreSupported', { from: oldest, to: latest }), nodes: supported + coreRest, color: col('--seen') },
+      { name: T('js.coreEol', { version: oldest - 1 }), nodes: eol, color: col('--seen'), hollow: true },
+      { name: T('js.knots'), nodes: knots, color: col('--knots') },
+      { name: T('js.other'), nodes: other, color: col('--other') },
     ].filter((g) => g.nodes > 0).map((g) => ({ ...g, dots: Math.round(g.nodes / PER_DOT) }));
     root.querySelector('[data-eol-share]').textContent = formatPct(s.core_eol_share ?? (eol / s.reachable) * 100, 0);
     if (s.updated_at) root.querySelector('[data-updated]').textContent = new Date(s.updated_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
@@ -89,5 +93,5 @@
 
   let rt;
   window.addEventListener('resize', () => { clearTimeout(rt); rt = setTimeout(draw, 150); });
-  load().catch(() => { root.querySelector('.band-foot').textContent = "Couldn't reach the Crawly server. Reload to retry."; });
+  load().catch(() => { root.querySelector('.band-foot').textContent = T('js.error'); });
 </script>
