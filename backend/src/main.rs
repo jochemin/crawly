@@ -34,6 +34,7 @@ pub mod inbound;
 pub mod watch;
 pub mod donate;
 pub mod blocks;
+pub mod badge;
 use crate::db::NodeToScan;
 
 #[derive(Serialize)]
@@ -479,6 +480,7 @@ async fn main() -> anyhow::Result<()> {
         .route("/api/v2/blocks", get(blocks::blocks_api))
         .route("/api/v2/propagation", get(blocks::propagation_api))
         .route("/api/v2/node/{address}", get(find_node_v2_api))
+        .route("/api/v2/badge/{address}", get(badge::badge_api))
         .route("/api/v2/history", get(get_history_v2_api))
         .route("/api/v2/export/nodes.csv", get(export_nodes_csv_api))
         .route(
@@ -1004,7 +1006,7 @@ async fn get_stats(
 /// columna `address`: elimina el puerto de las formas "host:puerto" y
 /// "[ipv6]:puerto", y los corchetes de una IPv6 entre corchetes. Una IPv6
 /// sin corchetes (con varios ':') se deja intacta.
-fn normalize_node_address(raw: &str) -> String {
+pub(crate) fn normalize_node_address(raw: &str) -> String {
     let trimmed = raw.trim();
     if let Some(rest) = trimmed.strip_prefix('[') {
         return match rest.split_once("]:") {
