@@ -694,6 +694,49 @@ impl Database {
         })
     }
 
+    /// Direcciones IPv4/IPv6 en orden, a partir de `after` (repaso de GeoIP).
+    pub async fn ip_addresses_after(&self, after: &str, limit: i64) -> Result<Vec<String>> {
+        let rows = sqlx::query_scalar::<_, String>(
+            "SELECT address FROM bnetwork WHERE type LIKE '%ipv%' AND address > $1 ORDER BY address LIMIT $2",
+        )
+        .bind(after)
+        .bind(limit)
+        .fetch_all(&self.0)
+        .await
+        .context("Fallo al leer direcciones para el repaso de GeoIP")?;
+        Ok(rows)
+    }
+
+    /// Actualiza la geolocalización solo si cambió el país o el proveedor
+    /// (o falta). Devuelve true si se escribió.
+    pub async fn refresh_ip_info(
+        &self,
+        ip: &str,
+        country: &str,
+        city: &str,
+        latitude: f32,
+        longitude: f32,
+        isp: &str,
+        asn: &str,
+    ) -> Result<bool> {
+        let res = sqlx::query(
+            "UPDATE bnetwork SET country = $1, city = $2, latitude = $3, longitude = $4, isp = $5, asn = $6
+             WHERE address = $7
+               AND (country IS DISTINCT FROM $1 OR isp IS DISTINCT FROM $5 OR asn IS DISTINCT FROM $6)",
+        )
+        .bind(country)
+        .bind(city)
+        .bind(latitude)
+        .bind(longitude)
+        .bind(isp)
+        .bind(asn)
+        .bind(ip)
+        .execute(&self.0)
+        .await
+        .context("Fallo al regeolocalizar")?;
+        Ok(res.rows_affected() > 0)
+    }
+
     pub async fn ip_info_list(&self) -> Result<Vec<String>> {
         let ips = sqlx::query_scalar!(
             "SELECT address FROM bnetwork WHERE type LIKE '%ipv%' AND country IS NULL LIMIT 2000"
