@@ -11,6 +11,7 @@ export default {
   'footer.about': 'Crawly cartografía la red entre pares de Bitcoin. Los datos se actualizan continuamente; las cifras son estimaciones con los límites que se explican en <a href="{methodology}">Cómo medimos</a>.',
   'footer.howMany': '¿Cuántos nodos de Bitcoin hay?',
   'footer.byCountry': 'Nodos por país',
+  'footer.coreKnots': 'Bitcoin Core frente a Knots',
   'footer.app': '<a href="{app}">Crawly para Android</a>, con o sin Google Play.',
   'error.api': 'No se ha podido contactar con el servidor de Crawly. Recarga para reintentar.',
   'time.minAgo': 'hace {n} min',

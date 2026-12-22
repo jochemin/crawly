@@ -11,6 +11,7 @@ export default {
   'footer.about': 'Crawly maps the Bitcoin peer-to-peer network. Data refreshes continuously; figures are estimates with the limits explained in <a href="{methodology}">How we measure</a>.',
   'footer.howMany': 'How many Bitcoin nodes?',
   'footer.byCountry': 'Nodes by country',
+  'footer.coreKnots': 'Bitcoin Core vs Knots',
   'footer.app': '<a href="{app}">Crawly for Android</a>, with or without Google Play.',
   'error.api': "Couldn't reach the Crawly server. Reload to retry.",
   'time.minAgo': '{n} min ago',

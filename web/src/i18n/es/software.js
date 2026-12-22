@@ -14,6 +14,7 @@ export default {
   colNodes: 'Nodos',
   colShare: 'Cuota',
   about: 'Cómo se lee la versión: cada nodo le dice a Crawly qué software usa en el «user agent» de su mensaje version. Los operadores pueden cambiar ese texto, así que las cifras de software son declaradas por los propios nodos y deben tomarse como una estimación, no como un hecho.',
+  'sw.coreKnots': 'Cuántos nodos usan Bitcoin Core y cuántos Knots: <a href="{href}">Bitcoin Core frente a Knots</a>.',
   'js.noData': 'Todavía no hay datos.',
   'js.noSecurityFixes': 'Sin parches de seguridad',
 };

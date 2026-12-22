@@ -1,0 +1,319 @@
+---
+// Bitcoin Core vs Knots: how many reachable nodes run each client. Figures are written into the
+// HTML at build time from the snapshot (hourly rebuild) and refreshed by the browser script.
+import Base from '../layouts/Base.astro';
+import LineChart from '../components/LineChart.astro';
+import { snapshot, slug } from '../lib/snapshot.js';
+import { useT, fmt, jsTexts, lp } from '../i18n/index.js';
+
+interface Props { lang: string }
+const { lang } = Astro.props;
+const t = useT(lang, 'coreknots');
+const f = fmt(lang);
+const pct = (v) => f.pct(v);
+const asOf = () => f.date(snapshot.generated_at);
+
+const SW = snapshot.software ?? {};
+const clients = SW.clients ?? [];
+const reachable = SW.reachable ?? clients.reduce((a, c) => a + (c.nodes ?? 0), 0);
+const coreC = clients.find((c) => c.client === 'Bitcoin Core');
+const knotsC = clients.find((c) => c.client === 'Bitcoin Knots');
+const core = coreC?.nodes ?? 0;
+const knots = knotsC?.nodes ?? 0;
+const other = Math.max(reachable - core - knots, 0);
+const share = (x) => (reachable ? (x / reachable) * 100 : null);
+const latest = SW.core_latest_major;
+const majors = SW.core_majors ?? [];
+const eol = SW.core_eol_nodes ?? 0;
+const coreSupported = Math.max(core - eol, 0);
+// Core 30.0 (October 2025) changed the default OP_RETURN relay policy.
+const POLICY_MAJOR = 30;
+const corePolicyNew = majors.filter((m) => m.major >= POLICY_MAJOR).reduce((a, m) => a + m.nodes, 0);
+const coreKnown = majors.reduce((a, m) => a + m.nodes, 0);
+const knotsVersions = (SW.versions ?? []).filter((v) => v.client === 'Bitcoin Knots');
+// Share within Knots over all Knots nodes (the versions list may be truncated).
+const knotsTotalV = knots || knotsVersions.reduce((a, v) => a + v.nodes, 0);
+// "One in N" for the headline: rounded ratio of reachable nodes per Knots node.
+const oneIn = knots > 0 ? Math.round(reachable / knots) : null;
+
+const P = snapshot.propagation ?? null;
+const propRow = (name) => (P?.by_software ?? []).find((r) => r.software === name) ?? null;
+const pCore = propRow('Bitcoin Core');
+const pKnots = propRow('Bitcoin Knots');
+const sec = (ms) => (ms == null ? '–' : `${f.dec(ms / 1000)} s`);
+
+const fieldData = { coreSupported, eol, knots, other, latest };
+
+const faq = [
+  { q: t('faq.what.q'), a: t('faq.what.a') },
+  { q: t('faq.howMany.q'), a: t('faq.howMany.a', { knots: f.n(knots), share: pct(share(knots)), date: asOf() }) },
+  { q: t('faq.all.q'), a: t('faq.all.a') },
+  { q: t('faq.why.q'), a: t('faq.why.a') },
+];
+const url = new URL(lp(lang, '/core-vs-knots'), Astro.site).toString();
+const jsonLd = [
+  {
+    '@context': 'https://schema.org', '@type': 'Dataset',
+    name: t('ld.name'),
+    description: t('description', { core: pct(share(core)), knots: pct(share(knots)), date: asOf() }),
+    inLanguage: lang, url,
+    dateModified: snapshot.generated_at, isAccessibleForFree: true,
+    license: 'https://opensource.org/licenses/MIT',
+    creator: { '@type': 'Organization', name: 'Crawly', url: new URL('/', Astro.site).toString() },
+  },
+  {
+    '@context': 'https://schema.org', '@type': 'FAQPage', inLanguage: lang,
+    mainEntity: faq.map((x) => ({ '@type': 'Question', name: x.q, acceptedAnswer: { '@type': 'Answer', text: x.a } })),
+  },
+];
+---
+
+<Base lang={lang} path="/core-vs-knots" title={t('title')} description={t('description', { core: pct(share(core)), knots: pct(share(knots)), date: asOf() })} jsonLd={jsonLd}>
+  <script type="application/json" data-i18n set:html={jsTexts(lang, 'coreknots')} />
+
+  <section class="band ckn" data-ckn aria-labelledby="ckn-title" data-field={JSON.stringify(fieldData)}>
+    <div class="band-inner">
+      <h1 id="ckn-title" class="band-title">
+        <span set:html={t('h1', { share: `<span class="ckn-k" data-knots-share>${pct(share(knots))}</span>` })} />
+        {oneIn ? <span class="ckn-one" data-one-in set:html={' ' + t('h1.oneIn', { n: f.n(oneIn) })} /> : <span class="ckn-one" data-one-in />}
+      </h1>
+      <canvas data-canvas aria-hidden="true"></canvas>
+      <ul class="ckn-legend">
+        <li><span class="k core"></span><span>{t('legend.coreSupported', { from: latest != null ? latest - 2 : '–', to: latest ?? '–' })}</span><span class="n" data-n="coreSupported">{f.n(coreSupported)}</span><span class="p" data-p="coreSupported">{pct(share(coreSupported))}</span></li>
+        <li><span class="k core hollow"></span><span>{t('legend.coreEol', { version: latest != null ? latest - 3 : '–' })}</span><span class="n" data-n="eol">{f.n(eol)}</span><span class="p" data-p="eol">{pct(share(eol))}</span></li>
+        <li><span class="k knots"></span><span>Bitcoin Knots</span><span class="n" data-n="knots">{f.n(knots)}</span><span class="p" data-p="knots">{pct(share(knots))}</span></li>
+        <li><span class="k other"></span><span>{t('legend.other')}</span><span class="n" data-n="other">{f.n(other)}</span><span class="p" data-p="other">{pct(share(other))}</span></li>
+      </ul>
+      <p class="band-foot">{t('foot', { date: asOf() })}</p>
+    </div>
+  </section>
+
+  <div id="error" class="error" role="alert" hidden>{t('error')}</div>
+
+  <p class="lead" set:html={t('lead', {
+    core: `<strong class="num" data-n="core">${f.n(core)}</strong>`,
+    coreShare: `<span data-p="core">${pct(share(core))}</span>`,
+    knots: `<strong class="num" data-n="knots2">${f.n(knots)}</strong>`,
+    knotsShare: `<span data-p="knots2">${pct(share(knots))}</span>`,
+    reachable: `<span class="num" data-n="reachable">${f.n(reachable)}</span>`,
+  })} />
+  <p class="lead-links"><a href={lp(lang, `/software/${slug('Bitcoin Core')}`)}>{t('link.core')}</a><a href={lp(lang, `/software/${slug('Bitcoin Knots')}`)}>{t('link.knots')}</a><a href={lp(lang, '/software')}>{t('link.software')}</a></p>
+
+  <section class="ckn-chart">
+    <LineChart metric="client:Bitcoin Knots" share title={t('chart.title')} initialRange="30d" lang={lang} />
+    <p class="note muted">{t('chart.note')}</p>
+  </section>
+
+  <section class="ckn-cols">
+    <div>
+      <h2>{t('policy.h')}</h2>
+      <p>{t('policy.p1')}</p>
+      <p>{t('policy.p2')}</p>
+      <p class="note muted" set:html={t('policy.share', {
+        share: `<strong data-p="policyNew">${pct(coreKnown ? (corePolicyNew / coreKnown) * 100 : null)}</strong>`,
+      })} />
+    </div>
+    <div>
+      <h3 class="ckn-h3">{t('majors.h')}</h3>
+      <ul class="ckn-bars" id="majors">
+        {majors.map((m) => (
+          <li class={m.major >= POLICY_MAJOR ? 'new' : 'old'}>
+            <span class="bn">{m.major}</span>
+            <span class="bt"><span class="bf" style={`width:${Math.max(0, Math.min(100, coreKnown ? (m.nodes / coreKnown) * 100 : 0))}%`}></span></span>
+            <span class="bv num">{f.n(m.nodes)}</span>
+          </li>
+        ))}
+      </ul>
+      <p class="note muted">{t('majors.note', { major: POLICY_MAJOR })}</p>
+    </div>
+  </section>
+
+  <section>
+    <h2>{t('knotsV.h')}</h2>
+    <p class="note muted">{t('knotsV.note')}</p>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th scope="col">{t('knotsV.version')}</th><th scope="col" class="r">{t('knotsV.nodes')}</th><th scope="col" class="r">{t('knotsV.share')}</th></tr></thead>
+        <tbody id="knots-versions">
+          {knotsVersions.length ? knotsVersions.map((v) => (
+            <tr><td>{v.version}</td><td class="r num">{f.n(v.nodes)}</td><td class="r num">{pct(knotsTotalV ? (v.nodes / knotsTotalV) * 100 : null)}</td></tr>
+          )) : <tr><td colspan="3" class="muted">{t('js.noData')}</td></tr>}
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <section>
+    <h2>{t('prop.h')}</h2>
+    <p>{t('prop.p')}</p>
+    <div class="ckn-prop">
+      <div class="pc"><p class="pl">Bitcoin Core</p><p class="pv num"><span data-prop="core50">{sec(pCore?.p50_ms)}</span></p><p class="ps muted">{t('prop.p90')} <span data-prop="core90">{sec(pCore?.p90_ms)}</span></p></div>
+      <div class="pc"><p class="pl">Bitcoin Knots</p><p class="pv num"><span data-prop="knots50">{sec(pKnots?.p50_ms)}</span></p><p class="ps muted">{t('prop.p90')} <span data-prop="knots90">{sec(pKnots?.p90_ms)}</span></p></div>
+    </div>
+    <p class="note muted" set:html={t('prop.note', { blocks: lp(lang, '/blocks') })} />
+  </section>
+
+  <section class="faq">
+    <h2>{t('faq.h')}</h2>
+    {faq.map((x) => (
+      <div class="qa"><h3>{x.q}</h3><p>{x.a}</p></div>
+    ))}
+    <p class="note muted" set:html={t('method', { methodology: lp(lang, '/methodology') })} />
+  </section>
+</Base>
+
+<style is:global>
+  .ckn .band-title { max-width: 30ch; }
+  .ckn-k { color: var(--knots); white-space: nowrap; }
+  .ckn-one { color: var(--text2); }
+  .ckn canvas { display: block; width: 100%; margin-top: 4px; }
+  .ckn-legend { list-style: none; margin: 18px 0 0; padding: 0; display: flex; flex-wrap: wrap; gap: 10px 28px; }
+  .ckn-legend li { display: flex; align-items: center; gap: 8px; font-size: 15px; }
+  .ckn-legend .k { width: 12px; height: 12px; border-radius: 50%; flex: none; border: 2px solid; }
+  .ckn-legend .k.core { background: var(--seen); border-color: var(--seen); }
+  .ckn-legend .k.core.hollow { background: transparent; }
+  .ckn-legend .k.knots { background: var(--knots); border-color: var(--knots); }
+  .ckn-legend .k.other { background: var(--other); border-color: var(--other); }
+  .ckn-legend .n { font-family: 'Barlow Semi Condensed', Barlow, sans-serif; font-weight: 600; font-variant-numeric: tabular-nums; }
+  .ckn-legend .p { color: var(--text2); white-space: nowrap; }
+  .ckn-legend .n { white-space: nowrap; }
+
+  .error {
+    background: var(--surface); border: 1px solid var(--down); color: var(--down);
+    border-radius: var(--radius-list); padding: 12px 16px; margin-bottom: 20px; font-weight: 500;
+  }
+  .lead { max-width: 680px; margin: 0 0 10px; }
+  .lead-links { display: flex; flex-wrap: wrap; gap: 6px 22px; margin: 0 0 8px; }
+  .note { font-size: 14px; max-width: 680px; margin: 10px 0 0; }
+  .ckn-chart { margin-top: 32px; }
+  .ckn-cols { display: grid; grid-template-columns: 1fr 1fr; gap: 40px; align-items: start; }
+  .ckn-cols p { max-width: 62ch; }
+  .ckn-h3 { margin-top: 28px; font-size: 17px; }
+  @media (max-width: 760px) { .ckn-cols { grid-template-columns: 1fr; gap: 8px; } }
+  .ckn-bars { list-style: none; margin: 0; padding: 0; }
+  .ckn-bars li { display: flex; align-items: center; gap: 10px; padding: 5px 0; border-bottom: 1px solid var(--line); }
+  .ckn-bars .bn { width: 2.4em; font-weight: 600; font-variant-numeric: tabular-nums; }
+  .ckn-bars .bt { flex: 1; height: 8px; border-radius: 4px; background: var(--line); overflow: hidden; }
+  .ckn-bars .bf { display: block; height: 100%; border-radius: 4px; background: var(--signal); }
+  .ckn-bars li.old .bf { background: transparent; box-shadow: inset 0 0 0 1.5px var(--signal); }
+  .ckn-bars .bv { width: 4.5em; text-align: right; font-size: 14px; }
+
+  .table-wrap { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-list); overflow: clip; max-width: 520px; margin-top: 14px; }
+  .table-wrap table { width: 100%; border-collapse: collapse; font-size: 14px; }
+  .table-wrap th, .table-wrap td { text-align: left; padding: 8px 12px; border-bottom: 1px solid var(--line); }
+  .table-wrap thead th { font-size: 12px; font-weight: 600; color: var(--ink2); }
+  .table-wrap tbody tr:last-child td { border-bottom: none; }
+  .table-wrap .r { text-align: right; }
+
+  .ckn-prop { display: grid; grid-template-columns: repeat(2, minmax(0, 220px)); gap: 0; margin-top: 8px; }
+  .ckn-prop .pc { padding: 4px 18px; }
+  .ckn-prop .pc:first-child { padding-left: 0; }
+  .ckn-prop .pc + .pc { border-left: 1px solid var(--line); }
+  .ckn-prop .pl { margin: 0; font-weight: 500; font-size: 14px; }
+  .ckn-prop .pv { margin: 4px 0 0; font-size: 30px; }
+  .ckn-prop .ps { margin: 2px 0 0; font-size: 13px; }
+
+  .faq .qa { max-width: 680px; }
+  .faq .qa h3 { font-size: 17px; margin: 22px 0 6px; }
+  .faq .qa p { margin: 0; }
+</style>
+
+<script>
+  import { api, formatNumber, formatPct, formatDecimal, T } from '../lib/api.js';
+
+  const PER_DOT = 10;
+  const root = document.querySelector('[data-ckn]');
+  const cv = root.querySelector('[data-canvas]');
+  const css = getComputedStyle(root);
+  const col = (v) => css.getPropertyValue(v).trim();
+  let data = JSON.parse(root.dataset.field || '{}');
+
+  // Three blocks of dots (1 dot = 10 nodes) with the same number of rows, side by side, so their
+  // areas compare directly: Bitcoin Core (solid = supported, hollow = no security fixes), Knots, other.
+  function draw() {
+    const blocks = [
+      { dots: [[Math.round(data.coreSupported / PER_DOT), col('--seen'), false], [Math.round(data.eol / PER_DOT), col('--seen'), true]] },
+      { dots: [[Math.round(data.knots / PER_DOT), col('--knots'), false]] },
+      { dots: [[Math.round(data.other / PER_DOT), col('--other'), false]] },
+    ].map((b) => ({ ...b, n: b.dots.reduce((a, d) => a + d[0], 0) })).filter((b) => b.n > 0);
+    const total = blocks.reduce((a, b) => a + b.n, 0);
+    if (!total) return;
+    const w = cv.clientWidth;
+    const aspect = w < 640 ? 0.55 : 0.26;
+    const GAP = 3; // columns between blocks
+    let rows = Math.max(4, Math.round(Math.sqrt(aspect * total)));
+    const colsOf = (r) => blocks.reduce((a, b) => a + Math.ceil(b.n / r), 0) + GAP * (blocks.length - 1);
+    const step = w / colsOf(rows);
+    const h = Math.ceil(rows * step);
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr); cv.style.height = `${h}px`;
+    const ctx = cv.getContext('2d'); ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    const r = step * 0.36;
+    let x0 = 0;
+    for (const b of blocks) {
+      let i = 0;
+      for (const [count, color, hollow] of b.dots) {
+        for (let k = 0; k < count; k++, i++) {
+          // Fill column by column, bottom to top, so a block grows like a bar.
+          const cx = x0 + (Math.floor(i / rows) + 0.5) * step, cy = h - (i % rows + 0.5) * step;
+          ctx.beginPath(); ctx.arc(cx, cy, hollow ? r * 0.8 : r, 0, 6.2832);
+          if (hollow) { ctx.strokeStyle = color; ctx.lineWidth = Math.max(1, step * 0.12); ctx.stroke(); }
+          else { ctx.fillStyle = color; ctx.fill(); }
+        }
+      }
+      x0 += (Math.ceil(b.n / rows) + GAP) * step;
+    }
+  }
+
+  const setText = (sel, text) => root.ownerDocument.querySelectorAll(sel).forEach((e) => { e.textContent = text; });
+  const sec = (ms) => (ms == null ? '–' : `${formatDecimal(ms / 1000)} s`);
+
+  async function load() {
+    const s = await api('/api/v2/software');
+    const clients = s.clients || [];
+    const reachable = s.reachable ?? clients.reduce((a, c) => a + (c.nodes || 0), 0);
+    const core = clients.find((c) => c.client === 'Bitcoin Core')?.nodes ?? 0;
+    const knots = clients.find((c) => c.client === 'Bitcoin Knots')?.nodes ?? 0;
+    const eol = s.core_eol_nodes ?? 0;
+    data = { coreSupported: Math.max(core - eol, 0), eol, knots, other: Math.max(reachable - core - knots, 0) };
+    const sh = (x) => (reachable ? (x / reachable) * 100 : null);
+    for (const [k, v] of Object.entries({ ...data, core, knots2: knots, reachable })) {
+      setText(`[data-n="${k}"]`, formatNumber(v));
+      if (k !== 'reachable') setText(`[data-p="${k}"]`, formatPct(sh(v)));
+    }
+    setText('[data-knots-share]', formatPct(sh(knots)));
+    const oneIn = root.querySelector('[data-one-in]');
+    if (oneIn && knots > 0) oneIn.textContent = ' ' + T('js.oneIn', { n: formatNumber(Math.round(reachable / knots)) });
+    const majors = s.core_majors || [];
+    const known = majors.reduce((a, m) => a + m.nodes, 0);
+    const policyNew = majors.filter((m) => m.major >= 30).reduce((a, m) => a + m.nodes, 0);
+    setText('[data-p="policyNew"]', formatPct(known ? (policyNew / known) * 100 : null));
+    draw();
+
+    const tbody = document.getElementById('knots-versions');
+    const kv = (s.versions || []).filter((v) => v.client === 'Bitcoin Knots');
+    const kt = knots || kv.reduce((a, v) => a + v.nodes, 0);
+    if (kv.length) {
+      tbody.replaceChildren(...kv.map((v) => {
+        const tr = document.createElement('tr');
+        for (const [text, right] of [[v.version, false], [formatNumber(v.nodes), true], [formatPct(kt ? (v.nodes / kt) * 100 : null), true]]) {
+          const td = document.createElement('td'); td.textContent = text; if (right) td.className = 'r num'; tr.append(td);
+        }
+        return tr;
+      }));
+    }
+  }
+
+  async function loadProp() {
+    const p = await api('/api/v2/propagation?days=7');
+    const row = (name) => (p.by_software || []).find((r) => r.software === name) || null;
+    const c = row('Bitcoin Core'), k = row('Bitcoin Knots');
+    setText('[data-prop="core50"]', sec(c?.p50_ms)); setText('[data-prop="core90"]', sec(c?.p90_ms));
+    setText('[data-prop="knots50"]', sec(k?.p50_ms)); setText('[data-prop="knots90"]', sec(k?.p90_ms));
+  }
+
+  draw();
+  let rt; window.addEventListener('resize', () => { clearTimeout(rt); rt = setTimeout(draw, 120); });
+  load().catch(() => { document.getElementById('error').hidden = false; });
+  loadProp().catch(() => {});
+</script>

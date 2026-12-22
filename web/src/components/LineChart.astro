@@ -3,7 +3,8 @@
 // from /api/v2/history and drawn into an SVG by the <script> below.
 import { useT, jsTexts } from '../i18n/index.js';
 
-const { metric, title, initialRange = '30d', lang } = Astro.props;
+// share: plot the metric as a share of reachable nodes (%), via &share=true.
+const { metric, title, initialRange = '30d', lang, share = false } = Astro.props;
 const t = useT(lang, 'linechart');
 const RANGES = [
   { value: '7d', label: '7d' },
@@ -19,6 +20,7 @@ const selected = RANGES.some((r) => r.value === initialRange) ? initialRange : '
   class="line-chart panel"
   data-line-chart
   data-metric={metric}
+  data-share={share ? '1' : undefined}
   data-range={selected}
 >
   <div class="lc-head">
@@ -85,7 +87,7 @@ const selected = RANGES.some((r) => r.value === initialRange) ? initialRange : '
 <script type="application/json" data-i18n set:html={jsTexts(lang, 'linechart')} />
 
 <script>
-  import { api, T, formatNumber, INTL_TAG } from '../lib/api.js';
+  import { api, T, formatNumber, formatPct, INTL_TAG } from '../lib/api.js';
 
   const NET_NAMES = { onion: 'Tor', i2p: 'I2P', ipv4: 'IPv4', ipv6: 'IPv6', cjdns: 'CJDNS', yggdrasil: 'Yggdrasil', clearnet: T('js.netInternet') };
   let W = 800; const H = 236, PAD_L = 8, PAD_R = 64, PAD_T = 12, PAD_B = 28;
@@ -118,6 +120,8 @@ const selected = RANGES.some((r) => r.value === initialRange) ? initialRange : '
 
   function setup(root) {
     const metric = root.dataset.metric;
+    const share = root.dataset.share === '1';
+    const fv = (v) => (share ? formatPct(v, 1) : formatNumber(v));
     const status = root.querySelector('[data-status]'), plot = root.querySelector('[data-plot]'), svg = root.querySelector('[data-svg]');
     const bubble = root.querySelector('[data-bubble]'), bDate = root.querySelector('[data-bubble-date]'), bValue = root.querySelector('[data-bubble-value]');
     const gapsList = root.querySelector('[data-gaps]');
@@ -133,6 +137,8 @@ const selected = RANGES.some((r) => r.value === initialRange) ? initialRange : '
       svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
       let lo = Math.min(...vals), hi = Math.max(...vals);
       if (lo === hi) { lo -= 1; hi += 1; }
+      // Shares move by tenths of a point: keep at least 4 points of axis so noise doesn't look like a trend.
+      if (share && hi - lo < 4) { const mid = (hi + lo) / 2; lo = Math.max(0, mid - 2); hi = lo + 4; }
       const padV = (hi - lo) * 0.08; lo -= padV; hi += padV;
       const t0 = points[0].t, t1 = points[points.length - 1].t;
       const X = (t) => PAD_L + ((t - t0) / ((t1 - t0) || 1)) * (W - PAD_L - PAD_R);
@@ -142,7 +148,7 @@ const selected = RANGES.some((r) => r.value === initialRange) ? initialRange : '
       for (let i = 0; i < 3; i++) {
         const v = lo + ((hi - lo) * (i + 0.5)) / 3, y = Y(v);
         svg.append(svgEl('line', { x1: PAD_L, x2: W - PAD_R, y1: y, y2: y, class: 'lc-guide' }));
-        const tx = svgEl('text', { x: W - 4, y: y + 4, 'text-anchor': 'end', class: 'lc-axis' }); tx.textContent = formatNumber(Math.round(v)); svg.append(tx);
+        const tx = svgEl('text', { x: W - 4, y: y + 4, 'text-anchor': 'end', class: 'lc-axis' }); tx.textContent = share ? formatPct(v, 1) : formatNumber(Math.round(v)); svg.append(tx);
       }
       // 3 fechas bajo el eje.
       [[t0, 'start'], [t0 + (t1 - t0) / 2, 'middle'], [t1, 'end']].forEach(([t, anchor]) => {
@@ -168,7 +174,7 @@ const selected = RANGES.some((r) => r.value === initialRange) ? initialRange : '
       svg.append(hair, dot);
 
       const last = points.filter((p) => p.v != null).pop();
-      plot.setAttribute('aria-label', T('js.aria', { latest: formatNumber(last.v), min: formatNumber(Math.min(...vals)), max: formatNumber(Math.max(...vals)) }));
+      plot.setAttribute('aria-label', T('js.aria', { latest: fv(last.v), min: fv(Math.min(...vals)), max: fv(Math.max(...vals)) }));
       status.hidden = true; plot.hidden = false;
 
       // Puntero: línea vertical, punto y burbuja dentro del gráfico.
@@ -181,7 +187,7 @@ const selected = RANGES.some((r) => r.value === initialRange) ? initialRange : '
         const px = X(best.t), py = Y(best.v);
         hair.setAttribute('x1', px); hair.setAttribute('x2', px); hair.setAttribute('visibility', 'visible');
         dot.setAttribute('cx', px); dot.setAttribute('cy', py); dot.setAttribute('visibility', 'visible');
-        bValue.textContent = formatNumber(best.v);
+        bValue.textContent = fv(best.v);
         bDate.textContent = new Date(best.t).toLocaleString(INTL_TAG, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
         bubble.hidden = false;
         const bw = bubble.offsetWidth, sx = (px / W) * r.width, sy = (py / H) * r.height;
@@ -210,7 +216,7 @@ const selected = RANGES.some((r) => r.value === initialRange) ? initialRange : '
       status.hidden = false; status.textContent = '–';
       root.querySelectorAll('[data-range-value]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.rangeValue === range)));
       try {
-        const r = await api(`/api/v2/history?metric=${encodeURIComponent(metric)}&range=${range}`);
+        const r = await api(`/api/v2/history?metric=${encodeURIComponent(metric)}&range=${range}${share ? '&share=true' : ''}`);
         if (my !== req) return;
         points = (r.points || []).map((p) => ({ t: new Date(p.t).getTime(), v: p.v })).filter((p) => isFinite(p.t));
         draw(); showGaps(r.gaps);

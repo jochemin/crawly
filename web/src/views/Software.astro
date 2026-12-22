@@ -45,6 +45,7 @@ const jsonLd = {
 
   <SoftwareField lang={lang} />
   <p class="lead" set:html={t('lead', { share: `<span class="num" id="core-share">${pct(core?.share)}</span>` })} />
+  <p class="lead" set:html={t('sw.coreKnots', { href: lp(lang, '/core-vs-knots') })} />
 
   <section>
     <h2>{t('clients')}</h2>

@@ -2,7 +2,7 @@
 import { snapshot, countryName, slug, pageCountries } from '../lib/snapshot.js';
 import { LOCALES, lp } from '../i18n/index.js';
 
-const STATIC_PAGES = ['/', '/nodes', '/software', '/decentralization', '/how-many-bitcoin-nodes', '/blocks', '/check', '/methodology', '/donate', '/app'];
+const STATIC_PAGES = ['/', '/nodes', '/software', '/core-vs-knots', '/decentralization', '/how-many-bitcoin-nodes', '/blocks', '/check', '/methodology', '/donate', '/app'];
 
 export function GET({ site }) {
   const base = site ? site.origin : 'https://example.invalid';

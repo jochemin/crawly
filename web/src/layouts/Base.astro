@@ -93,7 +93,7 @@ const clientTexts = Object.fromEntries(
     <main class="wrap"><slot /></main>
     <footer class="wrap site-footer muted">
       <p set:html={t('footer.about', { methodology: lp(lang, '/methodology') })} />
-      <p><a href={lp(lang, '/how-many-bitcoin-nodes')}>{t('footer.howMany')}</a> · <a href={lp(lang, '/nodes')}>{t('footer.byCountry')}</a></p>
+      <p><a href={lp(lang, '/how-many-bitcoin-nodes')}>{t('footer.howMany')}</a> · <a href={lp(lang, '/nodes')}>{t('footer.byCountry')}</a> · <a href={lp(lang, '/core-vs-knots')}>{t('footer.coreKnots')}</a></p>
       <p set:html={t('footer.app', { app: lp(lang, '/app') })} />
     </footer>
     <script type="application/json" data-i18n set:html={JSON.stringify(clientTexts).replace(/</g, '\\u003c')} />

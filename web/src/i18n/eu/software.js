@@ -14,6 +14,7 @@ export default {
   colNodes: 'Nodoak',
   colShare: 'Kuota',
   about: 'Bertsioa nola irakurtzen den: nodo bakoitzak bere version mezuko «user agent»aren bidez esaten dio Crawlyri zer software erabiltzen duen. Operadoreek testu hori alda dezakete; beraz, software-zifrak nodoek berek adierazitakoak dira, eta estimazio gisa hartu behar dira, ez egitate gisa.',
+  'sw.coreKnots': 'Zenbat nodok erabiltzen duten Bitcoin Core eta zenbatek Knots: <a href="{href}">Bitcoin Core eta Knots</a>.',
   'js.noData': 'Oraindik ez dago daturik.',
   'js.noSecurityFixes': 'Segurtasun-adabakirik gabe',
 };

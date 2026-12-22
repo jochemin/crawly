@@ -11,6 +11,7 @@ export default {
   'footer.about': 'Crawlyk Bitcoinen pareko sarearen mapa egiten du. Datuak etengabe eguneratzen dira; zifrak estimazioak dira, <a href="{methodology}">Nola neurtzen dugun</a> atalean azaldutako mugekin.',
   'footer.howMany': 'Zenbat Bitcoin nodo daude?',
   'footer.byCountry': 'Nodoak herrialdeka',
+  'footer.coreKnots': 'Bitcoin Core eta Knots',
   'footer.app': '<a href="{app}">Crawly Androiderako</a>, Google Playrekin edo gabe.',
   'error.api': 'Ezin izan da Crawlyren zerbitzariarekin konektatu. Kargatu berriro saiatzeko.',
   'time.minAgo': 'duela {n} min',

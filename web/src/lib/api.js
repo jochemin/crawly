@@ -53,7 +53,7 @@ export const formatPct = (n, digits = 1) =>
   n == null || Number.isNaN(Number(n))
     ? '–'
     : !KNOWN && LANG === 'eu'
-      ? `% ${new Intl.NumberFormat(TAG, { maximumFractionDigits: digits }).format(Number(n))}`
+      ? `%\u00a0${new Intl.NumberFormat(TAG, { maximumFractionDigits: digits }).format(Number(n))}`
       : new Intl.NumberFormat(TAG, { style: 'percent', maximumFractionDigits: digits }).format(Number(n) / 100);
 
 /** "4 min ago" in the page language, from an ISO time. */
