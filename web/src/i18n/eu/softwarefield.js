@@ -1,5 +1,5 @@
 export default {
-  title: 'Nodo eskuragarrien {share}k segurtasun-adabakirik jasotzen ez duen Bitcoin Core bertsio bat erabiltzen du.',
+  title: 'Nodo eskuragarrien artean, {share} segurtasun-adabakirik jasotzen ez duen Bitcoin Core bertsio batekin dabil.',
   foot: 'Puntu bakoitza 10 nodo da. Bitcoin Corek bere hiru bertsio nagusi berrienetan jasotzen ditu segurtasun-adabakiak. Eguneratua: {time}.',
   'js.coreSupported': 'Bitcoin Core {from}–{to}',
   'js.coreEol': 'Bitcoin Core {version} eta zaharragoak, segurtasun-adabakirik gabe',
