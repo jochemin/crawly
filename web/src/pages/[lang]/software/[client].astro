@@ -1,0 +1,13 @@
+---
+import View from '../../../views/Client.astro';
+import { clientPaths } from '../../../lib/client-paths.js';
+import { OTHER_LOCALES } from '../../../i18n/index.js';
+
+export function getStaticPaths() {
+  return OTHER_LOCALES.flatMap((lang) => clientPaths().map((p) => ({ params: { ...p.params, lang }, props: p.props })));
+}
+
+const { lang } = Astro.params;
+---
+
+<View lang={lang} {...Astro.props} />

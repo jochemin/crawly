@@ -1,17 +1,15 @@
 ---
 // Mapa de concentración: países que suman la mitad de los nodos localizados en naranja intenso.
+import { useT, jsTexts } from '../i18n/index.js';
+const { lang = 'en' } = Astro.props;
+const t = useT(lang, 'concentrationmap');
 ---
 <section class="band cm" data-concentration aria-labelledby="cm-title">
   <div class="band-inner">
-    <h1 id="cm-title" class="band-title">
-      Half of the Bitcoin nodes Crawly can locate are in just <span class="cm-n" data-countries>–</span>.
-    </h1>
+    <h1 id="cm-title" class="band-title" set:html={t('title', { countries: '<span class="cm-n" data-countries>–</span>' })} />
     <canvas data-map aria-hidden="true"></canvas>
     <p class="cm-note" data-names></p>
-    <p class="band-foot">
-      Located nodes only: those on Tor and I2P (<span data-anon>–</span> of all reachable nodes) have no location.{' '}
-      <span data-providers></span> Updated <span data-updated>–</span>.
-    </p>
+    <p class="band-foot" set:html={t('foot', { anon: '<span data-anon>–</span>', providers: '<span data-providers></span>', time: '<span data-updated>–</span>' })} />
   </div>
 </section>
 
@@ -22,13 +20,15 @@
   .cm-note b { color: var(--seen); font-weight: 600; }
 </style>
 
+<script type="application/json" data-i18n set:html={jsTexts(lang, 'concentrationmap')} />
+
 <script>
-  import { api, formatNumber, formatPct } from '../lib/api.js';
+  import { api, T, LANG, formatNumber, formatPct, INTL_TAG, regionNames } from '../lib/api.js';
   import grid from '../data/world-grid.json';
 
   const root = document.querySelector('[data-concentration]');
   const cv = root.querySelector('[data-map]');
-  const names = new Intl.DisplayNames(['en'], { type: 'region' });
+  const names = regionNames();
   const cells = {};
   for (const [cc, s] of Object.entries(grid.c)) {
     let prev = 0; const list = (cells[cc] = []);
@@ -69,23 +69,23 @@
       style[c.country] = inHalf ? { color: '#F2900F', alpha: 1 } : { color: '#F2900F', alpha: 0.18 + 0.5 * Math.sqrt(c.nodes / max) };
     }
     const n = half.length;
-    root.querySelector('[data-countries]').textContent = n === 1 ? 'one country' : `${n} countries`;
+    root.querySelector('[data-countries]').textContent = n === 1 ? T('js.oneCountry') : T('js.countries', { n: formatNumber(n) });
     const nm = (cc) => { try { return names.of(cc); } catch { return cc; } };
     const noteEl = root.querySelector('[data-names]'); noteEl.replaceChildren();
     half.forEach((c, i) => {
       const b = document.createElement('b'); b.textContent = nm(c.country);
       noteEl.append(b, ` ${formatPct((c.nodes / total) * 100)}`);
-      if (i < half.length - 1) noteEl.append(i === half.length - 2 ? ' and ' : ', ');
+      if (i < half.length - 1) noteEl.append(i === half.length - 2 ? T('js.and') : T('js.comma'));
     });
-    noteEl.append(`. The other ${formatNumber(list.length - n)} countries share the rest.`);
+    noteEl.append(T('js.rest', { n: formatNumber(list.length - n) }));
     if (d.anonymous_share != null) root.querySelector('[data-anon]').textContent = formatPct(d.anonymous_share, 0);
-    if (d.nakamoto_asn) root.querySelector('[data-providers]').textContent = `Half of located nodes run on ${d.nakamoto_asn} network providers.`;
-    if (d.updated_at) root.querySelector('[data-updated]').textContent = new Date(d.updated_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    if (d.nakamoto_asn) root.querySelector('[data-providers]').textContent = T('js.providers', { asn: formatNumber(d.nakamoto_asn) });
+    if (d.updated_at) root.querySelector('[data-updated]').textContent = new Date(d.updated_at).toLocaleTimeString(INTL_TAG, { hour: '2-digit', minute: '2-digit' });
     draw();
   }
 
   draw();
   let rt;
   window.addEventListener('resize', () => { clearTimeout(rt); rt = setTimeout(draw, 150); });
-  load().catch(() => { root.querySelector('.band-foot').textContent = "Couldn't reach the Crawly server. Reload to retry."; });
+  load().catch(() => { root.querySelector('.band-foot').textContent = T('js.error'); });
 </script>

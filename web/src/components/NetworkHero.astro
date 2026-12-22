@@ -1,26 +1,29 @@
 ---
 // Portada: corte de la red. Arriba, nodos que se pueden situar (por país, 1 punto = 10 nodos);
 // línea de flotación con Crawly; abajo, nodos solo por Tor/I2P/CJDNS/Yggdrasil (sin ubicación posible).
-import { snapshot, n } from '../lib/snapshot.js';
+import { snapshot } from '../lib/snapshot.js';
+import { useT, fmt, jsTexts } from '../i18n/index.js';
+
+const { lang = 'en' } = Astro.props;
+const t = useT(lang, 'networkhero');
+const f = fmt(lang);
 
 // Números iniciales desde el snapshot; el script del navegador los sobrescribe con datos en vivo.
 const S = snapshot.summary;
 const nets = S.networks || {};
 const hidden = ['onion', 'i2p', 'cjdns', 'yggdrasil'].reduce((a, k) => a + (nets[k] || 0), 0);
 const unlocated = Math.max((S.reachable ?? 0) - (snapshot.decentralization.geolocated ?? 0) - hidden, 0);
-const unlocatedText = unlocated > 0 ? `${n(unlocated)} more use a public address Crawly couldn't locate.` : '';
+const unlocatedText = unlocated > 0 ? t('js.unlocated', { n: f.n(unlocated) }) : '';
 const updated = S.updated_at
   ? new Date(S.updated_at).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', timeZone: 'UTC' })
   : '–';
 ---
 <section class="wl" data-waterline aria-labelledby="wl-title">
   <div class="wl-inner">
-    <h1 id="wl-title" class="wl-title">
-      Right now <span class="wl-n" data-total>{n(S.reachable)}</span> Bitcoin nodes accept connections from Crawly.
-    </h1>
+    <h1 id="wl-title" class="wl-title" set:html={t('title', { n: `<span class="wl-n" data-total>${f.n(S.reachable)}</span>` })} />
     <div class="wl-map">
       <canvas data-map aria-hidden="true"></canvas>
-      <p class="wl-caption wl-seen"><span class="wl-n" data-located>{n(snapshot.decentralization.geolocated)}</span> of them can be placed on a map.</p>
+      <p class="wl-caption wl-seen" set:html={t('located', { n: `<span class="wl-n" data-located>${f.n(snapshot.decentralization.geolocated)}</span>` })} />
     </div>
     <div class="wl-line" aria-hidden="true">
       <picture class="wl-crab">
@@ -29,12 +32,10 @@ const updated = S.updated_at
       </picture>
     </div>
     <div class="wl-deep">
-      <p class="wl-caption wl-hidden"><span class="wl-n" data-hidden>{n(hidden)}</span> can only be reached through Tor and I2P. Nobody can tell where they are.</p>
+      <p class="wl-caption wl-hidden" set:html={t('hidden', { n: `<span class="wl-n" data-hidden>${f.n(hidden)}</span>` })} />
       <canvas data-deep aria-hidden="true"></canvas>
     </div>
-    <p class="wl-foot">
-      One dot is 10 nodes. <span data-unlocated>{unlocatedText}</span> Updated <span data-updated>{updated}</span>.
-    </p>
+    <p class="wl-foot" set:html={t('foot', { unlocated: `<span data-unlocated>${unlocatedText}</span>`, time: `<span data-updated>${updated}</span>` })} />
   </div>
 </section>
 
@@ -73,8 +74,10 @@ const updated = S.updated_at
   }
 </style>
 
+<script type="application/json" data-i18n set:html={jsTexts(lang, 'networkhero')} />
+
 <script>
-  import { api, formatNumber } from '../lib/api.js';
+  import { api, T, formatNumber, INTL_TAG } from '../lib/api.js';
   import grid from '../data/world-grid.json';
 
   const PER_DOT = 10;
@@ -205,8 +208,8 @@ const updated = S.updated_at
     root.querySelector('[data-total]').textContent = formatNumber(s.reachable);
     root.querySelector('[data-located]').textContent = formatNumber(located);
     root.querySelector('[data-hidden]').textContent = formatNumber(hiddenCount);
-    if (unlocated > 0) root.querySelector('[data-unlocated]').textContent = `${formatNumber(unlocated)} more use a public address Crawly couldn't locate.`;
-    if (s.updated_at) root.querySelector('[data-updated]').textContent = new Date(s.updated_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    if (unlocated > 0) root.querySelector('[data-unlocated]').textContent = T('js.unlocated', { n: formatNumber(unlocated) });
+    if (s.updated_at) root.querySelector('[data-updated]').textContent = new Date(s.updated_at).toLocaleTimeString(INTL_TAG, { hour: '2-digit', minute: '2-digit' });
     place(d.countries || [], hiddenCount);
     animate();
   }
@@ -214,5 +217,5 @@ const updated = S.updated_at
   drawMap(0);
   let rt;
   window.addEventListener('resize', () => { clearTimeout(rt); rt = setTimeout(() => { drawMap(1); drawDeep(1); }, 150); });
-  load().catch(() => { root.querySelector('.wl-foot').textContent = "Couldn't reach the Crawly server. Reload to retry."; drawMap(1); });
+  load().catch(() => { root.querySelector('.wl-foot').textContent = T('error.api'); drawMap(1); });
 </script>

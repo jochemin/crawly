@@ -1,0 +1,21 @@
+// English texts for the Software page (namespace "software"). "js." keys are handed to the browser script.
+export default {
+  title: 'Bitcoin node software: Bitcoin Core vs Knots, versions | Crawly',
+  description: 'Bitcoin Core runs on {core} of reachable nodes and Bitcoin Knots on {knots}, while {eol} run a Bitcoin Core version that no longer receives security fixes. Data from {date}.',
+  'ld.name': 'Bitcoin node software versions',
+  error: "Couldn't reach the Crawly server. Reload to retry.",
+  lead: 'Bitcoin Core runs on {share} of reachable nodes.',
+  clients: 'Clients',
+  showAll: 'Show all',
+  coreMajors: 'Bitcoin Core major versions',
+  eolNote: '{share} of reachable nodes ({nodes}) run a Bitcoin Core version that no longer receives security fixes.',
+  versions: 'Versions',
+  colClient: 'Client',
+  colVersion: 'Version',
+  colNodes: 'Nodes',
+  colShare: 'Share',
+  about: 'How the version is read: every node tells Crawly which software it runs through the user agent it sends in its version message. Operators can change that string, so the software figures are self-reported and should be taken as an estimate, not a fact.',
+  'sw.coreKnots': 'How many nodes run Bitcoin Core and how many Knots: <a href="{href}">Bitcoin Core vs Knots</a>.',
+  'js.noData': 'No data yet.',
+  'js.noSecurityFixes': 'No security fixes',
+};

@@ -30,7 +30,11 @@ pub mod p2p;
 pub mod probe;
 #[path = "p2p/inbound.rs"]
 pub mod inbound;
+#[path = "p2p/watch.rs"]
+pub mod watch;
 pub mod donate;
+pub mod blocks;
+pub mod badge;
 use crate::db::NodeToScan;
 
 #[derive(Serialize)]
@@ -473,7 +477,10 @@ async fn main() -> anyhow::Result<()> {
         .route("/api/v2/summary", get(get_summary_v2_api))
         .route("/api/v2/nonlistening", get(get_nonlistening_v2_api))
         .route("/api/v2/events/stats", get(get_events_stats_v2_api))
+        .route("/api/v2/blocks", get(blocks::blocks_api))
+        .route("/api/v2/propagation", get(blocks::propagation_api))
         .route("/api/v2/node/{address}", get(find_node_v2_api))
+        .route("/api/v2/badge/{address}", get(badge::badge_api))
         .route("/api/v2/history", get(get_history_v2_api))
         .route("/api/v2/export/nodes.csv", get(export_nodes_csv_api))
         .route(
@@ -566,16 +573,23 @@ async fn main() -> anyhow::Result<()> {
 
     tokio::spawn(run_stats_cache_task((*db).clone(), stats_cache.clone()));
     tokio::spawn(run_db_cleanup_task((*db).clone(), shutdown_tx.subscribe()));
+    // Repaso de geolocalización de todas las IP: al arrancar y tras cada
+    // actualización de las bases GeoIP (antes solo se geolocalizaban los
+    // nodos nuevos, con lo que el país/ASN se quedaba el de su descubrimiento).
+    let regeo_pending = Arc::new(std::sync::atomic::AtomicBool::new(true));
     tokio::spawn(run_ip_enrichment_task(
         (*db).clone(),
         geo_ip_reader.clone(),
         asn_reader.clone(),
+        regeo_pending.clone(),
     ));
     tokio::spawn(run_geoip_update_task(
         geo_ip_reader.clone(),
         asn_reader.clone(),
+        regeo_pending.clone(),
     ));
     tokio::spawn(run_inbound_flush_task((*db).clone()));
+    tokio::spawn(crate::watch::run_watch_task((*db).clone(), watch_peers_from_env()));
 
     // Rotación de la dirección de donación cuando recibe fondos
     // (solo si la clave de la cuenta está configurada).
@@ -629,6 +643,12 @@ async fn run_db_cleanup_task(db: db::Database, mut shutdown_rx: broadcast::Recei
                         e
                     );
                 }
+                if let Err(e) = db.clean_block_announcements().await {
+                    tracing::error!(
+                        "[Mantenimiento] Fallo al limpiar block_announcements: {}",
+                        e
+                    );
+                }
             }
             _ = shutdown_rx.recv() => {
                 tracing::info!("[Mantenimiento] Tarea de limpieza terminando...");
@@ -642,11 +662,66 @@ async fn run_ip_enrichment_task(
     db: db::Database,
     city_reader: common::GeoIpReader,
     asn_reader: common::GeoIpAsnReader,
+    regeo_pending: Arc<std::sync::atomic::AtomicBool>,
 ) {
+    use std::sync::atomic::Ordering;
     let mut interval = tokio::time::interval(Duration::from_secs(300));
+    // Cursor del repaso completo (por dirección, en lotes de 2000).
+    let mut regeo_cursor = String::new();
+    let mut regeo_changed: u64 = 0;
 
     loop {
         interval.tick().await;
+
+        if regeo_pending.load(Ordering::Relaxed) {
+            match db.ip_addresses_after(&regeo_cursor, 2000).await {
+                Ok(batch) => {
+                    for ip_str in &batch {
+                        if let Ok(ip_addr) = ip_str.parse::<IpAddr>() {
+                            let geo = city_reader.lookup(ip_addr).unwrap_or_default();
+                            let asn = asn_reader.lookup(ip_addr).unwrap_or_default();
+                            // Sin dato en ninguna base: se conserva lo que haya.
+                            if geo.country.is_empty() && asn.isp.is_empty() {
+                                continue;
+                            }
+                            match db
+                                .refresh_ip_info(
+                                    ip_str,
+                                    &geo.country,
+                                    &geo.city,
+                                    geo.latitude,
+                                    geo.longitude,
+                                    &asn.isp,
+                                    &asn.asn.to_string(),
+                                )
+                                .await
+                            {
+                                Ok(true) => regeo_changed += 1,
+                                Ok(false) => {}
+                                Err(e) => tracing::error!(
+                                    "[Mantenimiento] Fallo al regeolocalizar {}: {}",
+                                    ip_str,
+                                    e
+                                ),
+                            }
+                        }
+                    }
+                    if batch.len() < 2000 {
+                        tracing::info!(
+                            "[Mantenimiento] Repaso de GeoIP terminado: {} direcciones cambiaron de país o proveedor.",
+                            regeo_changed
+                        );
+                        regeo_pending.store(false, Ordering::Relaxed);
+                        regeo_cursor.clear();
+                        regeo_changed = 0;
+                    } else if let Some(last) = batch.last() {
+                        regeo_cursor = last.clone();
+                    }
+                }
+                Err(e) => tracing::error!("[Mantenimiento] Fallo al leer IPs para el repaso de GeoIP: {}", e),
+            }
+        }
+
         if let Ok(ips) = db.ip_info_list().await {
             if ips.is_empty() {
                 continue;
@@ -690,6 +765,7 @@ async fn run_ip_enrichment_task(
 async fn run_geoip_update_task(
     city_reader: common::GeoIpReader,
     asn_reader: common::GeoIpAsnReader,
+    regeo_pending: Arc<std::sync::atomic::AtomicBool>,
 ) {
     let client = reqwest::Client::new();
     let license_key = match std::env::var("MAXMIND_LICENSE_KEY") {
@@ -700,46 +776,42 @@ async fn run_geoip_update_task(
         }
     };
 
-    // Al arrancar, la primera actualización solo se ejecuta si el archivo
-    // City no existe o tiene más de 7 días de antigüedad.
-    if geoip_db_is_stale("GeoLite2-City.mmdb") {
-        update_geoip_db(
-            &client,
-            &license_key,
-            "GeoLite2-City",
-            "GeoLite2-City.mmdb",
-            || city_reader.reload(),
-        )
-        .await;
-    } else {
-        tracing::info!("[Mantenimiento] GeoIP: GeoLite2-City vigente; se omite la actualización inicial.");
-    }
-
-    let mut interval = tokio::time::interval(Duration::from_secs(60 * 60 * 24 * 7));
-    // El primer tick de un interval es inmediato; el arranque ya se cubrió arriba.
-    interval.tick().await;
+    // Cada base se comprueba por separado al arrancar y luego cada 6 horas, y
+    // se descarga si falta o tiene más de 7 días. Antes la ASN solo se
+    // actualizaba tras 7 días seguidos sin reiniciar (nunca: se despliega más
+    // a menudo) y seguía siendo la de sept. 2025.
+    let mut interval = tokio::time::interval(Duration::from_secs(60 * 60 * 6));
     loop {
         interval.tick().await;
 
-        update_geoip_db(
-            &client,
-            &license_key,
-            "GeoLite2-City",
-            "GeoLite2-City.mmdb",
-            || city_reader.reload(),
-        )
-        .await;
+        if geoip_db_is_stale("GeoLite2-City.mmdb") {
+            if update_geoip_db(
+                &client,
+                &license_key,
+                "GeoLite2-City",
+                "GeoLite2-City.mmdb",
+                || city_reader.reload(),
+            )
+            .await
+            {
+                regeo_pending.store(true, std::sync::atomic::Ordering::Relaxed);
+            }
+            sleep(Duration::from_secs(5)).await;
+        }
 
-        sleep(Duration::from_secs(5)).await;
-
-        update_geoip_db(
-            &client,
-            &license_key,
-            "GeoLite2-ASN",
-            "GeoLite2-ASN.mmdb",
-            || asn_reader.reload(),
-        )
-        .await;
+        if geoip_db_is_stale("GeoLite2-ASN.mmdb") {
+            if update_geoip_db(
+                &client,
+                &license_key,
+                "GeoLite2-ASN",
+                "GeoLite2-ASN.mmdb",
+                || asn_reader.reload(),
+            )
+            .await
+            {
+                regeo_pending.store(true, std::sync::atomic::Ordering::Relaxed);
+            }
+        }
     }
 }
 
@@ -751,20 +823,22 @@ async fn update_geoip_db<F>(
     edition_id: &str,
     final_filename: &str,
     reload: F,
-) where
+) -> bool
+where
     F: FnOnce() -> anyhow::Result<()>,
 {
     if let Err(e) =
         download_and_update_maxmind_db(client, license_key, edition_id, final_filename).await
     {
         tracing::error!("GeoIP: fallo al actualizar {}: {}", edition_id, e);
-        return;
+        return false;
     }
     if let Err(e) = reload() {
         tracing::error!("GeoIP: fallo al recargar {}: {}", edition_id, e);
-        return;
+        return false;
     }
     tracing::info!("GeoIP: {} actualizada", edition_id);
+    true
 }
 
 /// Devuelve true si el archivo mmdb de GeoIP no existe o su última
@@ -932,7 +1006,7 @@ async fn get_stats(
 /// columna `address`: elimina el puerto de las formas "host:puerto" y
 /// "[ipv6]:puerto", y los corchetes de una IPv6 entre corchetes. Una IPv6
 /// sin corchetes (con varios ':') se deja intacta.
-fn normalize_node_address(raw: &str) -> String {
+pub(crate) fn normalize_node_address(raw: &str) -> String {
     let trimmed = raw.trim();
     if let Some(rest) = trimmed.strip_prefix('[') {
         return match rest.split_once("]:") {
@@ -1098,6 +1172,9 @@ async fn run_listener_mode(db: Arc<crate::db::Database>) -> anyhow::Result<()> {
         run_inbound_flush_task(crate::db::Database(db_clone_flush.0.clone())).await;
     });
 
+    // Vigilancia de bloques (propagación) también desde este punto de vista.
+    tokio::spawn(crate::watch::run_watch_task(crate::db::Database(db.0.clone()), watch_peers_from_env()));
+
     match tokio::signal::ctrl_c().await {
         Ok(()) => tracing::info!("Recibida señal de terminación (Ctrl+C)"),
         Err(err) => tracing::error!("Error escuchando señal de terminación: {}", err),
@@ -1156,6 +1233,18 @@ async fn run_announcer_task(db: db::Database) {
 
 /// Reintenta cada 60 s los registros de pares entrantes que quedaron
 /// pendientes en la cola de inbound.rs (la BBDD falló al registrarlos).
+/// CRAWLY_WATCH_PEERS: nº de conexiones de vigilancia de bloques (0 = desactivado).
+fn watch_peers_from_env() -> usize {
+    match env::var("CRAWLY_WATCH_PEERS") {
+        Err(_) => 0,
+        Ok(v) if v.trim().is_empty() => 0,
+        Ok(v) => v.trim().parse().unwrap_or_else(|_| {
+            tracing::warn!("CRAWLY_WATCH_PEERS no válido ({:?}): vigilancia de bloques desactivada", v);
+            0
+        }),
+    }
+}
+
 async fn run_inbound_flush_task(db: db::Database) {
     let mut interval = tokio::time::interval(Duration::from_secs(60));
     loop {
@@ -1299,6 +1388,8 @@ async fn check_donation_rotation(
 /// cuentan (ni podan nodos) y se abre un hueco en data_gaps.
 struct OutageBreaker {
     consecutive_failures: std::collections::HashMap<&'static str, u32>,
+    /// Último éxito de cada red (o la primera vez que se vio la red).
+    last_success: std::collections::HashMap<&'static str, std::time::Instant>,
     active: std::collections::HashSet<&'static str>,
 }
 
@@ -1306,6 +1397,7 @@ impl OutageBreaker {
     fn new() -> Self {
         Self {
             consecutive_failures: std::collections::HashMap::new(),
+            last_success: std::collections::HashMap::new(),
             active: std::collections::HashSet::new(),
         }
     }
@@ -1333,15 +1425,34 @@ impl OutageBreaker {
 
     /// Anota un éxito; devuelve true si cierra un corte.
     fn success(&mut self, network: &'static str) -> bool {
+        self.success_at(network, std::time::Instant::now())
+    }
+
+    fn success_at(&mut self, network: &'static str, now: std::time::Instant) -> bool {
         self.consecutive_failures.insert(network, 0);
+        self.last_success.insert(network, now);
         self.active.remove(network)
     }
 
+    /// Tiempo mínimo sin ningún éxito para hablar de corte. Con 100 nodos en
+    /// paralelo y muchas direcciones muertas, 400 fallos seguidos pueden
+    /// juntarse en menos de un minuto sin que pase nada (falsos cortes de
+    /// 10-120 s en dic. 2026).
+    const MIN_SILENCE: Duration = Duration::from_secs(300);
+
     /// Anota un fallo; devuelve (en_corte, empieza_ahora).
     fn failure(&mut self, network: &'static str) -> (bool, bool) {
+        self.failure_at(network, std::time::Instant::now())
+    }
+
+    fn failure_at(&mut self, network: &'static str, now: std::time::Instant) -> (bool, bool) {
+        let since = *self.last_success.entry(network).or_insert(now);
         let n = self.consecutive_failures.entry(network).or_insert(0);
         *n += 1;
-        if *n >= Self::threshold(network) && !self.active.contains(network) {
+        if *n >= Self::threshold(network)
+            && now.saturating_duration_since(since) >= Self::MIN_SILENCE
+            && !self.active.contains(network)
+        {
             self.active.insert(network);
             return (true, true);
         }
@@ -2618,5 +2729,49 @@ mod tests {
         assert_eq!(parse_before_param("2026-12-15"), None); // solo fecha
         assert_eq!(parse_before_param("10:30:00"), None); // solo hora
         assert_eq!(parse_before_param("2026-13-40T99:99:99Z"), None); // fecha inválida
+    }
+}
+
+#[cfg(test)]
+mod outage_breaker_tests {
+    use super::*;
+    use std::time::Instant;
+
+    #[test]
+    fn rafaga_corta_de_fallos_no_es_corte() {
+        let mut b = OutageBreaker::new();
+        let t0 = Instant::now();
+        b.success_at("clearnet", t0);
+        for i in 0..1000 {
+            let (outage, starts) = b.failure_at("clearnet", t0 + Duration::from_millis(i * 50));
+            assert!(!outage && !starts);
+        }
+    }
+
+    #[test]
+    fn muchos_fallos_y_5_min_sin_exito_es_corte() {
+        let mut b = OutageBreaker::new();
+        let t0 = Instant::now();
+        b.success_at("onion", t0);
+        for _ in 0..200 {
+            b.failure_at("onion", t0 + Duration::from_secs(10));
+        }
+        assert!(!b.active.contains("onion"));
+        let (outage, starts) = b.failure_at("onion", t0 + Duration::from_secs(301));
+        assert!(outage && starts);
+        let (outage, starts) = b.failure_at("onion", t0 + Duration::from_secs(302));
+        assert!(outage && !starts);
+        assert!(b.success_at("onion", t0 + Duration::from_secs(400)));
+    }
+
+    #[test]
+    fn pocos_fallos_aunque_pase_tiempo_no_es_corte() {
+        let mut b = OutageBreaker::new();
+        let t0 = Instant::now();
+        b.success_at("clearnet", t0);
+        for i in 0..399 {
+            let (outage, _) = b.failure_at("clearnet", t0 + Duration::from_secs(600 + i));
+            assert!(!outage);
+        }
     }
 }

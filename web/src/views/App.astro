@@ -1,0 +1,70 @@
+---
+import Base from '../layouts/Base.astro';
+import { useT } from '../i18n/index.js';
+
+interface Props { lang: string }
+const { lang } = Astro.props;
+const t = useT(lang, 'app');
+
+const fingerprint = '57:F0:2A:A8:5D:20:A2:2B:E1:1D:A1:40:F0:32:A6:A0:8D:A1:B4:9E:E6:5C:76:77:07:62:DA:40:D2:83:EC:15';
+
+const jsonLd = {
+  '@context': 'https://schema.org',
+  '@type': 'SoftwareApplication',
+  name: 'Crawly',
+  inLanguage: lang,
+  operatingSystem: 'Android',
+  applicationCategory: 'UtilitiesApplication',
+  offers: { '@type': 'Offer', price: 0, priceCurrency: 'USD' },
+  url: new URL('/app', Astro.site).toString(),
+  downloadUrl: 'https://play.google.com/store/apps/details?id=com.crawly.app',
+  license: 'https://opensource.org/licenses/MIT',
+  isAccessibleForFree: true,
+};
+---
+
+<Base lang={lang} path="/app" title={t('title')} description={t('description')} jsonLd={jsonLd}>
+  <section class="band ap" aria-labelledby="ap-title">
+    <div class="band-inner">
+      <h1 id="ap-title" class="band-title">{t('h1')}</h1>
+      <div class="ap-actions">
+        <a class="ap-btn ap-btn-main" href="https://play.google.com/store/apps/details?id=com.crawly.app">{t('btnPlay')}</a>
+        <a class="ap-btn" href="https://github.com/jochemin/crawly/releases/latest">{t('btnApk')}</a>
+      </div>
+      <p class="band-foot">{t('foot')}</p>
+    </div>
+  </section>
+  <div class="ap-more">
+    <section>
+      <h2>{t('withoutPlay.h')}</h2>
+      <ul>
+        <li>{t('withoutPlay.p1')}</li>
+        <li set:html={t('withoutPlay.p2')} />
+        <li set:html={t('withoutPlay.p3')} />
+      </ul>
+    </section>
+    <section>
+      <h2>{t('signature.h')}</h2>
+      <p>{t('signature.p1')}</p>
+      <p class="ap-fp">{fingerprint}</p>
+      <p>{t('signature.p2')}</p>
+    </section>
+  </div>
+</Base>
+
+<style is:global>
+  .ap .band-title { max-width: 22ch; }
+  .ap-actions { display: flex; gap: 12px; flex-wrap: wrap; }
+  .ap-btn {
+    font: 600 16px/1 Barlow, sans-serif; min-height: 46px; padding: 0 24px; border-radius: 999px;
+    display: inline-flex; align-items: center; text-decoration: none;
+    background: transparent; color: var(--text); border: 1px solid var(--text2);
+  }
+  .ap-btn-main { background: var(--seen); color: #13202E; border-color: var(--seen); }
+  .ap-btn:focus-visible { outline: 2px solid var(--text); outline-offset: 3px; }
+  .ap-more { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 8px 56px; max-width: 1080px; }
+  .ap-more h2 { font-size: 22px; margin: 0 0 10px; }
+  .ap-more ul { margin: 0 0 24px; padding-left: 1.1em; }
+  .ap-more li, .ap-more p { margin: 0 0 10px; max-width: 60ch; }
+  .ap-fp { font: 500 15px/1.6 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; overflow-wrap: anywhere; user-select: all; }
+</style>

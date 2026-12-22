@@ -22,6 +22,14 @@ export const countryName = (code) => { try { return REGION.of(code) || code; } c
 export const slug = (s) => String(s).normalize("NFKD").replace(/[̀-ͯ]/g, "").toLowerCase()
   .replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
 
-/** Countries that get their own page (enough nodes to be meaningful), biggest first. */
-export const pageCountries = () =>
-  (snapshot.decentralization.countries ?? []).filter((c) => c.nodes >= snapshot.min_country_nodes);
+/** Countries that get their own page, biggest first: those with enough nodes now, plus every country
+ *  that ever had a page (snapshot.known_countries), so a published URL never turns into a 404 when a
+ *  country dips below the threshold. A known country missing from today's data shows 0 nodes. */
+export const pageCountries = () => {
+  const known = new Set(snapshot.known_countries ?? []);
+  const all = snapshot.decentralization.countries ?? [];
+  const list = all.filter((c) => c.nodes >= snapshot.min_country_nodes || known.has(c.country));
+  const have = new Set(list.map((c) => c.country));
+  for (const code of [...known].sort()) if (!have.has(code)) list.push({ country: code, nodes: 0, share: 0 });
+  return list;
+};

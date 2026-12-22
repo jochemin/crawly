@@ -7,6 +7,8 @@ import {
     ActivityIndicator,
     TouchableOpacity,
     Alert,
+    Switch,
+    AppState,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
@@ -15,6 +17,67 @@ import { fetchNodeDetails, fetchNodeV2 } from '../services/api';
 import { useFavorites } from '../services/FavoritesContext';
 import { formatPct, timeAgo } from '../utils/format';
 import { useTheme } from '../theme';
+import { getAlertsEnabled, setAlertsEnabled } from '../services/alerts';
+import {
+    alertsAvailable,
+    hasNotificationPermission,
+    requestNotificationPermission,
+} from '../../modules/crawly-alerts';
+
+// Switch for background alerts. Shown only where the native module exists (Android builds).
+const AlertsCard = ({ favorites, styles, theme }) => {
+    const [enabled, setEnabled] = useState(false);
+    const [permission, setPermission] = useState(true);
+
+    const refresh = useCallback(async () => {
+        setEnabled(await getAlertsEnabled());
+        setPermission(await hasNotificationPermission());
+    }, []);
+
+    useEffect(() => {
+        refresh();
+        const sub = AppState.addEventListener('change', (s) => {
+            if (s === 'active') refresh();
+        });
+        return () => sub.remove();
+    }, [refresh]);
+
+    if (!alertsAvailable()) return null;
+
+    const toggle = async (value) => {
+        setEnabled(value);
+        if (value && !(await hasNotificationPermission())) {
+            await requestNotificationPermission();
+        }
+        await setAlertsEnabled(value, favorites);
+        setPermission(await hasNotificationPermission());
+    };
+
+    return (
+        <View style={styles.alertsCard}>
+            <View style={styles.alertsRow}>
+                <View style={styles.alertsTextWrap}>
+                    <Text style={styles.alertsTitle}>Alert me when a node goes down</Text>
+                    <Text style={styles.alertsText}>
+                        Your phone checks your starred nodes about every 30 minutes and notifies you
+                        when one stops accepting connections or comes back.
+                    </Text>
+                </View>
+                <Switch
+                    value={enabled}
+                    onValueChange={toggle}
+                    trackColor={{ true: theme.colors.signal, false: theme.colors.line }}
+                    accessibilityLabel="Alert me when a node goes down"
+                />
+            </View>
+            {enabled && !permission && (
+                <Text style={styles.alertsWarn}>
+                    Notifications are turned off for Crawly. Allow them in the phone settings to get alerts.
+                </Text>
+            )}
+        </View>
+    );
+};
 
 const SOFTWARE_NAMES = {
     satoshi: 'Bitcoin Core',
@@ -307,6 +370,7 @@ const MyNodesScreen = () => {
 
     return (
         <SafeAreaView style={styles.container} edges={['bottom', 'left', 'right']}>
+            <AlertsCard favorites={favorites} styles={styles} theme={theme} />
             <FlatList
                 style={styles.group}
                 data={favorites}
@@ -323,6 +387,21 @@ const MyNodesScreen = () => {
 
 const makeStyles = (theme) =>
     StyleSheet.create({
+        alertsCard: {
+            backgroundColor: theme.colors.surface,
+            borderWidth: 1,
+            borderColor: theme.colors.line,
+            borderRadius: theme.radius.list,
+            padding: theme.spacing.md,
+            marginHorizontal: theme.spacing.lg,
+            marginTop: theme.spacing.md,
+            marginBottom: theme.spacing.md,
+        },
+        alertsRow: { flexDirection: 'row', alignItems: 'center' },
+        alertsTextWrap: { flex: 1, marginRight: theme.spacing.md },
+        alertsTitle: { ...theme.typography.body, color: theme.colors.ink, fontWeight: '600' },
+        alertsText: { ...theme.typography.label, color: theme.colors.ink2, marginTop: theme.spacing.xs },
+        alertsWarn: { ...theme.typography.label, color: theme.colors.down, marginTop: theme.spacing.sm },
         container: {
             flex: 1,
             backgroundColor: theme.colors.paper,

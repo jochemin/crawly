@@ -1,7 +1,6 @@
 ---
-import Base from '../../layouts/Base.astro';
-import Sparkline from '../../components/Sparkline.astro';
-import { snapshot, n, pct, asOf, countryName, slug, pageCountries } from '../../lib/snapshot.js';
+import View from '../../views/Country.astro';
+import { countryName, slug, pageCountries } from '../../lib/snapshot.js';
 
 export function getStaticPaths() {
   return pageCountries().map((c) => ({
@@ -9,98 +8,5 @@ export function getStaticPaths() {
     props: { country: c },
   }));
 }
-
-const c = Astro.props.country;
-const Country = countryName(c.country);
-const path = `/nodes/${slug(Country)}`;
-
-const D = snapshot.decentralization ?? {};
-const allCountries = D.countries ?? [];
-const rank = allCountries.findIndex((x) => x.country === c.country) + 1;
-
-const listed = pageCountries();
-const idx = listed.findIndex((x) => x.country === c.country);
-const prev = idx > 0 ? listed[idx - 1] : null;
-const next = idx >= 0 && idx < listed.length - 1 ? listed[idx + 1] : null;
-
-const points = snapshot.history?.country_90d?.[c.country] ?? [];
-const valid = points.filter((p) => p.v != null);
-const enough = valid.length >= 14; // under two weeks of data the chart says nothing
-const delta = valid.length >= 2 ? valid[valid.length - 1].v - valid[0].v : null;
-const signed = (v) => (v == null ? '–' : `${v > 0 ? '+' : v < 0 ? '−' : ''}${n(Math.abs(v))}`);
-
-const description = `${n(c.nodes)} reachable Bitcoin nodes in ${Country}, ${pct(c.share)} of the nodes Crawly could locate, as of ${asOf()}.`;
-
-const jsonLd = {
-  '@context': 'https://schema.org',
-  '@type': 'Dataset',
-  name: `Bitcoin nodes in ${Country}`,
-  description,
-  url: new URL(path, Astro.site).toString(),
-  spatialCoverage: { '@type': 'Place', name: Country },
-  dateModified: snapshot.generated_at,
-  isAccessibleForFree: true,
-  license: 'https://opensource.org/licenses/MIT',
-  creator: { '@type': 'Organization', name: 'Crawly', url: new URL('/', Astro.site).toString() },
-};
 ---
-
-<Base title={`Bitcoin nodes in ${Country}: how many and where | Crawly`} description={description} path={path} jsonLd={jsonLd}>
-  <span id="country-code" data-code={c.country} hidden></span>
-  <div id="error" class="error" role="alert" hidden>Couldn't reach the Crawly server. Reload to retry.</div>
-
-  <h1>Bitcoin nodes in {Country}</h1>
-
-  <p class="lead">
-    Crawly can reach <span class="num" id="node-count">{n(c.nodes)}</span> Bitcoin nodes in {Country},{' '}
-    <span class="num" id="share">{pct(c.share)}</span> of the nodes Crawly could locate, as of {asOf()}.{' '}
-    That ranks {Country} <span class="num">{rank > 0 ? n(rank) : '–'}</span> of <span class="num">{n(allCountries.length)}</span> countries.
-  </p>
-
-  {enough && <section>
-    <h2>Last 90 days</h2>
-    <Sparkline points={points} label={`Reachable nodes in ${Country}, last 90 days`} />
-    {valid.length >= 2 ? (
-      <p class="muted">Change between the first and last valid point: <span class="num">{signed(delta)}</span>.</p>
-    ) : null}
-  </section>}
-
-  <p class="note">
-    Nodes on Tor and I2P have no location, so they are not counted per country. The shares above are
-    over located nodes, not over all reachable nodes. See <a href="/methodology">how Crawly measures</a>.
-  </p>
-
-  <nav class="counav" aria-label="Country pages">
-    <a href="/decentralization">All countries and providers</a>
-    {prev && <a href={`/nodes/${slug(countryName(prev.country))}`}>More nodes: {countryName(prev.country)}</a>}
-    {next && <a href={`/nodes/${slug(countryName(next.country))}`}>Fewer nodes: {countryName(next.country)}</a>}
-  </nav>
-</Base>
-
-<style is:global>
-  .error {
-    background: var(--surface); border: 1px solid var(--down); color: var(--down);
-    border-radius: var(--radius-list); padding: 12px 16px; margin-bottom: 20px; font-weight: 500;
-  }
-
-  .lead { max-width: 640px; }
-  .note { margin-top: 36px; max-width: 640px; }
-  .counav { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 28px; }
-</style>
-
-<script>
-  import { api, formatNumber, formatPct } from '../../lib/api.js';
-
-  const el = (id) => document.getElementById(id);
-  const CODE = el('country-code')?.dataset.code;
-
-  async function load() {
-    const data = await api('/api/v2/decentralization');
-    const live = (data.countries ?? []).find((x) => x.country === CODE);
-    if (!live) return;
-    el('node-count').textContent = formatNumber(live.nodes);
-    el('share').textContent = formatPct(live.share);
-  }
-
-  load().catch(() => { el('error').hidden = false; });
-</script>
+<View lang="en" country={Astro.props.country} />

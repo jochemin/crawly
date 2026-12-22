@@ -1,0 +1,26 @@
+// English texts for the Decentralization page (namespace "decentralization").
+// Keys prefixed "js." are also handed to the browser script (see jsTexts).
+export default {
+  title: 'Where Bitcoin nodes run: countries and hosting providers | Crawly',
+  description: '{country} holds {share} of located Bitcoin nodes, and {hosting} of located nodes run in data centres. Data from {date}.',
+  'jsonld.name': 'Bitcoin nodes by country and hosting provider',
+  anon: 'On Tor or I2P',
+  hosting: 'In data centres',
+  hostingHint: 'Of located nodes',
+  nakamotoCountry: 'Countries to reach half',
+  nakamotoCountryHint: 'Fewest countries holding over 50% of located nodes',
+  nakamotoAsn: 'Providers to reach half',
+  countries: 'Countries',
+  country: 'Country',
+  nodes: 'Nodes',
+  share: 'Share',
+  providers: 'Providers',
+  provider: 'Provider',
+  asn: 'AS number',
+  type: 'Type',
+  showAll: 'Show all',
+  about: 'Nodes on Tor, I2P and other hidden networks cannot be geolocated, and that anonymity is a strength of the network rather than a gap in the data. The tables below cover the {located} located nodes out of the {reachable} reachable nodes, so their country and provider shares are over located nodes, not over all reachable nodes.',
+  'js.noData': 'No data yet.',
+  'js.hosting': 'Data centre',
+  'js.residential': 'Residential or other',
+};

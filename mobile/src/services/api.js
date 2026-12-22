@@ -218,3 +218,24 @@ export const checkNode = async (address, port) => {
     throw error;
   }
 };
+
+export const fetchBlocks = async (limit = 20) => {
+  try {
+    return await request(`/api/v2/blocks?limit=${limit}`);
+  } catch (error) {
+    console.error('Error fetching blocks:', error);
+    throw error;
+  }
+};
+
+export const fetchPropagation = async (days = 7) => {
+  try {
+    return await request(`/api/v2/propagation?days=${days}`);
+  } catch (error) {
+    console.error('Error fetching propagation:', error);
+    throw error;
+  }
+};
+
+// Same server for the background alerts (modules/crawly-alerts).
+export const API_BASE_URL = BASE_URL;

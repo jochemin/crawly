@@ -49,6 +49,18 @@ pub struct NodeDetail {
     pub next_attempt_time: Option<chrono::DateTime<chrono::Utc>>,
 }
 
+/// Anuncio de un bloque: cuándo lo anunció un peer observado desde un punto
+/// de vista (vantage) concreto de Crawly.
+#[derive(Debug, Clone)]
+pub struct BlockAnnouncement {
+    pub block_hash: String,
+    pub vantage: String,
+    pub peer: String,
+    pub network: String,
+    pub software: Option<String>,
+    pub announced_at: chrono::DateTime<chrono::Utc>,
+}
+
 /// Fila del export CSV público: los datos de un nodo alcanzable tal y como
 /// se vuelcan en /api/v2/export/nodes.csv.
 pub struct ExportNode {
@@ -552,6 +564,102 @@ impl Database {
         Ok(())
     }
 
+    /// Inserta anuncios de bloques en lotes con una sola sentencia (UNNEST
+    /// de arrays), ignorando los que ya existieran (ON CONFLICT DO
+    /// NOTHING). Devuelve el número de filas insertadas; con una lista
+    /// vacía no toca la base de datos.
+    pub async fn insert_block_announcements(
+        &self,
+        rows: &[BlockAnnouncement],
+    ) -> Result<u64> {
+        if rows.is_empty() {
+            return Ok(0);
+        }
+
+        let block_hashes: Vec<&str> =
+            rows.iter().map(|r| r.block_hash.as_str()).collect();
+        let vantages: Vec<&str> = rows.iter().map(|r| r.vantage.as_str()).collect();
+        let peers: Vec<&str> = rows.iter().map(|r| r.peer.as_str()).collect();
+        let networks: Vec<&str> = rows.iter().map(|r| r.network.as_str()).collect();
+        let softwares: Vec<Option<&str>> =
+            rows.iter().map(|r| r.software.as_deref()).collect();
+        let announced_ats: Vec<chrono::DateTime<chrono::Utc>> =
+            rows.iter().map(|r| r.announced_at).collect();
+
+        let result = sqlx::query(
+            r#"
+            INSERT INTO block_announcements (block_hash, vantage, peer, network, software, announced_at)
+            SELECT
+                unnest($1::text[]),
+                unnest($2::text[]),
+                unnest($3::text[]),
+                unnest($4::text[]),
+                unnest($5::text[]),
+                unnest($6::timestamptz[])
+            ON CONFLICT DO NOTHING
+            "#,
+        )
+        .bind(&block_hashes)
+        .bind(&vantages)
+        .bind(&peers)
+        .bind(&networks)
+        .bind(&softwares)
+        .bind(&announced_ats)
+        .execute(&self.0)
+        .await
+        .context("Error al insertar anuncios de bloques (insert_block_announcements)")?;
+
+        Ok(result.rows_affected())
+    }
+
+    /// Retención de block_announcements: se conservan los anuncios de los
+    /// últimos 30 días y se eliminan los más antiguos.
+    pub async fn clean_block_announcements(&self) -> Result<()> {
+        let result = sqlx::query(
+            "DELETE FROM block_announcements WHERE announced_at < NOW() - INTERVAL '30 days'",
+        )
+        .execute(&self.0)
+        .await
+        .context("Error al limpiar la BBDD (clean_block_announcements)")?;
+
+        tracing::info!(
+            "[Mantenimiento] Limpieza de block_announcements completada. Se eliminaron {} anuncios antiguos.",
+            result.rows_affected()
+        );
+
+        Ok(())
+    }
+
+    /// Selecciona peers candidatos para observar anuncios de bloques:
+    /// de la red indicada, entrantes, sin fallos consecutivos y escaneados
+    /// recientemente, en orden aleatorio.
+    pub async fn select_watch_peers(
+        &self,
+        network: &str,
+        limit: i64,
+    ) -> Result<Vec<(String, i32, Option<String>)>> {
+        let peers = sqlx::query_as::<_, (String, i32, Option<String>)>(
+            r#"
+            SELECT address, port, soft
+            FROM bnetwork
+            WHERE type = $1
+              AND incoming = TRUE
+              AND port IS NOT NULL
+              AND consecutive_failures = 0
+              AND scanned > NOW() - INTERVAL '6 hours'
+            ORDER BY random()
+            LIMIT $2
+            "#,
+        )
+        .bind(network)
+        .bind(limit)
+        .fetch_all(&self.0)
+        .await
+        .context("Error al seleccionar peers para observar (select_watch_peers)")?;
+
+        Ok(peers)
+    }
+
     /// Conteo de eventos de `address_events` para /api/v2/events/stats: los
     /// últimos 24 h por tipo y el total almacenado. Se calcula bajo demanda
     /// (el índice sobre `at` lo hace barato); con la tabla vacía devuelve
@@ -584,6 +692,49 @@ impl Database {
             },
             total,
         })
+    }
+
+    /// Direcciones IPv4/IPv6 en orden, a partir de `after` (repaso de GeoIP).
+    pub async fn ip_addresses_after(&self, after: &str, limit: i64) -> Result<Vec<String>> {
+        let rows = sqlx::query_scalar::<_, String>(
+            "SELECT address FROM bnetwork WHERE type LIKE '%ipv%' AND address > $1 ORDER BY address LIMIT $2",
+        )
+        .bind(after)
+        .bind(limit)
+        .fetch_all(&self.0)
+        .await
+        .context("Fallo al leer direcciones para el repaso de GeoIP")?;
+        Ok(rows)
+    }
+
+    /// Actualiza la geolocalización solo si cambió el país o el proveedor
+    /// (o falta). Devuelve true si se escribió.
+    pub async fn refresh_ip_info(
+        &self,
+        ip: &str,
+        country: &str,
+        city: &str,
+        latitude: f32,
+        longitude: f32,
+        isp: &str,
+        asn: &str,
+    ) -> Result<bool> {
+        let res = sqlx::query(
+            "UPDATE bnetwork SET country = $1, city = $2, latitude = $3, longitude = $4, isp = $5, asn = $6
+             WHERE address = $7
+               AND (country IS DISTINCT FROM $1 OR isp IS DISTINCT FROM $5 OR asn IS DISTINCT FROM $6)",
+        )
+        .bind(country)
+        .bind(city)
+        .bind(latitude)
+        .bind(longitude)
+        .bind(isp)
+        .bind(asn)
+        .bind(ip)
+        .execute(&self.0)
+        .await
+        .context("Fallo al regeolocalizar")?;
+        Ok(res.rows_affected() > 0)
     }
 
     pub async fn ip_info_list(&self) -> Result<Vec<String>> {
@@ -1322,7 +1473,9 @@ impl Database {
     ) -> Result<Vec<(String, chrono::DateTime<Utc>, Option<chrono::DateTime<Utc>>, Option<String>)>> {
         let rows = sqlx::query_as::<_, (String, chrono::DateTime<Utc>, Option<chrono::DateTime<Utc>>, Option<String>)>(
             "SELECT network, started_at, ended_at, reason FROM data_gaps
-             WHERE ended_at IS NULL OR ended_at >= $1 ORDER BY started_at",
+             WHERE (ended_at IS NULL OR ended_at >= $1)
+               AND (ended_at IS NULL OR ended_at - started_at >= interval '10 minutes')
+             ORDER BY started_at",
         )
         .bind(since)
         .fetch_all(&self.0)

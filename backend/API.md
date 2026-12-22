@@ -362,6 +362,47 @@ Event kinds:
 
 ---
 
+## `GET /api/v2/blocks`
+
+Latest blocks with statistics from Crawly's own pruned Bitcoin Core node and, when available, how fast each block spread among the nodes Crawly watches. Parameter `limit` (default 20, 1..100). Newest first; `[]` when there is no data. Cached 60 s.
+
+```json
+[{
+  "height": 980828, "hash": "0000…", "time": "2026-12-19T18:31:02Z",
+  "size": 1650000, "weight": 3993000, "tx_count": 4120,
+  "total_fee_sat": 2140000, "subsidy_sat": 312500000,
+  "feerate": { "min": 1, "p10": 1, "p50": 2, "p90": 6, "max": 250 },
+  "miner": "Foundry USA", "interval_s": 512,
+  "propagation": { "peers": 112, "first_seen": "2026-12-19T18:31:09.412Z", "p50_ms": 620, "p90_ms": 3900 }
+}]
+```
+
+- `feerate`: sat/vB percentiles of the block's transactions (integers; low-fee blocks often have `p50` = 0 or 1). `miner` comes from the coinbase tag (`null` if unknown).
+- `interval_s`: seconds since the previous block's timestamp (`null` if unknown; miners' clocks are approximate, it can even be negative).
+- `propagation`: `null` unless at least 10 watched nodes announced the block. For each announcement, delay = its time minus the first time any watched node announced that block (from either vantage point). `p50_ms`/`p90_ms` are percentiles of those delays: half / 90 % of the watched nodes had announced the block that many milliseconds after the first one. `peers` = announcements counted.
+
+---
+
+## `GET /api/v2/propagation`
+
+Block propagation summary over the last `days` (1, 7 or 30; other values are rounded to one of these; default 7), for blocks first seen in that window with at least 10 announcements. Cached 60 s.
+
+```json
+{
+  "days": 7, "blocks": 980, "p50_ms": 601, "p90_ms": 4288,
+  "by_network": [{ "network": "ipv4", "announcements": 98000, "p50_ms": 437, "p90_ms": 2359 }],
+  "by_software": [{ "software": "Bitcoin Core", "announcements": 150000, "p50_ms": 582, "p90_ms": 3378 }],
+  "by_vantage": [{ "vantage": "main", "announcements": 140000, "p50_ms": 573, "p90_ms": 3143 }],
+  "daily": [{ "day": "2026-12-19", "blocks": 140, "p50_ms": 584, "p90_ms": 3763 }]
+}
+```
+
+- `network`: `ipv4`, `ipv6` or `onionv3` (Tor adds its own latency). `software`: `Bitcoin Core`, `Bitcoin Knots` or `Other`. `vantage`: Crawly's measuring server (`main` in Toronto with Tor; `crawlyback`, a second server, without Tor).
+- `daily`: per UTC day, the average of the blocks' own p50/p90. Sorted by day.
+- How it is measured: each server keeps long-lived connections to ~100 / ~40 listening nodes and records when each one announces a new block (`inv` or `headers`). Only announcements are recorded; Crawly never downloads blocks. When there is no data, counts are 0, percentiles `null` and lists empty.
+
+---
+
 ## Donations
 
 Bitcoin on-chain donations for the website. The server holds only the account's extended **public** key (`CRAWLY_DONATE_XPUB`, xpub or zpub; private keys are rejected), so it can derive addresses but never spend. The key never leaves the server and is never logged. Without a valid key both endpoints answer `404 {"error":"donations not configured"}`.

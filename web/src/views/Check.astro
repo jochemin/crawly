@@ -1,0 +1,176 @@
+---
+import Base from '../layouts/Base.astro';
+import { useT, jsTexts } from '../i18n/index.js';
+
+interface Props { lang: string }
+const { lang } = Astro.props;
+const t = useT(lang, 'check');
+---
+
+<Base lang={lang} path="/check" title={t('title')} description={t('description')}>
+  <h1>{t('h1')}</h1>
+  <p class="lead">{t('lead')}</p>
+
+  <form id="check-form" class="panel form" novalidate>
+    <div class="fields">
+      <label class="field grow">
+        <span>{t('address')}</span>
+        <input id="address" name="address" type="text" required autocomplete="off" autocapitalize="off" spellcheck="false"
+          placeholder={t('addressPlaceholder')} />
+      </label>
+      <label class="field port">
+        <span>{t('port')}</span>
+        <input id="port" name="port" type="number" min="1" max="65535" value="8333" inputmode="numeric" />
+      </label>
+      <button id="submit" type="submit" class="primary">{t('check')}</button>
+    </div>
+    <p id="form-error" class="form-error" role="alert" hidden></p>
+  </form>
+
+  <section id="live" aria-live="polite" hidden>
+    <h2>{t('live')}</h2>
+    <div id="live-body" class="panel"></div>
+  </section>
+
+  <section id="record" aria-live="polite" hidden>
+    <h2>{t('record')}</h2>
+    <div id="record-body" class="panel"></div>
+  </section>
+
+  <p class="about muted">{t('about')}</p>
+</Base>
+
+<style is:global>
+  .lead { max-width: 640px; margin: 0 0 20px; }
+  .form { padding: 16px 20px; }
+  .fields { display: flex; gap: 12px; align-items: flex-end; flex-wrap: wrap; }
+  .field { display: flex; flex-direction: column; gap: 6px; font-weight: 500; font-size: 14px; color: var(--ink2); }
+  .field.grow { flex: 1 1 260px; }
+  .field.port { flex: 0 0 110px; }
+  input {
+    font: inherit; font-size: 16px; color: var(--ink); background: var(--paper); border: 1px solid var(--line);
+    border-radius: 10px; padding: 10px 12px; min-height: 44px; width: 100%;
+  }
+  input:focus-visible, button:focus-visible { outline: 2px solid var(--signal); outline-offset: 2px; }
+  .primary {
+    font: inherit; font-weight: 600; background: var(--signal); color: var(--on-signal); border: 0;
+    border-radius: 999px; padding: 0 24px; min-height: 44px; cursor: pointer;
+  }
+  .primary:disabled { opacity: 0.6; cursor: progress; }
+  .form-error { color: var(--down); margin: 10px 0 0; font-weight: 500; }
+  section h2 { margin-top: 32px; }
+  .status { font-weight: 600; font-size: 20px; margin: 0 0 8px; }
+  .status.ok { color: var(--up); } .status.bad { color: var(--down); }
+  dl { display: grid; grid-template-columns: max-content 1fr; gap: 6px 20px; margin: 12px 0 0; }
+  dt { color: var(--ink2); } dd { margin: 0; overflow-wrap: anywhere; }
+  ul.tips { margin: 12px 0 0; padding-left: 20px; }
+  .about { margin-top: 40px; font-size: 14px; max-width: 640px; }
+  @media (max-width: 420px) { .field.port { flex: 1 1 90px; } .primary { flex: 1 1 100%; } }
+</style>
+
+<script type="application/json" data-i18n set:html={jsTexts(lang, 'check')} />
+
+<script>
+  import { api, T, formatNumber, formatPct, timeAgo } from '../lib/api.js';
+
+  const tag = document.documentElement.dataset.intl || 'en-US';
+  const $ = (id) => document.getElementById(id);
+  const form = $('check-form'), addr = $('address'), port = $('port'), btn = $('submit'), formError = $('form-error');
+
+  function el(tag, attrs = {}, text) {
+    const e = document.createElement(tag);
+    for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v);
+    if (text != null) e.textContent = text;
+    return e;
+  }
+  function details(rows) {
+    const dl = el('dl');
+    for (const [k, v] of rows) {
+      if (v == null || v === '') continue;
+      dl.append(el('dt', {}, k), el('dd', {}, String(v)));
+    }
+    return dl;
+  }
+  const when = (iso) => (iso ? `${new Date(iso).toLocaleString(tag)} (${timeAgo(iso)})` : null);
+
+  function renderLive(r) {
+    const body = $('live-body'); body.replaceChildren();
+    if (r.reachable) {
+      body.append(el('p', { class: 'status ok' }, T('js.accepted')));
+      body.append(details([
+        [T('js.software'), r.user_agent],
+        [T('js.blockHeight'), r.start_height != null ? formatNumber(r.start_height) : null],
+        [T('js.services'), Array.isArray(r.services) ? r.services.join(', ') : null],
+        [T('js.responseTime'), r.latency_ms != null ? `${r.latency_ms} ms` : null],
+      ]));
+    } else {
+      body.append(el('p', { class: 'status bad' }, T('js.rejected')));
+      if (r.error) body.append(el('p', { class: 'muted' }, T('js.reason', { error: r.error })));
+      const tips = el('ul', { class: 'tips' });
+      for (const k of ['js.tip1', 'js.tip2', 'js.tip3']) tips.append(el('li', {}, T(k)));
+      body.append(tips);
+    }
+    $('live').hidden = false;
+  }
+
+  function renderRecord(node, notFound) {
+    const body = $('record-body'); body.replaceChildren();
+    if (node) {
+      body.append(details([
+        [T('js.software'), node.soft],
+        [T('js.firstSeen'), when(node.first_seen || node.added)],
+        [T('js.lastSeen'), when(node.last_seen || node.detected)],
+        [T('js.uptime'), node.uptime ? formatPct(node.uptime.uptime_30d) : null],
+        [T('js.network'), node.network],
+      ]));
+    } else if (notFound && notFound.last_inbound) {
+      const li = notFound.last_inbound;
+      body.append(el('p', {}, T('js.inbound', { ago: timeAgo(li.last_seen) })));
+      body.append(details([
+        [T('js.software'), li.soft],
+        [T('js.lastConnected'), when(li.last_seen)],
+        [T('js.daysSeen'), li.days],
+      ]));
+    } else {
+      body.append(el('p', {}, T('js.noRecord')));
+    }
+    $('record').hidden = false;
+  }
+
+  async function run(a, p) {
+    formError.hidden = true;
+    btn.disabled = true; btn.textContent = T('js.checking');
+    $('live-body').replaceChildren(el('p', { class: 'muted' }, T('js.connecting')));
+    $('live').hidden = false; $('record').hidden = true;
+    const q = `address=${encodeURIComponent(a)}&port=${encodeURIComponent(p)}`;
+    history.replaceState(null, '', `?${q}`);
+
+    const live = api(`/api/v2/check?${q}`, { timeoutMs: 45000 })
+      .then(renderLive)
+      .catch((e) => {
+        if (e.status === 400) { formError.textContent = T('js.badAddress'); formError.hidden = false; $('live').hidden = true; }
+        else if (e.status === 429) { $('live-body').replaceChildren(el('p', {}, T('js.tooMany'))); }
+        else { $('live-body').replaceChildren(el('p', {}, T('js.serverError'))); }
+      });
+    const rec = api(`/api/v2/node/${encodeURIComponent(a)}`)
+      .then((n) => renderRecord(n, null))
+      .catch((e) => { if (e.status === 404) renderRecord(null, e.body || {}); });
+
+    await Promise.allSettled([live, rec]);
+    btn.disabled = false; btn.textContent = T('js.check');
+  }
+
+  form.addEventListener('submit', (ev) => {
+    ev.preventDefault();
+    const a = addr.value.trim(), p = (port.value || '8333').trim();
+    if (!a) { formError.textContent = T('js.noAddress'); formError.hidden = false; addr.focus(); return; }
+    run(a, p);
+  });
+
+  const params = new URLSearchParams(location.search);
+  if (params.get('address')) {
+    addr.value = params.get('address');
+    if (params.get('port')) port.value = params.get('port');
+    run(addr.value.trim(), port.value.trim());
+  }
+</script>

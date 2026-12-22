@@ -5,6 +5,7 @@ import {
     removeFavorite,
     subscribeToFavorites,
 } from './favorites';
+import { syncAlerts } from './alerts';
 
 const FavoritesContext = createContext(null);
 
@@ -29,6 +30,11 @@ export const FavoritesProvider = ({ children }) => {
             unsubscribe();
         };
     }, []);
+
+    // Keep the background alerts in step with the starred nodes.
+    useEffect(() => {
+        if (loaded) syncAlerts(favorites);
+    }, [favorites, loaded]);
 
     const isFavorite = useCallback(
         (address) => favorites.some((favorite) => favorite.address === address),

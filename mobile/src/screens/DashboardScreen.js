@@ -25,6 +25,28 @@ const GAP_NETWORK_TEXT = {
   i2p: 'Crawly lost its I2P connection',
   clearnet: 'Crawly lost its IPv4/IPv6 connection',
 };
+// One note per network at most: several gaps are merged into a single line,
+// and gaps under 10 minutes are ignored (they do not show on the chart).
+const MIN_GAP_MS = 10 * 60 * 1000;
+const summarizeGaps = (gaps) => {
+  const byNetwork = new Map();
+  for (const gap of gaps || []) {
+    const start = Date.parse(gap.start);
+    const end = gap.end ? Date.parse(gap.end) : null;
+    if (Number.isNaN(start)) continue;
+    if (end !== null && end - start < MIN_GAP_MS) continue;
+    const g = byNetwork.get(gap.network);
+    if (!g) {
+      byNetwork.set(gap.network, { network: gap.network, start: gap.start, end: gap.end || null, count: 1 });
+    } else {
+      g.count += 1;
+      if (start < Date.parse(g.start)) g.start = gap.start;
+      if (g.end !== null && (end === null || end > Date.parse(g.end))) g.end = gap.end || null;
+    }
+  }
+  return Array.from(byNetwork.values()).slice(0, 3);
+};
+
 const formatGapDay = (iso) =>
   new Date(iso).toLocaleDateString(undefined, { day: 'numeric', month: 'short' });
 const HERO_ANIM_MS = 600;
@@ -510,9 +532,9 @@ const DashboardScreen = ({ navigation }) => {
                 share={activeMetric.share}
                 formatValue={formatHistoryValue}
               />
-              {historyGaps.map((gap, i) => (
-                <Text key={`gap-${i}`} style={styles.gapNote}>
-                  {`No data ${formatGapDay(gap.start)}–${gap.end ? formatGapDay(gap.end) : 'now'}: ${GAP_NETWORK_TEXT[gap.network] || 'Crawly lost part of its connections'} (our outage, not the network's).`}
+              {summarizeGaps(historyGaps).map((g) => (
+                <Text key={`gap-${g.network}`} style={styles.gapNote}>
+                  {`No data ${g.count > 1 ? `${g.count} times, ` : ''}${formatGapDay(g.start)}–${g.end ? formatGapDay(g.end) : 'now'}: ${GAP_NETWORK_TEXT[g.network] || 'Crawly lost part of its connections'} (our outage, not the network's).`}
                 </Text>
               ))}
             </>
@@ -520,6 +542,18 @@ const DashboardScreen = ({ navigation }) => {
         </View>
 
         <NetworkHealthCard data={features} />
+
+        <TouchableOpacity
+          style={styles.blocksCard}
+          onPress={() => navigation.navigate('Blocks')}
+          accessibilityRole="button"
+          accessibilityLabel="Blocks: how fast new blocks spread, and the latest blocks with fees and miners"
+        >
+          <Text style={styles.blocksTitle}>Blocks</Text>
+          <Text style={styles.blocksText}>
+            How fast new blocks spread, and the latest blocks with fees and miners.
+          </Text>
+        </TouchableOpacity>
 
         <TouchableOpacity
           style={styles.checkNodeButton}
@@ -720,6 +754,23 @@ const makeStyles = (theme) =>
       ...theme.typography.section,
       color: theme.colors.ink,
       marginBottom: theme.spacing.sm,
+    },
+    blocksCard: {
+      backgroundColor: theme.colors.surface,
+      borderRadius: theme.radius.panel,
+      borderWidth: 1,
+      borderColor: theme.colors.line,
+      padding: theme.spacing.lg,
+      marginTop: theme.spacing.xl,
+    },
+    blocksTitle: {
+      ...theme.typography.section,
+      color: theme.colors.ink,
+      marginBottom: theme.spacing.sm,
+    },
+    blocksText: {
+      ...theme.typography.body,
+      color: theme.colors.ink2,
     },
     chipRow: {
       flexDirection: 'row',
