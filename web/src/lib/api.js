@@ -64,3 +64,16 @@ export function timeAgo(iso) {
   if (min < 48 * 60) return T('time.hAgo', { n: Math.round(min / 60) });
   return T('time.dAgo', { n: Math.round(min / 1440) });
 }
+
+// Country names in the page language. Browsers without Basque data would answer in English,
+// so Base.astro embeds the build-time names for eu (data-country-names) and they win here.
+const embeddedNames = (() => {
+  const node = document.querySelector('script[type="application/json"][data-country-names]');
+  try { return node ? JSON.parse(node.textContent || '{}') : {}; } catch { return {}; }
+})();
+/** Like Intl.DisplayNames(..., { type: 'region' }) for the page language: regionNames().of('ES'). */
+export function regionNames() {
+  let dn = null;
+  try { dn = new Intl.DisplayNames([LANG], { type: 'region' }); } catch { /* ignore */ }
+  return { of: (code) => embeddedNames[code] ?? dn?.of(code) ?? code };
+}

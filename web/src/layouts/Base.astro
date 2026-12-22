@@ -25,6 +25,17 @@ const nav = [
   { href: '/donate', key: 'nav.donate' },
 ];
 const common = allTexts(lang, 'common');
+// Country names for browser scripts on Basque pages (many browsers lack Basque Intl data).
+const countryNames = lang === 'eu' ? (() => {
+  const en = new Intl.DisplayNames(['en'], { type: 'region' });
+  const own = new Intl.DisplayNames([lang], { type: 'region' });
+  const out = {};
+  for (let a = 65; a <= 90; a++) for (let b = 65; b <= 90; b++) {
+    const c = String.fromCharCode(a, b);
+    try { if (en.of(c) !== c) out[c] = own.of(c); } catch { /* not a region */ }
+  }
+  return JSON.stringify(out).replace(/</g, '\u003c');
+})() : null;
 const clientTexts = Object.fromEntries(
   Object.entries(common).filter(([k]) => k.startsWith('error.') || k.startsWith('time.')),
 );
@@ -55,6 +66,7 @@ const clientTexts = Object.fromEntries(
     <meta name="twitter:card" content="summary_large_image" />
     <link rel="preload" href="/fonts/Barlow-Regular.ttf" as="font" type="font/ttf" crossorigin />
     {jsonLd && <script type="application/ld+json" set:html={JSON.stringify(jsonLd).replace(/</g, '\\u003c')} />}
+    {countryNames && <script type="application/json" data-country-names set:html={countryNames} />}
   </head>
   <body>
     <header class="site-header">

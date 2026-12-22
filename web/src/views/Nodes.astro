@@ -101,7 +101,7 @@ const jsonLd = {
 </style>
 
 <script>
-  import { api, T, LANG, formatNumber, formatPct } from '../lib/api.js';
+  import { api, T, LANG, formatNumber, formatPct, regionNames as makeRegionNames } from '../lib/api.js';
 
   const el = (id) => document.getElementById(id);
 
@@ -112,7 +112,7 @@ const jsonLd = {
   const prefix = LANG === 'en' ? '' : `/${LANG}`;
 
   const regionNames = (() => {
-    try { return new Intl.DisplayNames([LANG], { type: 'region' }); } catch { return null; }
+    try { return makeRegionNames(); } catch { return null; }
   })();
 
   function countryName(code) {

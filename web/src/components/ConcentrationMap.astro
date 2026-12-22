@@ -23,12 +23,12 @@ const t = useT(lang, 'concentrationmap');
 <script type="application/json" data-i18n set:html={jsTexts(lang, 'concentrationmap')} />
 
 <script>
-  import { api, T, LANG, formatNumber, formatPct, INTL_TAG } from '../lib/api.js';
+  import { api, T, LANG, formatNumber, formatPct, INTL_TAG, regionNames } from '../lib/api.js';
   import grid from '../data/world-grid.json';
 
   const root = document.querySelector('[data-concentration]');
   const cv = root.querySelector('[data-map]');
-  const names = new Intl.DisplayNames([LANG], { type: 'region' });
+  const names = regionNames();
   const cells = {};
   for (const [cc, s] of Object.entries(grid.c)) {
     let prev = 0; const list = (cells[cc] = []);
