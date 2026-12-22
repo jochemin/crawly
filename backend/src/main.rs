@@ -1326,6 +1326,8 @@ async fn check_donation_rotation(
 /// cuentan (ni podan nodos) y se abre un hueco en data_gaps.
 struct OutageBreaker {
     consecutive_failures: std::collections::HashMap<&'static str, u32>,
+    /// Último éxito de cada red (o la primera vez que se vio la red).
+    last_success: std::collections::HashMap<&'static str, std::time::Instant>,
     active: std::collections::HashSet<&'static str>,
 }
 
@@ -1333,6 +1335,7 @@ impl OutageBreaker {
     fn new() -> Self {
         Self {
             consecutive_failures: std::collections::HashMap::new(),
+            last_success: std::collections::HashMap::new(),
             active: std::collections::HashSet::new(),
         }
     }
@@ -1360,15 +1363,34 @@ impl OutageBreaker {
 
     /// Anota un éxito; devuelve true si cierra un corte.
     fn success(&mut self, network: &'static str) -> bool {
+        self.success_at(network, std::time::Instant::now())
+    }
+
+    fn success_at(&mut self, network: &'static str, now: std::time::Instant) -> bool {
         self.consecutive_failures.insert(network, 0);
+        self.last_success.insert(network, now);
         self.active.remove(network)
     }
 
+    /// Tiempo mínimo sin ningún éxito para hablar de corte. Con 100 nodos en
+    /// paralelo y muchas direcciones muertas, 400 fallos seguidos pueden
+    /// juntarse en menos de un minuto sin que pase nada (falsos cortes de
+    /// 10-120 s en dic. 2026).
+    const MIN_SILENCE: Duration = Duration::from_secs(300);
+
     /// Anota un fallo; devuelve (en_corte, empieza_ahora).
     fn failure(&mut self, network: &'static str) -> (bool, bool) {
+        self.failure_at(network, std::time::Instant::now())
+    }
+
+    fn failure_at(&mut self, network: &'static str, now: std::time::Instant) -> (bool, bool) {
+        let since = *self.last_success.entry(network).or_insert(now);
         let n = self.consecutive_failures.entry(network).or_insert(0);
         *n += 1;
-        if *n >= Self::threshold(network) && !self.active.contains(network) {
+        if *n >= Self::threshold(network)
+            && now.saturating_duration_since(since) >= Self::MIN_SILENCE
+            && !self.active.contains(network)
+        {
             self.active.insert(network);
             return (true, true);
         }
@@ -2645,5 +2667,49 @@ mod tests {
         assert_eq!(parse_before_param("2026-12-15"), None); // solo fecha
         assert_eq!(parse_before_param("10:30:00"), None); // solo hora
         assert_eq!(parse_before_param("2026-13-40T99:99:99Z"), None); // fecha inválida
+    }
+}
+
+#[cfg(test)]
+mod outage_breaker_tests {
+    use super::*;
+    use std::time::Instant;
+
+    #[test]
+    fn rafaga_corta_de_fallos_no_es_corte() {
+        let mut b = OutageBreaker::new();
+        let t0 = Instant::now();
+        b.success_at("clearnet", t0);
+        for i in 0..1000 {
+            let (outage, starts) = b.failure_at("clearnet", t0 + Duration::from_millis(i * 50));
+            assert!(!outage && !starts);
+        }
+    }
+
+    #[test]
+    fn muchos_fallos_y_5_min_sin_exito_es_corte() {
+        let mut b = OutageBreaker::new();
+        let t0 = Instant::now();
+        b.success_at("onion", t0);
+        for _ in 0..200 {
+            b.failure_at("onion", t0 + Duration::from_secs(10));
+        }
+        assert!(!b.active.contains("onion"));
+        let (outage, starts) = b.failure_at("onion", t0 + Duration::from_secs(301));
+        assert!(outage && starts);
+        let (outage, starts) = b.failure_at("onion", t0 + Duration::from_secs(302));
+        assert!(outage && !starts);
+        assert!(b.success_at("onion", t0 + Duration::from_secs(400)));
+    }
+
+    #[test]
+    fn pocos_fallos_aunque_pase_tiempo_no_es_corte() {
+        let mut b = OutageBreaker::new();
+        let t0 = Instant::now();
+        b.success_at("clearnet", t0);
+        for i in 0..399 {
+            let (outage, _) = b.failure_at("clearnet", t0 + Duration::from_secs(600 + i));
+            assert!(!outage);
+        }
     }
 }

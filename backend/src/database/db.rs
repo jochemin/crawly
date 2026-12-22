@@ -1430,7 +1430,9 @@ impl Database {
     ) -> Result<Vec<(String, chrono::DateTime<Utc>, Option<chrono::DateTime<Utc>>, Option<String>)>> {
         let rows = sqlx::query_as::<_, (String, chrono::DateTime<Utc>, Option<chrono::DateTime<Utc>>, Option<String>)>(
             "SELECT network, started_at, ended_at, reason FROM data_gaps
-             WHERE ended_at IS NULL OR ended_at >= $1 ORDER BY started_at",
+             WHERE (ended_at IS NULL OR ended_at >= $1)
+               AND (ended_at IS NULL OR ended_at - started_at >= interval '10 minutes')
+             ORDER BY started_at",
         )
         .bind(since)
         .fetch_all(&self.0)
