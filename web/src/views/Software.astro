@@ -1,0 +1,300 @@
+---
+import Base from '../layouts/Base.astro';
+import SoftwareField from '../components/SoftwareField.astro';
+import { snapshot, slug } from '../lib/snapshot.js';
+import { useT, fmt, jsTexts, lp } from '../i18n/index.js';
+
+interface Props { lang: string }
+const { lang } = Astro.props;
+const t = useT(lang, 'software');
+const f = fmt(lang);
+const n = f.n;
+const pct = (v) => f.pct(v);
+const asOf = () => f.date(snapshot.generated_at);
+
+const SW = snapshot.software;
+const clients = SW.clients ?? [];
+const clientSlugs = Object.fromEntries(
+  clients.filter((c) => c.nodes >= 20).map((c) => [c.client, slug(c.client)]),
+);
+const majors = SW.core_majors ?? [];
+const versions = SW.versions ?? [];
+const latest = SW.core_latest_major;
+const core = clients.find((c) => c.client === 'Bitcoin Core');
+const knots = clients.find((c) => c.client === 'Bitcoin Knots');
+
+const description = t('description', { core: pct(core?.share), knots: pct(knots?.share), eol: pct(SW.core_eol_share), date: asOf() });
+
+const jsonLd = {
+  '@context': 'https://schema.org',
+  '@type': 'Dataset',
+  name: t('ld.name'),
+  description,
+  inLanguage: lang,
+  url: new URL(lp(lang, '/software'), Astro.site).toString(),
+  dateModified: snapshot.generated_at,
+  isAccessibleForFree: true,
+  license: 'https://opensource.org/licenses/MIT',
+  creator: { '@type': 'Organization', name: 'Crawly', url: new URL('/', Astro.site).toString() },
+};
+---
+
+<Base lang={lang} path="/software" title={t('title')} description={description} jsonLd={jsonLd}>
+  <script type="application/json" data-i18n set:html={jsTexts(lang, 'software')} />
+  <div id="error" class="error" role="alert" hidden>{t('error')}</div>
+
+  <SoftwareField lang={lang} />
+  <p class="lead" set:html={t('lead', { share: `<span class="num" id="core-share">${pct(core?.share)}</span>` })} />
+
+  <section>
+    <h2>{t('clients')}</h2>
+    <ul class="list barlist" id="clients-list" data-slugs={JSON.stringify(clientSlugs)} data-base={lp(lang, '/software/')}>
+      {clients.length === 0 ? (
+        <li class="empty muted">{t('js.noData')}</li>
+      ) : (
+        clients.map((c, i) => (
+          <li hidden={clients.length > 8 && i >= 8}>
+            <span class="bar-name">{clientSlugs[c.client] ? <a href={lp(lang, `/software/${clientSlugs[c.client]}`)}>{c.client}</a> : c.client}</span>
+            <span class="bar-track">
+              <span class="bar-fill" style={`width: ${Math.max(0, Math.min(100, c.share ?? 0))}%`}></span>
+            </span>
+            <span class="num bar-nodes">{n(c.nodes)}</span>
+            <span class="muted bar-pct">{pct(c.share)}</span>
+          </li>
+        ))
+      )}
+    </ul>
+    <button type="button" class="show-all" id="show-all-clients" hidden={clients.length <= 8}>{t('showAll')}</button>
+  </section>
+
+  <section>
+    <h2>{t('coreMajors')}</h2>
+    <ul class="list barlist" id="majors-list">
+      {majors.length === 0 ? (
+        <li class="empty muted">{t('js.noData')}</li>
+      ) : (
+        majors.map((m) => (
+          <li>
+            <span class="bar-name">{String(m.major)}</span>
+            {latest != null && m.major < latest - 2 ? <span class="tag" style="flex: none">{t('js.noSecurityFixes')}</span> : null}
+            <span class="bar-track">
+              <span class="bar-fill" style={`width: ${Math.max(0, Math.min(100, m.share ?? 0))}%`}></span>
+            </span>
+            <span class="num bar-nodes">{n(m.nodes)}</span>
+            <span class="muted bar-pct">{pct(m.share)}</span>
+          </li>
+        ))
+      )}
+    </ul>
+    <p class="note muted" set:html={t('eolNote', { share: `<span id="eol-share">${pct(SW.core_eol_share)}</span>`, nodes: `<span class="num" id="eol-nodes">${n(SW.core_eol_nodes)}</span>` })} />
+  </section>
+
+  <section>
+    <h2>{t('versions')}</h2>
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th scope="col">{t('colClient')}</th>
+            <th scope="col">{t('colVersion')}</th>
+            <th scope="col" class="r">{t('colNodes')}</th>
+            <th scope="col" class="r">{t('colShare')}</th>
+          </tr>
+        </thead>
+        <tbody id="versions-body">
+          {versions.length === 0 ? (
+            <tr><td colspan="4" class="muted">{t('js.noData')}</td></tr>
+          ) : (
+            versions.map((v) => (
+              <tr>
+                <td>{v.client}</td>
+                <td>{v.version}</td>
+                <td class="r num">{n(v.nodes)}</td>
+                <td class="r num">{pct(v.share)}</td>
+              </tr>
+            ))
+          )}
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <p class="about">{t('about')}</p>
+</Base>
+
+<style is:global>
+  .error {
+    background: var(--surface); border: 1px solid var(--down); color: var(--down);
+    border-radius: var(--radius-list); padding: 12px 16px; margin-bottom: 20px; font-weight: 500;
+  }
+  .lead { margin: 0 0 8px; max-width: 640px; }
+  .note { margin: 12px 0 0; font-size: 14px; max-width: 640px; }
+
+  .barlist { list-style: none; margin: 0; padding: 0; }
+  .barlist li {
+    display: flex; align-items: center; gap: 10px; padding: 10px 16px; min-height: 44px;
+  }
+  .bar-name {
+    font-weight: 500; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  .tag {
+    display: inline-block; margin-left: 8px; padding: 1px 8px; border: 1px solid var(--line);
+    border-radius: 999px; font-size: 11px; font-weight: 500; color: var(--ink2); vertical-align: 1px;
+  }
+  .bar-track { flex: 1 1 48px; min-width: 40px; height: 8px; border-radius: 4px; background: var(--line); overflow: hidden; }
+  .bar-fill { display: block; height: 100%; border-radius: 4px; background: var(--signal); }
+  .bar-nodes { flex: none; font-size: 15px; }
+  .bar-pct { flex: none; min-width: 44px; text-align: right; font-size: 13px; }
+  .empty { padding: 12px 16px; }
+
+  .show-all {
+    margin-top: 12px; min-height: 44px; padding: 8px 18px; font: inherit; font-weight: 500;
+    color: var(--ink); background: var(--surface); border: 1px solid var(--line);
+    border-radius: 999px; cursor: pointer;
+  }
+  .show-all:hover { border-color: var(--ink2); }
+  .show-all:focus-visible { outline: 2px solid var(--signal); outline-offset: 2px; }
+
+  .table-wrap {
+    background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-list);
+    overflow: clip;
+  }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  th, td { text-align: left; padding: 7px 8px; border-bottom: 1px solid var(--line); }
+  thead th {
+    position: sticky; top: 0; z-index: 1; background: var(--surface);
+    font-size: 12px; font-weight: 600; color: var(--ink2);
+  }
+  tbody tr:last-child td { border-bottom: none; }
+  th.r, td.r { text-align: right; }
+  td.r { font-family: 'Barlow Semi Condensed', Barlow, sans-serif; font-weight: 600; font-variant-numeric: tabular-nums; }
+
+  .about { margin-top: 36px; max-width: 640px; }
+</style>
+
+<script>
+  import { api, formatNumber, formatPct, T } from '../lib/api.js';
+
+  const el = (id) => document.getElementById(id);
+
+  const clientSlugs = (() => {
+    try {
+      return JSON.parse(el('clients-list')?.dataset.slugs ?? '{}') ?? {};
+    } catch {
+      return {};
+    }
+  })();
+
+  function barRow(name, nodes, share, tag, link) {
+    const li = document.createElement('li');
+    const nm = document.createElement('span');
+    nm.className = 'bar-name';
+    if (link) {
+      const a = document.createElement('a');
+      a.href = `${el('clients-list').dataset.base}${link}`;
+      a.textContent = name;
+      nm.appendChild(a);
+    } else {
+      nm.textContent = name;
+    }
+    li.appendChild(nm);
+    if (tag) {
+      const t = document.createElement('span');
+      t.className = 'tag';
+      t.textContent = tag;
+      t.style.flex = 'none';
+      li.appendChild(t);
+    }
+    const track = document.createElement('span');
+    track.className = 'bar-track';
+    const fill = document.createElement('span');
+    fill.className = 'bar-fill';
+    fill.style.width = `${Math.max(0, Math.min(100, share ?? 0))}%`;
+    track.appendChild(fill);
+    const count = document.createElement('span');
+    count.className = 'num bar-nodes';
+    count.textContent = formatNumber(nodes);
+    const pct = document.createElement('span');
+    pct.className = 'muted bar-pct';
+    pct.textContent = formatPct(share);
+    li.append(nm, track, count, pct);
+    return li;
+  }
+
+  function fillList(list, items, render) {
+    list.textContent = '';
+    if (!items.length) {
+      const li = document.createElement('li');
+      li.className = 'empty muted';
+      li.textContent = T('js.noData');
+      list.appendChild(li);
+      return;
+    }
+    for (const item of items) list.appendChild(render(item));
+  }
+
+  function renderVersions(versions) {
+    const tbody = el('versions-body');
+    tbody.textContent = '';
+    if (!versions.length) {
+      const tr = document.createElement('tr');
+      const td = document.createElement('td');
+      td.colSpan = 4;
+      td.className = 'muted';
+      td.textContent = T('js.noData');
+      tr.appendChild(td);
+      tbody.appendChild(tr);
+      return;
+    }
+    for (const v of versions) {
+      const tr = document.createElement('tr');
+      const cells = [
+        { text: v.client },
+        { text: v.version },
+        { text: formatNumber(v.nodes), num: true },
+        { text: formatPct(v.share), num: true },
+      ];
+      for (const c of cells) {
+        const td = document.createElement('td');
+        if (c.num) td.className = 'r num';
+        td.textContent = c.text;
+        tr.appendChild(td);
+      }
+      tbody.appendChild(tr);
+    }
+  }
+
+  async function load() {
+    const data = await api('/api/v2/software');
+
+    const clients = data.clients ?? [];
+    const core = clients.find((c) => c.client === 'Bitcoin Core');
+    if (core) el('core-share').textContent = formatPct(core.share);
+
+    fillList(el('clients-list'), clients, (c) => barRow(c.client, c.nodes, c.share, null, clientSlugs[c.client]));
+    if (clients.length > 8) {
+      const list = el('clients-list');
+      [...list.children].slice(8).forEach((li) => { li.hidden = true; });
+      const btn = el('show-all-clients');
+      btn.hidden = false;
+      btn.addEventListener('click', () => {
+        [...list.children].forEach((li) => { li.hidden = false; });
+        btn.hidden = true;
+      });
+    }
+
+    const majors = data.core_majors ?? [];
+    const latest = data.core_latest_major;
+    fillList(
+      el('majors-list'),
+      majors,
+      (m) => barRow(String(m.major), m.nodes, m.share, latest != null && m.major < latest - 2 ? T('js.noSecurityFixes') : null),
+    );
+    el('eol-share').textContent = formatPct(data.core_eol_share);
+    el('eol-nodes').textContent = formatNumber(data.core_eol_nodes);
+
+    renderVersions(data.versions ?? []);
+  }
+
+  load().catch(() => { el('error').hidden = false; });
+</script>

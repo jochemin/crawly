@@ -1,0 +1,23 @@
+// English texts for the home page (namespace "home"). "js." keys are handed to the browser script.
+export default {
+  title: 'How many Bitcoin nodes are there? Live map of the Bitcoin network | Crawly',
+  description: '{n} Bitcoin nodes were reachable on {date}. How many nodes accept connections right now, on IPv4, IPv6, Tor and I2P, and how that changes over time.',
+  'ld.name': 'Reachable Bitcoin nodes',
+  'ld.description': 'Number of Bitcoin nodes that accept incoming connections, by network (IPv4, IPv6, Tor, I2P, CJDNS, Yggdrasil), measured continuously by the Crawly crawler.',
+  error: "Couldn't reach the Crawly server. Reload to retry.",
+  byNetwork: 'Nodes by network',
+  cableLabel: 'Share of reachable nodes by network',
+  sinceYesterday: 'Since yesterday',
+  tip: 'Chain tip',
+  known: 'Known addresses',
+  knownHint: 'Every address Crawly has heard of, reachable or not',
+  last24h: 'Last 24 h',
+  chartTitle: 'Reachable nodes over time',
+  about: 'A node counts as <strong>reachable</strong> when Crawly completes a Bitcoin P2P handshake with it over a public address, so the numbers below are nodes that accepted a connection at least once during the last measurement window — not the total number of nodes running Bitcoin. See <a href="{methodology}">How we measure</a> for the full method and its limits.',
+  'js.deltaNodes': '{v} nodes',
+  'js.delta7d': '{v} in 7 days',
+  'js.delta30d': '{v} in 30 days',
+  'js.churn': '{joined} joined · {left} left',
+  'js.cableParts': 'Reachable nodes by network: {parts}',
+  'js.cableEmpty': 'No reachable nodes yet',
+};
