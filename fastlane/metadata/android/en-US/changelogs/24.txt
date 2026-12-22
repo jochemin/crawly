@@ -1,0 +1,1 @@
+Explore: search by client and version ("Bitcoin Core", "Knots 29"), no more repeated nodes in the list, and Bitcoin Knots nodes are shown with their name.

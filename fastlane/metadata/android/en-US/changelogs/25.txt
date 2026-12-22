@@ -1,0 +1,1 @@
+Crawly 2.2: a new Blocks screen with how fast each block reaches the network (by network, client and server) and the fees of the latest blocks. My Nodes can now alert you when a node you follow goes down or comes back, without Google services. Fewer false "no data" notes on the Network chart.
