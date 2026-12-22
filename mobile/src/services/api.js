@@ -236,3 +236,6 @@ export const fetchPropagation = async (days = 7) => {
     throw error;
   }
 };
+
+// Same server for the background alerts (modules/crawly-alerts).
+export const API_BASE_URL = BASE_URL;

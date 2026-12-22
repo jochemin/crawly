@@ -1,0 +1,7 @@
+{
+  "name": "crawly-alerts",
+  "version": "1.0.0",
+  "description": "My Nodes alerts: periodic background check of watched nodes with local notifications (WorkManager, no Google services).",
+  "main": "index.js",
+  "private": true
+}
