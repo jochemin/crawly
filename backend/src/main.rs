@@ -571,14 +571,20 @@ async fn main() -> anyhow::Result<()> {
 
     tokio::spawn(run_stats_cache_task((*db).clone(), stats_cache.clone()));
     tokio::spawn(run_db_cleanup_task((*db).clone(), shutdown_tx.subscribe()));
+    // Repaso de geolocalización de todas las IP: al arrancar y tras cada
+    // actualización de las bases GeoIP (antes solo se geolocalizaban los
+    // nodos nuevos, con lo que el país/ASN se quedaba el de su descubrimiento).
+    let regeo_pending = Arc::new(std::sync::atomic::AtomicBool::new(true));
     tokio::spawn(run_ip_enrichment_task(
         (*db).clone(),
         geo_ip_reader.clone(),
         asn_reader.clone(),
+        regeo_pending.clone(),
     ));
     tokio::spawn(run_geoip_update_task(
         geo_ip_reader.clone(),
         asn_reader.clone(),
+        regeo_pending.clone(),
     ));
     tokio::spawn(run_inbound_flush_task((*db).clone()));
     tokio::spawn(crate::watch::run_watch_task((*db).clone(), watch_peers_from_env()));
@@ -654,11 +660,66 @@ async fn run_ip_enrichment_task(
     db: db::Database,
     city_reader: common::GeoIpReader,
     asn_reader: common::GeoIpAsnReader,
+    regeo_pending: Arc<std::sync::atomic::AtomicBool>,
 ) {
+    use std::sync::atomic::Ordering;
     let mut interval = tokio::time::interval(Duration::from_secs(300));
+    // Cursor del repaso completo (por dirección, en lotes de 2000).
+    let mut regeo_cursor = String::new();
+    let mut regeo_changed: u64 = 0;
 
     loop {
         interval.tick().await;
+
+        if regeo_pending.load(Ordering::Relaxed) {
+            match db.ip_addresses_after(&regeo_cursor, 2000).await {
+                Ok(batch) => {
+                    for ip_str in &batch {
+                        if let Ok(ip_addr) = ip_str.parse::<IpAddr>() {
+                            let geo = city_reader.lookup(ip_addr).unwrap_or_default();
+                            let asn = asn_reader.lookup(ip_addr).unwrap_or_default();
+                            // Sin dato en ninguna base: se conserva lo que haya.
+                            if geo.country.is_empty() && asn.isp.is_empty() {
+                                continue;
+                            }
+                            match db
+                                .refresh_ip_info(
+                                    ip_str,
+                                    &geo.country,
+                                    &geo.city,
+                                    geo.latitude,
+                                    geo.longitude,
+                                    &asn.isp,
+                                    &asn.asn.to_string(),
+                                )
+                                .await
+                            {
+                                Ok(true) => regeo_changed += 1,
+                                Ok(false) => {}
+                                Err(e) => tracing::error!(
+                                    "[Mantenimiento] Fallo al regeolocalizar {}: {}",
+                                    ip_str,
+                                    e
+                                ),
+                            }
+                        }
+                    }
+                    if batch.len() < 2000 {
+                        tracing::info!(
+                            "[Mantenimiento] Repaso de GeoIP terminado: {} direcciones cambiaron de país o proveedor.",
+                            regeo_changed
+                        );
+                        regeo_pending.store(false, Ordering::Relaxed);
+                        regeo_cursor.clear();
+                        regeo_changed = 0;
+                    } else if let Some(last) = batch.last() {
+                        regeo_cursor = last.clone();
+                    }
+                }
+                Err(e) => tracing::error!("[Mantenimiento] Fallo al leer IPs para el repaso de GeoIP: {}", e),
+            }
+        }
+
         if let Ok(ips) = db.ip_info_list().await {
             if ips.is_empty() {
                 continue;
@@ -702,6 +763,7 @@ async fn run_ip_enrichment_task(
 async fn run_geoip_update_task(
     city_reader: common::GeoIpReader,
     asn_reader: common::GeoIpAsnReader,
+    regeo_pending: Arc<std::sync::atomic::AtomicBool>,
 ) {
     let client = reqwest::Client::new();
     let license_key = match std::env::var("MAXMIND_LICENSE_KEY") {
@@ -712,46 +774,42 @@ async fn run_geoip_update_task(
         }
     };
 
-    // Al arrancar, la primera actualización solo se ejecuta si el archivo
-    // City no existe o tiene más de 7 días de antigüedad.
-    if geoip_db_is_stale("GeoLite2-City.mmdb") {
-        update_geoip_db(
-            &client,
-            &license_key,
-            "GeoLite2-City",
-            "GeoLite2-City.mmdb",
-            || city_reader.reload(),
-        )
-        .await;
-    } else {
-        tracing::info!("[Mantenimiento] GeoIP: GeoLite2-City vigente; se omite la actualización inicial.");
-    }
-
-    let mut interval = tokio::time::interval(Duration::from_secs(60 * 60 * 24 * 7));
-    // El primer tick de un interval es inmediato; el arranque ya se cubrió arriba.
-    interval.tick().await;
+    // Cada base se comprueba por separado al arrancar y luego cada 6 horas, y
+    // se descarga si falta o tiene más de 7 días. Antes la ASN solo se
+    // actualizaba tras 7 días seguidos sin reiniciar (nunca: se despliega más
+    // a menudo) y seguía siendo la de sept. 2025.
+    let mut interval = tokio::time::interval(Duration::from_secs(60 * 60 * 6));
     loop {
         interval.tick().await;
 
-        update_geoip_db(
-            &client,
-            &license_key,
-            "GeoLite2-City",
-            "GeoLite2-City.mmdb",
-            || city_reader.reload(),
-        )
-        .await;
+        if geoip_db_is_stale("GeoLite2-City.mmdb") {
+            if update_geoip_db(
+                &client,
+                &license_key,
+                "GeoLite2-City",
+                "GeoLite2-City.mmdb",
+                || city_reader.reload(),
+            )
+            .await
+            {
+                regeo_pending.store(true, std::sync::atomic::Ordering::Relaxed);
+            }
+            sleep(Duration::from_secs(5)).await;
+        }
 
-        sleep(Duration::from_secs(5)).await;
-
-        update_geoip_db(
-            &client,
-            &license_key,
-            "GeoLite2-ASN",
-            "GeoLite2-ASN.mmdb",
-            || asn_reader.reload(),
-        )
-        .await;
+        if geoip_db_is_stale("GeoLite2-ASN.mmdb") {
+            if update_geoip_db(
+                &client,
+                &license_key,
+                "GeoLite2-ASN",
+                "GeoLite2-ASN.mmdb",
+                || asn_reader.reload(),
+            )
+            .await
+            {
+                regeo_pending.store(true, std::sync::atomic::Ordering::Relaxed);
+            }
+        }
     }
 }
 
@@ -763,20 +821,22 @@ async fn update_geoip_db<F>(
     edition_id: &str,
     final_filename: &str,
     reload: F,
-) where
+) -> bool
+where
     F: FnOnce() -> anyhow::Result<()>,
 {
     if let Err(e) =
         download_and_update_maxmind_db(client, license_key, edition_id, final_filename).await
     {
         tracing::error!("GeoIP: fallo al actualizar {}: {}", edition_id, e);
-        return;
+        return false;
     }
     if let Err(e) = reload() {
         tracing::error!("GeoIP: fallo al recargar {}: {}", edition_id, e);
-        return;
+        return false;
     }
     tracing::info!("GeoIP: {} actualizada", edition_id);
+    true
 }
 
 /// Devuelve true si el archivo mmdb de GeoIP no existe o su última
