@@ -108,6 +108,7 @@ const downloads = [
 ];
 
 const citation = t('cite.text', { date: f.date(built), url: pageUrl });
+const creditHtml = `<a href="https://crawly.watch"><img src="https://crawly.watch/crawly-96.png" width="48" height="48" alt="${t('badge.alt')}"> ${t('badge.credit')}</a>`;
 
 const jsonLd = {
   '@context': 'https://schema.org',
@@ -117,7 +118,6 @@ const jsonLd = {
   inLanguage: lang,
   url: pageUrl,
   isAccessibleForFree: true,
-  // PENDIENTE: licencia de datos a confirmar por jochemin
   license: 'https://creativecommons.org/licenses/by/4.0/',
   creator: { '@type': 'Organization', name: 'Crawly', url: `${site}/` },
   dateModified: snapshot.generated_at,
@@ -140,6 +140,7 @@ const jsonLd = {
         <li><a href="#downloads">{t('dl.h')}</a></li>
         {groups.map((g) => <li><a href={`#${g.id}`}>{t(g.k)}</a></li>)}
         <li><a href="#cite">{t('cite.h')}</a></li>
+        <li><a href="#attribution">{t('badge.h')}</a></li>
       </ol>
     </nav>
 
@@ -152,7 +153,7 @@ const jsonLd = {
         <dl class="facts">
           <div><dt>{t('terms.base')}</dt><dd><code>{site}</code></dd></div>
           <div><dt>{t('terms.access')}</dt><dd>{t('terms.accessText')}</dd></div>
-          <div><dt>{t('terms.license')}</dt><dd><Fragment set:html={'<!-- PENDIENTE: licencia de datos a confirmar por jochemin -->'} /><Fragment set:html={t('terms.licenseText')} /></dd></div>
+          <div><dt>{t('terms.license')}</dt><dd><Fragment set:html={t('terms.licenseText')} /></dd></div>
           <div><dt>{t('terms.limits')}</dt><dd>{t('terms.limitsText')}</dd></div>
           <div><dt>{t('terms.fresh')}</dt><dd>{t('terms.freshText')}</dd></div>
         </dl>
@@ -212,12 +213,27 @@ const jsonLd = {
         <blockquote class="citation">{citation}</blockquote>
         <p set:html={t('cite.more', { methodology: lp(lang, '/methodology') })} />
       </section>
+
+      <section id="attribution">
+        <h2>{t('badge.h')}</h2>
+        <p>{t('badge.p')}</p>
+        <figure class="credit">
+          <img src="/crawly-96.png" width="48" height="48" alt={t('badge.alt')} />
+          <figcaption><a href="https://crawly.watch">{t('badge.credit')}</a></figcaption>
+        </figure>
+        <pre class="snippet"><code>{creditHtml}</code></pre>
+        <p><a href="/crawly-480.png" download="crawly.png">{t('badge.download')}</a></p>
+      </section>
       <p class="muted small">{t('built', { date: builtDay })}</p>
     </article>
   </div>
 </Base>
 
 <style>
+  .credit { display: flex; align-items: center; gap: 12px; margin: 16px 0; padding: 12px 16px; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-list); width: fit-content; }
+  .credit img { display: block; }
+  .credit figcaption { font-weight: 600; }
+  .snippet { overflow-x: auto; white-space: pre-wrap; word-break: break-all; font-size: 13px; }
   .layout { display: grid; gap: 32px; }
   @media (min-width: 900px) {
     .layout { grid-template-columns: 220px minmax(0, 1fr); gap: 48px; align-items: start; }
