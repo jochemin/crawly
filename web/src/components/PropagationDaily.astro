@@ -33,7 +33,7 @@ const t = useT(lang, 'propagationdaily');
 <script type="application/json" data-i18n set:html={jsTexts(lang, 'propagationdaily')} />
 
 <script>
-  import { api, T } from '../lib/api.js';
+  import { api, T, formatDecimal } from '../lib/api.js';
 
   const NS = 'http://www.w3.org/2000/svg';
   const W = 600;
@@ -77,19 +77,19 @@ const t = useT(lang, 'propagationdaily');
         const d = days[i];
         const x = i * slot + gap / 2;
         const h90 = (d.p90_ms / max) * H;
-        frag.appendChild(rect(x, H - h90, barW, h90, 'var(--muted, #999)', 0.4));
+        frag.appendChild(rect(x, H - h90, barW, h90, 'var(--signal)', 0.35));
         if (Number.isFinite(d.p50_ms)) {
           const h50 = (d.p50_ms / max) * H;
-          frag.appendChild(rect(x, H - h50, barW, h50, 'var(--accent, currentColor)', null));
+          frag.appendChild(rect(x, H - h50, barW, h50, 'var(--signal)', null));
         }
       }
       svg.appendChild(frag);
 
       const latest = days[days.length - 1];
-      const p50 = Number.isFinite(latest.p50_ms) ? (latest.p50_ms / 1000).toFixed(1) : '–';
+      const p50 = Number.isFinite(latest.p50_ms) ? formatDecimal(latest.p50_ms / 1000) : '–';
       caption.textContent = T('js.latest', {
         p50,
-        p90: (latest.p90_ms / 1000).toFixed(1),
+        p90: formatDecimal(latest.p90_ms / 1000),
       });
     } catch {
       caption.textContent = T('js.error');
