@@ -107,6 +107,29 @@ fn with_title(svg: &str, address: &str, status: &str) -> String {
     }
 }
 
+/// Texto de la parte derecha de un nodo en línea: cliente abreviado
+/// (Core/Knots) y versión sin el ".0" final, p. ej. "online · Knots 29.2".
+fn online_label(soft: &str) -> String {
+    let parsed = parse_user_agent(soft);
+    let client = match parsed.client.as_str() {
+        "Bitcoin Core" => "Core",
+        "Bitcoin Knots" => "Knots",
+        _ => "",
+    };
+    let version = parsed.version.strip_suffix(".0").unwrap_or(&parsed.version);
+    match (client.is_empty(), version.is_empty()) {
+        (false, false) => format!("online · {} {}", client, version),
+        (true, false) => format!("online · {}", version),
+        (false, true) => format!("online · {}", client),
+        (true, true) => "online".to_string(),
+    }
+}
+
+/// Recorta la dirección que se repite en el <title> (máx. 100 caracteres).
+fn short_address(address: &str) -> String {
+    address.chars().take(100).collect()
+}
+
 /// GET /api/v2/badge/{address} — insignia SVG con el estado del nodo.
 /// Devuelve siempre 200: si el nodo no existe o falla la BD, la insignia
 /// se muestra como "unknown" en vez de dar un error.
@@ -125,26 +148,24 @@ pub async fn badge_api(
     };
 
     let (status, right) = match node {
-        // En línea: conexión entrante activa y sin fallos consecutivos.
-        Some(node) if node.incoming == Some(true) && node.consecutive_failures == Some(0) => {
+        // En línea: mismo criterio que la app y /api/v2/node (incoming = true).
+        // Un fallo pasajero no basta para marcarlo caído: incoming cae tras 3.
+        Some(node) if node.incoming == Some(true) => {
             let soft = node.soft.unwrap_or_default();
-            let version = parse_user_agent(&soft).version;
-            let right = if version.is_empty() {
-                "online".to_string()
-            } else {
-                format!("online · {}", version)
-            };
-            ("online", right)
+            ("online", online_label(&soft))
         }
         Some(_) => ("offline", "offline".to_string()),
         None => ("unknown", "not found".to_string()),
     };
 
-    let svg = with_title(&render_badge(status, &right), &address, status);
+    let svg = with_title(&render_badge(status, &right), &short_address(&address), status);
     (
         [
             (header::CONTENT_TYPE, "image/svg+xml; charset=utf-8"),
             (header::CACHE_CONTROL, "public, max-age=300"),
+            // El SVG se sirve desde crawly.watch: sin scripts ni recursos externos.
+            (header::CONTENT_SECURITY_POLICY, "default-src 'none'; style-src 'unsafe-inline'"),
+            (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
         ],
         svg,
     )
@@ -215,5 +236,18 @@ mod tests {
         let svg = render_badge("unknown", "not found");
         let svg = with_title(&svg, "a<b>&\"c\"", "unknown");
         assert!(svg.contains("<title>Crawly: a&lt;b&gt;&amp;&quot;c&quot; unknown</title>"));
+    }
+
+    #[test]
+    fn online_label_abrevia_cliente_y_version() {
+        assert_eq!(online_label("/Satoshi:29.2.0/"), "online · Core 29.2");
+        assert_eq!(online_label("/Satoshi:29.2.0/Knots:20251110/"), "online · Knots 29.2");
+        assert_eq!(online_label(""), "online");
+    }
+
+    #[test]
+    fn short_address_recorta() {
+        assert_eq!(short_address(&"a".repeat(300)).len(), 100);
+        assert_eq!(short_address("1.2.3.4"), "1.2.3.4");
     }
 }
