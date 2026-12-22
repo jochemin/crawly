@@ -1,0 +1,15 @@
+export default {
+  title: 'Nodos de Bitcoin en {country}: cuántos hay y dónde | Crawly',
+  description: '{nodes} nodos de Bitcoin accesibles en {country}, el {share} de los nodos que Crawly ha podido localizar, a {date}.',
+  'jsonld.name': 'Nodos de Bitcoin en {country}',
+  h1: 'Nodos de Bitcoin en {country}',
+  lead: 'Crawly llega a {nodes} nodos de Bitcoin en {country}, el {share} de los nodos que ha podido localizar, a {date}. Eso sitúa a {country} en el puesto {rank} de {total} países.',
+  last90: 'Últimos 90 días',
+  sparkLabel: 'Nodos accesibles en {country}, últimos 90 días',
+  change: 'Cambio entre el primer y el último punto válido: {delta}.',
+  note: 'Los nodos de Tor e I2P no tienen ubicación, así que no se cuentan por país. Las cuotas son sobre los nodos localizados, no sobre todos los accesibles. Consulta <a href="{methodology}">cómo mide Crawly</a>.',
+  navLabel: 'Páginas por país',
+  all: 'Todos los países y proveedores',
+  more: 'Más nodos: {country}',
+  fewer: 'Menos nodos: {country}',
+};
