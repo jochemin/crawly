@@ -18,4 +18,5 @@ export default {
   'time.hAgo': 'duela {n} h',
   'time.dAgo': 'duela {n} egun',
   'time.justNow': 'oraintxe',
+  'footer.data': 'Datu irekiak eta APIa',
 };

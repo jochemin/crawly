@@ -18,4 +18,5 @@ export default {
   'time.hAgo': '{n} h ago',
   'time.dAgo': '{n} d ago',
   'time.justNow': 'just now',
+  'footer.data': 'Open data and API',
 };

@@ -1,0 +1,279 @@
+---
+// Open data & API: reference of the public API and downloads, so researchers, journalists and
+// developers can reuse and cite Crawly's measurements. Examples are trimmed real responses.
+import Base from '../layouts/Base.astro';
+import { snapshot } from '../lib/snapshot.js';
+import { useT, fmt, lp } from '../i18n/index.js';
+
+interface Props { lang: string }
+const { lang } = Astro.props;
+const t = useT(lang, 'data');
+const f = fmt(lang);
+// The public API always lives on crawly.watch (test builds have another Astro.site).
+const site = 'https://crawly.watch';
+const pageUrl = new URL(lp(lang, '/data'), Astro.site).toString();
+const built = new Date().toISOString();
+const builtDay = built.slice(0, 10);
+
+// One entry per public endpoint. `params`: [name, description key]. `ex`: trimmed real response.
+const groups = [
+  {
+    id: 'network', k: 'g.network', eps: [
+      { id: 'summary', path: '/api/v2/summary', params: [], try: '/api/v2/summary',
+        ex: `{"reachable": 27769, "total_known": 164901, "tip_height": 981150,
+ "networks": {"ipv4": 6892, "ipv6": 2086, "onion": 13071, "i2p": 5720, ...},
+ "change": {"24h": 25, "7d": -55, "30d": 745},
+ "churn_24h": {"joined": 729, "left": 990},
+ "updated_at": "2026-12-22T09:27:05Z"}` },
+      { id: 'history', path: '/api/v2/history', params: [['metric', 'p.metric'], ['range', 'p.range'], ['share', 'p.share']], try: '/api/v2/history?metric=reachable&range=7d',
+        ex: `{"metric": "reachable", "range": "7d",
+ "points": [{"t": "2026-12-21T10:00:00Z", "v": 27737.0}, ...],
+ "gaps": []}`, metrics: true },
+      { id: 'features', path: '/api/v2/features', params: [], try: '/api/v2/features',
+        ex: `{"listening_nodes": 27769, "v2_transport_share": 88.1,
+ "services": {"full_archive": 24162, "pruned": 3593, "p2p_v2": 24473, ...},
+ "protocol_versions": [{"version": 70016, "nodes": 16137}, ...],
+ "relay_false": 257, "sync": {...}}` },
+      { id: 'nonlistening', path: '/api/v2/nonlistening', params: [], try: '/api/v2/nonlistening',
+        ex: `{"estimate": {"low": 3515, "mid": 15206, "high": 19007},
+ "seen_clearnet": 293, "seen_reachable": 175, "crawlers": 131,
+ "history": [{"day": "2026-12-21", "seen_clearnet": 293, ...}, ...],
+ "method": "..."}` },
+      { id: 'events', path: '/api/v2/events/stats', params: [], try: '/api/v2/events/stats',
+        ex: `{"last_24h": {"down": 1151, "up": 482, "soft": 0},
+ "total": 11275}` },
+    ],
+  },
+  {
+    id: 'software-geo', k: 'g.softgeo', eps: [
+      { id: 'software', path: '/api/v2/software', params: [], try: '/api/v2/software',
+        ex: `{"reachable": 27769,
+ "clients": [{"client": "Bitcoin Core", "nodes": 24344, "share": 87.7}, ...],
+ "versions": [{"client": "Bitcoin Core", "version": "29.0.0", ...}, ...],
+ "core_latest_major": 32, "core_majors": [...],
+ "core_eol_nodes": 7510, "core_eol_share": 27.0}` },
+      { id: 'decentralization', path: '/api/v2/decentralization', params: [], try: '/api/v2/decentralization',
+        ex: `{"geolocated": 8730, "anonymous_share": 67.7,
+ "countries": [{"country": "US", "nodes": 2514, "share": 28.8}, ...],
+ "providers": [{"asn": "24940", "isp": "Hetzner Online GmbH", "hosting": true, ...}, ...],
+ "nakamoto_country": 3, "nakamoto_asn": 32, "hosting_share": 29.1}` },
+      { id: 'clusters', path: '/api/v2/clusters', params: [], try: '/api/v2/clusters',
+        ex: `{"cluster_count": 52, "nodes_in_clusters": ..., "estimated_operators": ...,
+ "clusters": [{"prefix": "2a01:239:2e2::/48", "soft": "/Satoshi:27.1.0/",
+   "nodes": 23, "asn": "8560", "isp": "IONOS SE", "country": "DE"}, ...]}` },
+    ],
+  },
+  {
+    id: 'blocks', k: 'g.blocks', eps: [
+      { id: 'blocks', path: '/api/v2/blocks', params: [['limit', 'p.limit']], try: '/api/v2/blocks?limit=5',
+        ex: `[{"height": 981151, "time": "2026-12-22T09:18:09Z", "miner": "AntPool",
+  "tx_count": 3920, "total_fee_sat": 1537251,
+  "feerate": {"p10": 0, "p50": 0, "p90": 4, ...},
+  "propagation": {"peers": 117, "p50_ms": 615, "p90_ms": 3124}}, ...]` },
+      { id: 'propagation', path: '/api/v2/propagation', params: [['days', 'p.days']], try: '/api/v2/propagation?days=7',
+        ex: `{"days": 1, "blocks": 104, "p50_ms": 539, "p90_ms": 2659,
+ "by_network": [{"network": "ipv4", "p50_ms": 481, "p90_ms": 2469}, ...],
+ "by_software": [{"software": "Bitcoin Knots", "p50_ms": 826, ...}, ...],
+ "daily": [{"day": "2026-12-21", "blocks": 65, ...}, ...]}` },
+    ],
+  },
+  {
+    id: 'nodes', k: 'g.nodes', eps: [
+      { id: 'node', path: '/api/v2/node/{address}', params: [['address', 'p.address']], try: '/api/v2/node/1.1.1.1',
+        ex: `{"address": "203.0.113.5", "port": 8333, "network": "ipv4",
+ "incoming": true, "client": "Bitcoin Core", "version": "30.0.0",
+ "country": "US", "asn": "16509", "first_seen": "...", "last_seen": "...",
+ "uptime": {"uptime_24h": 99.5, "uptime_7d": 98.2, ...}, "cluster": null}` },
+      { id: 'check', path: '/api/v2/check', params: [['address', 'p.checkAddress'], ['port', 'p.port']], try: null,
+        ex: `{"address": "203.0.113.5", "port": 8333, "reachable": true,
+ "latency_ms": 142, "user_agent": "/Satoshi:30.0.0/",
+ "protocol_version": 70016, "start_height": 981150,
+ "error": null, "checked_at": "2026-12-22T09:27:28Z"}` },
+    ],
+  },
+];
+
+const metrics = [
+  ['reachable, total_known, archive, pruned, synced, tip_height', 'm.simple'],
+  ['network:ipv4 | ipv6 | onion | i2p | cjdns | yggdrasil', 'm.network'],
+  ['service:p2p_v2 | compact_filters | witness | bloom | network_limited', 'm.service'],
+  ['client:<name>', 'm.client'],
+  ['country:<ISO code>', 'm.country'],
+  ['asn:<number>', 'm.asn'],
+];
+
+const downloads = [
+  { id: 'csv', path: '/api/v2/export/nodes.csv', k: 'dl.csv' },
+  { id: 'snap', path: '/api/v2/export/snapshots.json?range=30d', k: 'dl.snap' },
+];
+
+const citation = t('cite.text', { date: f.date(built), url: pageUrl });
+
+const jsonLd = {
+  '@context': 'https://schema.org',
+  '@type': 'Dataset',
+  name: t('ld.name'),
+  description: t('ld.description'),
+  inLanguage: lang,
+  url: pageUrl,
+  isAccessibleForFree: true,
+  // PENDIENTE: licencia de datos a confirmar por jochemin
+  license: 'https://creativecommons.org/licenses/by/4.0/',
+  creator: { '@type': 'Organization', name: 'Crawly', url: `${site}/` },
+  dateModified: snapshot.generated_at,
+  temporalCoverage: `${snapshot.history?.reachable_1y?.[0]?.t?.slice(0, 10) ?? '2025-10-21'}/..`,
+  measurementTechnique: 'Bitcoin P2P crawler (version handshake to every known address)',
+  distribution: [
+    { '@type': 'DataDownload', encodingFormat: 'text/csv', contentUrl: `${site}/api/v2/export/nodes.csv`, name: 'Reachable Bitcoin nodes (CSV)' },
+    { '@type': 'DataDownload', encodingFormat: 'application/json', contentUrl: `${site}/api/v2/export/snapshots.json`, name: 'Hourly network snapshots (JSON)' },
+    { '@type': 'DataDownload', encodingFormat: 'application/json', contentUrl: `${site}/api/v2/summary`, name: 'Live network summary (JSON API)' },
+  ],
+};
+---
+
+<Base lang={lang} path="/data" title={t('title')} description={t('description')} jsonLd={jsonLd}>
+  <div class="layout">
+    <nav class="toc" aria-label={t('tocLabel')}>
+      <h2 class="toc-title">{t('toc')}</h2>
+      <ol>
+        <li><a href="#terms">{t('terms.h')}</a></li>
+        <li><a href="#downloads">{t('dl.h')}</a></li>
+        {groups.map((g) => <li><a href={`#${g.id}`}>{t(g.k)}</a></li>)}
+        <li><a href="#cite">{t('cite.h')}</a></li>
+      </ol>
+    </nav>
+
+    <article>
+      <h1>{t('h1')}</h1>
+      <p class="intro" set:html={t('intro', { methodology: lp(lang, '/methodology') })} />
+
+      <section id="terms">
+        <h2>{t('terms.h')}</h2>
+        <dl class="facts">
+          <div><dt>{t('terms.base')}</dt><dd><code>{site}</code></dd></div>
+          <div><dt>{t('terms.access')}</dt><dd>{t('terms.accessText')}</dd></div>
+          <div><dt>{t('terms.license')}</dt><dd><Fragment set:html={'<!-- PENDIENTE: licencia de datos a confirmar por jochemin -->'} /><Fragment set:html={t('terms.licenseText')} /></dd></div>
+          <div><dt>{t('terms.limits')}</dt><dd>{t('terms.limitsText')}</dd></div>
+          <div><dt>{t('terms.fresh')}</dt><dd>{t('terms.freshText')}</dd></div>
+        </dl>
+      </section>
+
+      <section id="downloads">
+        <h2>{t('dl.h')}</h2>
+        <ul class="downloads">
+          {downloads.map((d) => (
+            <li>
+              <a href={d.path} class="dl-link"><code>{d.path}</code></a>
+              <p set:html={t(d.k)} />
+            </li>
+          ))}
+        </ul>
+      </section>
+
+      {groups.map((g) => (
+        <section id={g.id}>
+          <h2>{t(g.k)}</h2>
+          {g.eps.map((e) => (
+            <div class="ep" id={`ep-${e.id}`}>
+              <h3><span class="verb">GET</span> <code>{e.path}</code></h3>
+              <p set:html={t(`ep.${e.id}`)} />
+              {e.params.length > 0 && (
+                <table class="params">
+                  <thead><tr><th scope="col">{t('col.param')}</th><th scope="col">{t('col.desc')}</th></tr></thead>
+                  <tbody>
+                    {e.params.map(([name, k]) => (
+                      <tr><td><code>{name}</code></td><td set:html={t(k)} /></tr>
+                    ))}
+                  </tbody>
+                </table>
+              )}
+              {e.metrics && (
+                <table class="params metrics">
+                  <thead><tr><th scope="col">metric</th><th scope="col">{t('col.desc')}</th></tr></thead>
+                  <tbody>
+                    {metrics.map(([m, k]) => <tr><td><code>{m}</code></td><td>{t(k)}</td></tr>)}
+                  </tbody>
+                </table>
+              )}
+              <pre class="example" aria-label={t('exampleLabel')}><code>{e.ex}</code></pre>
+              {e.try ? (
+                <p class="try"><a href={e.try}>{t('try')}</a> <code class="muted">{e.try}</code></p>
+              ) : (
+                <p class="try muted" set:html={t('tryCheck', { check: lp(lang, '/check') })} />
+              )}
+            </div>
+          ))}
+        </section>
+      ))}
+
+      <section id="cite">
+        <h2>{t('cite.h')}</h2>
+        <p>{t('cite.p')}</p>
+        <blockquote class="citation">{citation}</blockquote>
+        <p set:html={t('cite.more', { methodology: lp(lang, '/methodology') })} />
+      </section>
+      <p class="muted small">{t('built', { date: builtDay })}</p>
+    </article>
+  </div>
+</Base>
+
+<style>
+  .layout { display: grid; gap: 32px; }
+  @media (min-width: 900px) {
+    .layout { grid-template-columns: 220px minmax(0, 1fr); gap: 48px; align-items: start; }
+  }
+  .toc { font-size: 14px; }
+  @media (min-width: 900px) { .toc { position: sticky; top: 24px; } }
+  .toc-title { margin: 0 0 8px; font-size: 14px; font-weight: 600; color: var(--ink2); }
+  .toc ol { margin: 0; padding-left: 18px; display: grid; gap: 6px; }
+  .toc a { color: var(--ink2); text-decoration: none; }
+  .toc a:hover { color: var(--ink); }
+
+  article { max-width: 76ch; min-width: 0; }
+  article section { margin-top: 40px; }
+  article h2 { scroll-margin-top: 24px; }
+  article p { margin: 0 0 12px; color: var(--ink2); }
+  .intro { font-size: 17px; }
+  a:focus-visible { outline: 2px solid var(--signal); outline-offset: 2px; border-radius: 2px; }
+
+  code, pre { font-family: ui-monospace, 'SFMono-Regular', Menlo, Consolas, monospace; font-size: 0.86em; }
+  pre { font-size: 13px; }
+  pre code { font-size: inherit; }
+  code { overflow-wrap: anywhere; }
+
+  .facts { margin: 0; border-top: 1px solid var(--line); }
+  .facts > div { display: grid; gap: 4px 24px; padding: 12px 0; border-bottom: 1px solid var(--line); }
+  @media (min-width: 640px) { .facts > div { grid-template-columns: 160px 1fr; } }
+  .facts dt { font-weight: 600; color: var(--ink); }
+  .facts dd { margin: 0; color: var(--ink2); }
+
+  .downloads { list-style: none; margin: 0; padding: 0; display: grid; gap: 16px; }
+  .downloads p { margin: 4px 0 0; }
+  .dl-link code { font-size: 0.95em; }
+
+  .ep { padding: 20px 0; border-top: 1px solid var(--line); scroll-margin-top: 24px; }
+  .ep:first-of-type { border-top: none; padding-top: 4px; }
+  .ep h3 { margin: 0 0 8px; font-size: 16px; display: flex; gap: 10px; align-items: baseline; flex-wrap: wrap; }
+  .ep h3 code { font-size: 15px; color: var(--ink); }
+  .verb { font-size: 12px; font-weight: 600; color: var(--signalText, var(--ink2)); }
+
+  .params { width: 100%; border-collapse: collapse; font-size: 14px; margin: 8px 0 12px; }
+  .params th, .params td { text-align: left; padding: 6px 8px 6px 0; border-bottom: 1px solid var(--line); vertical-align: top; }
+  .params th { font-size: 12px; font-weight: 600; color: var(--ink2); }
+  .params td:first-child { white-space: nowrap; padding-right: 16px; }
+  .metrics td:first-child { white-space: normal; width: 55%; }
+  @media (max-width: 520px) { .params td:first-child { white-space: normal; } }
+
+  .example {
+    margin: 0 0 10px; padding: 12px 14px; background: var(--surface); border: 1px solid var(--line);
+    border-radius: var(--radius-list); overflow-x: auto; line-height: 1.5; color: var(--ink);
+  }
+  .try { font-size: 14px; }
+  .try code { margin-left: 6px; }
+
+  .citation {
+    margin: 0 0 12px; padding: 12px 16px; border-left: 3px solid var(--signal);
+    background: var(--surface); color: var(--ink); font-size: 15px; overflow-wrap: anywhere;
+  }
+  .small { font-size: 13px; margin-top: 32px; }
+</style>
