@@ -1,0 +1,109 @@
+---
+import Base from '../layouts/Base.astro';
+import Sparkline from '../components/Sparkline.astro';
+import { snapshot, asOf, countryName, slug, pageCountries } from '../lib/snapshot.js';
+import { useT, fmt, lp } from '../i18n/index.js';
+
+interface Props { lang: string; country: any }
+const { lang, country: c } = Astro.props;
+const t = useT(lang, 'country');
+const tc = useT(lang, 'common');
+const { n, pct, date, country } = fmt(lang);
+
+// The URL keeps the English name in every language (/es/nodes/spain); the text uses the local name.
+const pageSlug = (code) => slug(countryName(code));
+const Country = country(c.country);
+const esc = (v) => String(v).replace(/&/g, '&amp;').replace(/</g, '&lt;');
+const path = `/nodes/${pageSlug(c.country)}`;
+
+const D = snapshot.decentralization ?? {};
+const allCountries = D.countries ?? [];
+const rank = allCountries.findIndex((x) => x.country === c.country) + 1;
+
+const listed = pageCountries();
+const idx = listed.findIndex((x) => x.country === c.country);
+const prev = idx > 0 ? listed[idx - 1] : null;
+const next = idx >= 0 && idx < listed.length - 1 ? listed[idx + 1] : null;
+
+const points = snapshot.history?.country_90d?.[c.country] ?? [];
+const valid = points.filter((p) => p.v != null);
+const enough = valid.length >= 14; // under two weeks of data the chart says nothing
+const delta = valid.length >= 2 ? valid[valid.length - 1].v - valid[0].v : null;
+const signed = (v) => (v == null ? '–' : `${v > 0 ? '+' : v < 0 ? '−' : ''}${n(Math.abs(v))}`);
+const day = lang === 'en' ? asOf() : date(snapshot.generated_at);
+
+const description = t('description', { nodes: n(c.nodes), country: Country, share: pct(c.share), date: day });
+
+const jsonLd = {
+  '@context': 'https://schema.org',
+  '@type': 'Dataset',
+  name: t('jsonld.name', { country: Country }),
+  description,
+  url: new URL(lp(lang, path), Astro.site).toString(),
+  spatialCoverage: { '@type': 'Place', name: Country },
+  dateModified: snapshot.generated_at,
+  isAccessibleForFree: true,
+  license: 'https://opensource.org/licenses/MIT',
+  creator: { '@type': 'Organization', name: 'Crawly', url: new URL('/', Astro.site).toString() },
+};
+---
+
+<Base lang={lang} title={t('title', { country: Country })} description={description} path={path} jsonLd={jsonLd}>
+  <span id="country-code" data-code={c.country} hidden></span>
+  <div id="error" class="error" role="alert" hidden>{tc('error.api')}</div>
+
+  <h1>{t('h1', { country: Country })}</h1>
+
+  <p class="lead" set:html={t('lead', {
+    nodes: `<span class="num" id="node-count">${n(c.nodes)}</span>`,
+    country: esc(Country),
+    share: `<span class="num" id="share">${pct(c.share)}</span>`,
+    date: day,
+    rank: `<span class="num">${rank > 0 ? n(rank) : '–'}</span>`,
+    total: `<span class="num">${n(allCountries.length)}</span>`,
+  })} />
+
+  {enough && <section>
+    <h2>{t('last90')}</h2>
+    <Sparkline points={points} label={t('sparkLabel', { country: Country })} lang={lang} />
+    {valid.length >= 2 ? (
+      <p class="muted" set:html={t('change', { delta: `<span class="num">${signed(delta)}</span>` })} />
+    ) : null}
+  </section>}
+
+  <p class="note" set:html={t('note', { methodology: lp(lang, '/methodology') })} />
+
+  <nav class="counav" aria-label={t('navLabel')}>
+    <a href={lp(lang, '/decentralization')}>{t('all')}</a>
+    {prev && <a href={lp(lang, `/nodes/${pageSlug(prev.country)}`)}>{t('more', { country: country(prev.country) })}</a>}
+    {next && <a href={lp(lang, `/nodes/${pageSlug(next.country)}`)}>{t('fewer', { country: country(next.country) })}</a>}
+  </nav>
+</Base>
+
+<style is:global>
+  .error {
+    background: var(--surface); border: 1px solid var(--down); color: var(--down);
+    border-radius: var(--radius-list); padding: 12px 16px; margin-bottom: 20px; font-weight: 500;
+  }
+
+  .lead { max-width: 640px; }
+  .note { margin-top: 36px; max-width: 640px; }
+  .counav { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 28px; }
+</style>
+
+<script>
+  import { api, formatNumber, formatPct } from '../lib/api.js';
+
+  const el = (id) => document.getElementById(id);
+  const CODE = el('country-code')?.dataset.code;
+
+  async function load() {
+    const data = await api('/api/v2/decentralization');
+    const live = (data.countries ?? []).find((x) => x.country === CODE);
+    if (!live) return;
+    el('node-count').textContent = formatNumber(live.nodes);
+    el('share').textContent = formatPct(live.share);
+  }
+
+  load().catch(() => { el('error').hidden = false; });
+</script>

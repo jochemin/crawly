@@ -1,0 +1,329 @@
+---
+import Base from '../layouts/Base.astro';
+import ConcentrationMap from '../components/ConcentrationMap.astro';
+import { snapshot, asOf, countryName, pageCountries, slug } from '../lib/snapshot.js';
+import { useT, jsTexts, fmt, lp } from '../i18n/index.js';
+
+interface Props { lang: string }
+const { lang } = Astro.props;
+const t = useT(lang, 'decentralization');
+const tc = useT(lang, 'common');
+const { n, pct, date, country } = fmt(lang);
+
+const D = snapshot.decentralization ?? {};
+const countries = D.countries ?? [];
+const providers = D.providers ?? [];
+const top = countries[0];
+// Country slugs stay in English in every language (/es/nodes/spain).
+const countrySlugs = Object.fromEntries(
+  pageCountries().map((c) => [c.country, slug(countryName(c.country))]),
+);
+const day = lang === 'en' ? asOf() : date(snapshot.generated_at);
+
+const description = t('description', {
+  country: top ? country(top.country) : '–',
+  share: pct(top?.share),
+  hosting: pct(D.hosting_share),
+  date: day,
+});
+
+const jsonLd = {
+  '@context': 'https://schema.org',
+  '@type': 'Dataset',
+  name: t('jsonld.name'),
+  description,
+  url: new URL(lp(lang, '/decentralization'), Astro.site).toString(),
+  dateModified: snapshot.generated_at,
+  isAccessibleForFree: true,
+  license: 'https://opensource.org/licenses/MIT',
+  creator: { '@type': 'Organization', name: 'Crawly', url: new URL('/', Astro.site).toString() },
+};
+---
+
+<Base lang={lang} path="/decentralization" title={t('title')} description={description} jsonLd={jsonLd}>
+  <div id="error" class="error" role="alert" hidden>{tc('error.api')}</div>
+
+  <ConcentrationMap lang={lang} />
+
+  <section class="stats">
+    <div class="stat">
+      <p class="stat-label muted">{t('anon')}</p>
+      <p class="stat-value num" id="anonymous-share">{pct(D.anonymous_share)}</p>
+    </div>
+    <div class="stat">
+      <p class="stat-label muted">{t('hosting')}</p>
+      <p class="stat-value num" id="hosting-share">{pct(D.hosting_share)}</p>
+      <p class="hint muted">{t('hostingHint')}</p>
+    </div>
+    <div class="stat">
+      <p class="stat-label muted">{t('nakamotoCountry')}</p>
+      <p class="stat-value num" id="nakamoto-country">{n(D.nakamoto_country)}</p>
+      <p class="hint muted">{t('nakamotoCountryHint')}</p>
+    </div>
+    <div class="stat">
+      <p class="stat-label muted">{t('nakamotoAsn')}</p>
+      <p class="stat-value num" id="nakamoto-asn">{n(D.nakamoto_asn)}</p>
+    </div>
+  </section>
+
+  <section>
+    <h2>{t('countries')}</h2>
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th scope="col">{t('country')}</th>
+            <th scope="col" class="r">{t('nodes')}</th>
+            <th scope="col" class="r">{t('share')}</th>
+          </tr>
+        </thead>
+        <tbody id="countries-body" data-slugs={JSON.stringify(countrySlugs)}>
+          {countries.length === 0 ? (
+            <tr><td colspan="3" class="muted">{t('js.noData')}</td></tr>
+          ) : (
+            countries.map((c, i) => (
+              <tr hidden={i >= 20}>
+                <td>{countrySlugs[c.country] ? <a href={lp(lang, `/nodes/${countrySlugs[c.country]}`)}>{country(c.country)}</a> : country(c.country)}</td>
+                <td class="r num">{n(c.nodes)}</td>
+                <td class="r num">{pct(c.share)}</td>
+              </tr>
+            ))
+          )}
+        </tbody>
+      </table>
+    </div>
+    <button type="button" class="show-all" id="show-all-countries" hidden={countries.length <= 20}>{t('showAll')}</button>
+  </section>
+
+  <section>
+    <h2>{t('providers')}</h2>
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th scope="col">{t('provider')}</th>
+            <th scope="col">{t('asn')}</th>
+            <th scope="col">{t('type')}</th>
+            <th scope="col" class="r">{t('nodes')}</th>
+            <th scope="col" class="r">{t('share')}</th>
+          </tr>
+        </thead>
+        <tbody id="providers-body">
+          {providers.length === 0 ? (
+            <tr><td colspan="5" class="muted">{t('js.noData')}</td></tr>
+          ) : (
+            providers.map((p, i) => (
+              <tr hidden={i >= 20}>
+                <td>{p.isp ?? '–'}</td>
+                <td>{p.asn == null ? '–' : String(p.asn)}</td>
+                <td>{p.hosting ? t('js.hosting') : t('js.residential')}</td>
+                <td class="r num">{n(p.nodes)}</td>
+                <td class="r num">{pct(p.share)}</td>
+              </tr>
+            ))
+          )}
+        </tbody>
+      </table>
+    </div>
+    <button type="button" class="show-all" id="show-all-providers" hidden={providers.length <= 20}>{t('showAll')}</button>
+  </section>
+
+  <p class="about" set:html={t('about', {
+    located: `<span class="num" id="located">${n(D.geolocated)}</span>`,
+    reachable: `<span class="num" id="reachable">${n(D.reachable)}</span>`,
+  })} />
+</Base>
+
+<script type="application/json" data-i18n set:html={jsTexts(lang, 'decentralization')} />
+
+<style is:global>
+  .error {
+    background: var(--surface); border: 1px solid var(--down); color: var(--down);
+    border-radius: var(--radius-list); padding: 12px 16px; margin-bottom: 20px; font-weight: 500;
+  }
+
+  .stats { display: grid; grid-template-columns: repeat(4, 1fr); margin-top: 28px; }
+  .stat { padding: 4px 16px; min-width: 0; }
+  .stat:first-child { padding-left: 0; }
+  .stat + .stat { border-left: 1px solid var(--line); }
+  .stat-label { margin: 0; font-size: 12px; font-weight: 600;  }
+  .stat-value { margin: 6px 0 0; font-size: 22px; overflow-wrap: anywhere; }
+  .hint { margin: 6px 0 0; font-size: 12px; line-height: 1.4; }
+  @media (max-width: 680px) {
+    .stats { grid-template-columns: 1fr 1fr; }
+    .stat { padding: 12px 16px; }
+    .stat + .stat { border-left: none; }
+    .stat:nth-child(odd) { padding-left: 0; }
+    .stat:nth-child(even) { border-left: 1px solid var(--line); }
+    .stat:nth-child(n+3) { border-top: 1px solid var(--line); }
+  }
+  @media (max-width: 420px) {
+    .stats { grid-template-columns: 1fr; }
+    .stat { padding: 12px 0; }
+    .stat:nth-child(even) { border-left: none; }
+    .stat + .stat { border-top: 1px solid var(--line); }
+  }
+
+  .table-wrap {
+    background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-list);
+    overflow: clip;
+  }
+  @media (max-width: 640px) {
+    .table-wrap { overflow-x: auto; }
+  }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  th, td { text-align: left; padding: 7px 8px; border-bottom: 1px solid var(--line); }
+  thead th {
+    position: sticky; top: 0; z-index: 1; background: var(--surface);
+    font-size: 12px; font-weight: 600; color: var(--ink2);
+  }
+  tbody tr:last-child td { border-bottom: none; }
+  th.r, td.r { text-align: right; }
+  td.r { font-family: 'Barlow Semi Condensed', Barlow, sans-serif; font-weight: 600; font-variant-numeric: tabular-nums; }
+
+  .show-all {
+    margin-top: 12px; min-height: 44px; padding: 8px 18px; font: inherit; font-weight: 500;
+    color: var(--ink); background: var(--surface); border: 1px solid var(--line);
+    border-radius: 999px; cursor: pointer;
+  }
+  .show-all:hover { border-color: var(--ink2); }
+  .show-all:focus-visible { outline: 2px solid var(--signal); outline-offset: 2px; }
+
+  .about { margin-top: 36px; max-width: 640px; }
+</style>
+
+<script>
+  import { api, T, LANG, formatNumber, formatPct } from '../lib/api.js';
+
+  const el = (id) => document.getElementById(id);
+
+  const regionNames = (() => {
+    try {
+      return new Intl.DisplayNames([LANG], { type: 'region' });
+    } catch {
+      return null;
+    }
+  })();
+
+  function countryName(code) {
+    if (code == null) return '–';
+    if (regionNames) {
+      try {
+        const name = regionNames.of(code);
+        if (name) return name;
+      } catch {}
+    }
+    return String(code);
+  }
+
+  const countrySlugs = (() => {
+    try {
+      return JSON.parse(el('countries-body')?.dataset.slugs ?? '{}') ?? {};
+    } catch {
+      return {};
+    }
+  })();
+
+  function renderTable(tbody, rows, cells) {
+    tbody.textContent = '';
+    if (!rows.length) {
+      const tr = document.createElement('tr');
+      const td = document.createElement('td');
+      td.colSpan = cells([]).length;
+      td.className = 'muted';
+      td.textContent = T('js.noData');
+      tr.appendChild(td);
+      tbody.appendChild(tr);
+      return;
+    }
+    for (const row of rows) {
+      const tr = document.createElement('tr');
+      for (const [text, num] of cells(row)) {
+        const td = document.createElement('td');
+        if (num) td.className = 'r num';
+        td.textContent = text;
+        tr.appendChild(td);
+      }
+      tbody.appendChild(tr);
+    }
+  }
+
+  function renderCountryRows(tbody, rows) {
+    tbody.textContent = '';
+    if (!rows.length) {
+      const tr = document.createElement('tr');
+      const td = document.createElement('td');
+      td.colSpan = 3;
+      td.className = 'muted';
+      td.textContent = T('js.noData');
+      tr.appendChild(td);
+      tbody.appendChild(tr);
+      return;
+    }
+    for (const row of rows) {
+      const tr = document.createElement('tr');
+      const name = document.createElement('td');
+      const label = countryName(row.country);
+      const page = countrySlugs[row.country];
+      if (page) {
+        const a = document.createElement('a');
+        a.href = `${LANG === 'en' ? '' : `/${LANG}`}/nodes/${page}`;
+        a.textContent = label;
+        name.appendChild(a);
+      } else {
+        name.textContent = label;
+      }
+      tr.appendChild(name);
+      const nodes = document.createElement('td');
+      nodes.className = 'r num';
+      nodes.textContent = formatNumber(row.nodes);
+      tr.appendChild(nodes);
+      const share = document.createElement('td');
+      share.className = 'r num';
+      share.textContent = formatPct(row.share);
+      tr.appendChild(share);
+      tbody.appendChild(tr);
+    }
+  }
+
+  function wireShowAll(buttonId, tbody, visible) {
+    const btn = el(buttonId);
+    const rows = [...tbody.children];
+    if (rows.length <= visible) return;
+    rows.slice(visible).forEach((tr) => { tr.hidden = true; });
+    btn.hidden = false;
+    btn.addEventListener('click', () => {
+      rows.forEach((tr) => { tr.hidden = false; });
+      btn.hidden = true;
+    });
+  }
+
+  async function load() {
+    const data = await api('/api/v2/decentralization');
+
+    el('anonymous-share').textContent = formatPct(data.anonymous_share);
+    el('hosting-share').textContent = formatPct(data.hosting_share);
+    el('nakamoto-country').textContent = formatNumber(data.nakamoto_country);
+    el('nakamoto-asn').textContent = formatNumber(data.nakamoto_asn);
+    el('located').textContent = formatNumber(data.geolocated);
+    el('reachable').textContent = formatNumber(data.reachable);
+
+    renderCountryRows(el('countries-body'), data.countries ?? []);
+    wireShowAll('show-all-countries', el('countries-body'), 20);
+
+    renderTable(
+      el('providers-body'),
+      data.providers ?? [],
+      (p) => [
+        [p.isp ?? '–'],
+        [p.asn == null ? '–' : String(p.asn)],
+        [p.hosting ? T('js.hosting') : T('js.residential')],
+        [formatNumber(p.nodes), true],
+        [formatPct(p.share), true],
+      ],
+    );
+    wireShowAll('show-all-providers', el('providers-body'), 20);
+  }
+
+  load().catch(() => { el('error').hidden = false; });
+</script>

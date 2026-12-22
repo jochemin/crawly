@@ -1,0 +1,16 @@
+---
+import View from '../../../views/Country.astro';
+import { countryName, slug, pageCountries } from '../../../lib/snapshot.js';
+import { OTHER_LOCALES } from '../../../i18n/index.js';
+
+export function getStaticPaths() {
+  // Slugs stay in English in every language: /es/nodes/spain.
+  return OTHER_LOCALES.flatMap((lang) => pageCountries().map((c) => ({
+    params: { lang, country: slug(countryName(c.country)) },
+    props: { country: c },
+  })));
+}
+
+const { lang } = Astro.params;
+---
+<View lang={lang} country={Astro.props.country} />
