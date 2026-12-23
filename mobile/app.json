@@ -46,7 +46,7 @@
         {
           "android": {
             "usesCleartextTraffic": false,
-            "enableProguardInReleaseBuilds": true,
+            "enableMinifyInReleaseBuilds": true,
             "enableShrinkResourcesInReleaseBuilds": true
           }
         }
