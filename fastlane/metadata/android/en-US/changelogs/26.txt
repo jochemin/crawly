@@ -1,0 +1,1 @@
+Smaller and faster app: release builds are now optimized. No changes to features.
