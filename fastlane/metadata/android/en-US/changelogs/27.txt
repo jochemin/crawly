@@ -1,0 +1,1 @@
+Removes three permissions the app never used (draw over other apps, read and write storage).
