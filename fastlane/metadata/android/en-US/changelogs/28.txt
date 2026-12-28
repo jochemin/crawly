@@ -1,0 +1,1 @@
+Fixes the history chart: hours Crawly could not measure were drawn as zero, which made the network look like it had collapsed. They now break the line instead, and the scale fits the real numbers.
