@@ -13,6 +13,16 @@ const clamp = (value, min, max) => Math.min(Math.max(value, min), max);
 
 const fmt = (value) => Number(value).toFixed(2);
 
+// Valor numerico de un punto, o null si no hay dato. Ojo: Number(null) es 0
+// y Number.isFinite(0) es true, asi que comprobar solo isFinite convertia las
+// horas sin medida (huecos de /api/v2/history) en ceros y la grafica se
+// desplomaba hasta el eje.
+export const toValue = (v) => {
+  if (v === null || v === undefined || v === '') return null;
+  const n = Number(v);
+  return Number.isFinite(n) ? n : null;
+};
+
 export const parseTime = (t) => {
   if (typeof t === 'number') return t;
   if (t instanceof Date) return t.getTime();
@@ -155,13 +165,13 @@ const normalizeSeries = ({ data, series, timestamps }) => {
         if (Array.isArray(s.data)) {
           points = s.data.map((d) => ({
             t: parseTime(d && d.t),
-            v: d && Number.isFinite(Number(d.v)) ? Number(d.v) : null,
+            v: d ? toValue(d.v) : null,
           }));
         } else {
           const times = Array.isArray(timestamps) ? timestamps : [];
           points = s.values.map((v, i) => ({
             t: parseTime(times[i]),
-            v: Number.isFinite(Number(v)) ? Number(v) : null,
+            v: toValue(v),
           }));
         }
         return { label, color: s.color, points };
@@ -174,7 +184,7 @@ const normalizeSeries = ({ data, series, timestamps }) => {
         color: undefined,
         points: data.map((d) => ({
           t: parseTime(d && d.t),
-          v: d && Number.isFinite(Number(d.v)) ? Number(d.v) : null,
+          v: d ? toValue(d.v) : null,
         })),
       },
     ];
@@ -333,11 +343,18 @@ const LineChart = ({
     const runs = splitRuns(s.points.map((p) => p.v));
     const paths = [];
     const areas = [];
+    const dots = [];
     for (const [a, b] of runs) {
-      if (b <= a) continue;
       const pts = [];
       for (let i = a; i <= b; i++) {
         pts.push({ x: xFor(i), y: yFor(s.points[i].v) });
+      }
+      if (pts.length === 1) {
+        // Un punto suelto (p. ej. la primera hora despues de un hueco) no
+        // dibuja curva: se marca con un punto para que no parezca que la
+        // serie termina antes de tiempo.
+        dots.push(pts[0]);
+        continue;
       }
       const d = monotonePath(pts);
       paths.push(d);
@@ -347,7 +364,7 @@ const LineChart = ({
         );
       }
     }
-    return { color, paths, areas };
+    return { color, paths, areas, dots };
   });
 
   // Date labels: first, middle, last
@@ -468,6 +485,12 @@ const LineChart = ({
               strokeLinecap="round"
               strokeLinejoin="round"
             />
+          ))
+        )}
+
+        {drawn.map((s, si) =>
+          s.dots.map((p, di) => (
+            <Circle key={`spot-${si}-${di}`} cx={p.x} cy={p.y} r={2.5} fill={s.color} />
           ))
         )}
 
